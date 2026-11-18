@@ -309,6 +309,7 @@ def configure_table_columns(table: QTableWidget, profile: str) -> None:
             COL_ID,
             COL_NUMBER,
             COL_STATUS,
+            COL_TERMINATED,
             COL_VALID_FROM,
             COL_VALID_TO,
         )
@@ -320,6 +321,7 @@ def configure_table_columns(table: QTableWidget, profile: str) -> None:
             COL_NUMBER: 130,
             COL_VALID_FROM: 110,
             COL_VALID_TO: 110,
+            COL_TERMINATED: 110,
             COL_STATUS: 120,
         }
         for column, width in widths.items():
@@ -331,6 +333,7 @@ def configure_table_columns(table: QTableWidget, profile: str) -> None:
             COL_NUMBER,
             COL_VALID_FROM,
             COL_VALID_TO,
+            COL_TERMINATED,
             COL_STATUS,
         ):
             header.setSectionResizeMode(column, QHeaderView.Fixed)

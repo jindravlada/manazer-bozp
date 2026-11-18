@@ -114,7 +114,8 @@ COL_ICO = 2
 COL_NUMBER = 3
 COL_VALID_FROM = 4
 COL_VALID_TO = 5
-COL_STATUS = 6
+COL_TERMINATED = 6
+COL_STATUS = 7
 
 COLUMN_HEADERS = [
     "ID",
@@ -123,6 +124,7 @@ COLUMN_HEADERS = [
     "Číslo smlouvy",
     "Platnost od",
     "Platnost do",
+    "Ukončeno",
     "Stav",
 ]
 

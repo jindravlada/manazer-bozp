@@ -21,6 +21,7 @@ from moduly.smlouvy_ozo.constants import (
     COL_ID,
     COL_NUMBER,
     COL_STATUS,
+    COL_TERMINATED,
     COL_VALID_FROM,
     COL_VALID_TO,
     COLUMN_HEADERS,
@@ -137,6 +138,18 @@ class OzoContractTable(QTableWidget):
                         to_text,
                         typed_date(contract.valid_to)
                         if contract.valid_to and not contract.indefinite
+                        else typed_empty(),
+                        stable_id=sid,
+                    ),
+                )
+                ended_text = format_date(contract.terminated_on)
+                self.setItem(
+                    row,
+                    COL_TERMINATED,
+                    create_typed_item(
+                        ended_text,
+                        typed_date(contract.terminated_on)
+                        if contract.terminated_on
                         else typed_empty(),
                         stable_id=sid,
                     ),

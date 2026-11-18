@@ -89,9 +89,17 @@ with patch.object(Path, "home", return_value=_TMP):
         get_attention_items,
     )
     from core.dashboard.widget_today import TodayWidget, overdue_ozo_contract_items
+    from moduly.smlouvy_ozo.sluzby.ozo_contract_list_service import (
+        ozo_contract_list_service,
+    )
+    from moduly.smlouvy_ozo.sluzby.ozo_contract_service import (
+        covers_calendar_year,
+    )
     from moduly.smlouvy_ozo.constants import (
         COL_EMPLOYER,
         COL_STATUS,
+        COL_TERMINATED,
+        COL_VALID_TO,
         STATUS_ACTIVE,
         STATUS_ENDING,
         STATUS_EXPIRED,
@@ -579,3 +587,130 @@ class OzoContractTerminationTests(unittest.TestCase):
             status_label(STATUS_TERMINATED),
         )
         page.close()
+
+    def _ids_for_year(self, year: int) -> set[int]:
+        return {item.id for item in ozo_contract_service.list_for_calendar_year(year)}
+
+    def test_expired_agreement_stays_in_history_without_termination(self) -> None:
+        contract = ozo_contract_service.create(
+            employer_name="Jen uplynula platnost",
+            ico="93939391",
+            valid_from=date(2024, 1, 1),
+            valid_to=date(2024, 12, 31),
+            indefinite=False,
+        )
+        self.assertTrue(covers_calendar_year(contract, 2024))
+        self.assertFalse(covers_calendar_year(contract, 2025))
+        self.assertIn(contract.id, self._ids_for_year(2024))
+        self.assertNotIn(contract.id, self._ids_for_year(2025))
+        self.assertEqual(contract.valid_to, date(2024, 12, 31))
+        self.assertIsNone(contract.terminated_on)
+        self.assertEqual(
+            ozo_contract_service.status_for(contract, today=date(2026, 11, 18)),
+            STATUS_EXPIRED,
+        )
+        html = ozo_contract_list_service.build_html(2024)
+        self.assertIn("Jen uplynula platnost", html)
+        self.assertIn("31.12.2024", html)
+        self.assertIn("<th>Ukončení</th>", html)
+        self.assertNotIn("Jen uplynula platnost", ozo_contract_list_service.build_html(2025))
+
+        page = SmlouvyOzoPage()
+        self._all_years(page)
+        page.refresh(today=date(2026, 11, 18))
+        self.assertEqual(
+            self._status_by_name(page)["Jen uplynula platnost"],
+            status_label(STATUS_EXPIRED),
+        )
+        page.close()
+
+    def test_succession_splits_years_and_keeps_agreed_term(self) -> None:
+        ico = "93939392"
+        first = ozo_contract_service.create(
+            employer_name="Navazující původní",
+            ico=ico,
+            valid_from=date(2024, 1, 1),
+            indefinite=True,
+            terminated_on=date(2025, 6, 30),
+            termination_reason="Konec první smlouvy",
+        )
+        second = ozo_contract_service.create(
+            employer_name="Navazující další",
+            ico=ico,
+            valid_from=date(2025, 7, 1),
+            valid_to=date(2026, 12, 31),
+            indefinite=False,
+        )
+        self.assertTrue(first.indefinite)
+        self.assertIsNone(first.valid_to)
+        self.assertEqual(second.valid_to, date(2026, 12, 31))
+        self.assertIsNone(second.terminated_on)
+
+        self.assertIn(first.id, self._ids_for_year(2024))
+        self.assertNotIn(second.id, self._ids_for_year(2024))
+        self.assertIn(first.id, self._ids_for_year(2025))
+        self.assertIn(second.id, self._ids_for_year(2025))
+        self.assertNotIn(first.id, self._ids_for_year(2026))
+        self.assertIn(second.id, self._ids_for_year(2026))
+        self.assertNotIn(first.id, self._ids_for_year(2027))
+        self.assertNotIn(second.id, self._ids_for_year(2027))
+
+        html = ozo_contract_list_service.build_html(2025)
+        self.assertIn("Navazující původní", html)
+        self.assertIn("neurčitá", html)
+        self.assertIn("30.06.2025", html)
+        self.assertIn("Navazující další", html)
+        self.assertIn("31.12.2026", html)
+        later = ozo_contract_list_service.build_html(2026)
+        self.assertNotIn("Navazující původní", later)
+        self.assertIn("Navazující další", later)
+
+        page = SmlouvyOzoPage()
+        page.year_filter.setValue(2025)
+        page.refresh(today=date(2026, 11, 18))
+        agreed = {
+            page.table.item(row, COL_EMPLOYER).text(): page.table.item(row, COL_VALID_TO).text()
+            for row in range(page.table.rowCount())
+        }
+        ended = {
+            page.table.item(row, COL_EMPLOYER).text(): page.table.item(
+                row, COL_TERMINATED
+            ).text()
+            for row in range(page.table.rowCount())
+        }
+        self.assertEqual(agreed["Navazující původní"], "neurčitá")
+        self.assertEqual(ended["Navazující původní"], "30.06.2025")
+        self.assertEqual(agreed["Navazující další"], "31.12.2026")
+        self.assertEqual(ended["Navazující další"], "—")
+        self.assertEqual(
+            self._status_by_name(page)["Navazující původní"],
+            status_label(STATUS_TERMINATED),
+        )
+        page.close()
+
+    def test_successor_starts_on_the_next_calendar_year(self) -> None:
+        ico = "93939393"
+        previous = ozo_contract_service.create(
+            employer_name="Přelom předchozí",
+            ico=ico,
+            valid_from=date(2025, 1, 1),
+            indefinite=True,
+            terminated_on=date(2025, 12, 31),
+            termination_reason="Konec roku",
+        )
+        following = ozo_contract_service.create(
+            employer_name="Přelom následující",
+            ico=ico,
+            valid_from=date(2026, 1, 1),
+            indefinite=True,
+        )
+        self.assertTrue(previous.indefinite)
+        self.assertIsNone(previous.valid_to)
+        self.assertIn(previous.id, self._ids_for_year(2025))
+        self.assertNotIn(following.id, self._ids_for_year(2025))
+        self.assertNotIn(previous.id, self._ids_for_year(2026))
+        self.assertIn(following.id, self._ids_for_year(2026))
+        html = ozo_contract_list_service.build_html(2026)
+        self.assertNotIn("Přelom předchozí", html)
+        self.assertIn("Přelom následující", html)
+        self.assertIn("neurčitá", html)

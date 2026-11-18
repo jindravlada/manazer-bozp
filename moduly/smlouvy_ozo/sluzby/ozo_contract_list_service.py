@@ -8,6 +8,7 @@ from moduly.smlouvy_ozo.constants import (
     DOCUMENT_LIST_LEGAL,
     DOCUMENT_LIST_TITLE,
     format_date,
+    format_valid_to,
 )
 from moduly.smlouvy_ozo.sluzby.ozo_contract_service import (
     ozo_contract_service,
@@ -44,7 +45,7 @@ class OzoContractListService:
         rows_html = []
         if not contracts:
             rows_html.append(
-                "<tr><td colspan='5'>Pro zvolený rok nejsou evidovány "
+                "<tr><td colspan='7'>Pro zvolený rok nejsou evidovány "
                 "žádné smluvní vztahy.</td></tr>"
             )
         else:
@@ -53,6 +54,10 @@ class OzoContractListService:
                 employer = (contract.employer_name or "").strip() or "—"
                 ico = (contract.ico or "").strip() or "—"
                 number = (contract.contract_number or "").strip() or "—"
+                agreed = format_valid_to(
+                    indefinite=bool(contract.indefinite),
+                    valid_to=contract.valid_to,
+                )
                 rows_html.append(
                     "<tr>"
                     f"<td>{index}.</td>"
@@ -60,6 +65,8 @@ class OzoContractListService:
                     f"<td>{_escape(ico)}</td>"
                     f"<td>{_escape(format_date(rel))}</td>"
                     f"<td>{_escape(number)}</td>"
+                    f"<td>{_escape(agreed)}</td>"
+                    f"<td>{_escape(format_date(contract.terminated_on))}</td>"
                     "</tr>"
                 )
 
@@ -94,6 +101,8 @@ class OzoContractListService:
         <th>IČO</th>
         <th>Datum smluvního vztahu</th>
         <th>Číslo smlouvy</th>
+        <th>Platnost do</th>
+        <th>Ukončení</th>
       </tr>
     </thead>
     <tbody>

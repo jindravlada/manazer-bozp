@@ -35,10 +35,28 @@ def normalize_ico(ico: str | None) -> str:
 
 
 def validity_end(*, indefinite: bool, valid_to: date | None) -> date | None:
-    """Konec intervalu platnosti; None = doba neurčitá (otevřený konec)."""
+    """Sjednaný konec; None = doba neurčitá. Ukončení sem nepatří."""
     if indefinite:
         return None
     return valid_to
+
+
+def coverage_end(
+    *,
+    indefinite: bool,
+    valid_to: date | None,
+    terminated_on: date | None = None,
+) -> date | None:
+    """Poslední den, kdy smlouva ještě zasahovala do evidence roku.
+
+    None znamená otevřený konec. Samotné uplynutí ``valid_to`` není ukončení.
+    """
+    agreed = validity_end(indefinite=indefinite, valid_to=valid_to)
+    if terminated_on is None:
+        return agreed
+    if agreed is None:
+        return terminated_on
+    return min(agreed, terminated_on)
 
 
 def validity_intervals_overlap(
@@ -55,13 +73,10 @@ def validity_intervals_overlap(
 
 
 def covers_calendar_year(contract: OzoContract, year: int) -> bool:
-    """True, pokud smlouva byla alespoň část kalendářního roku platná.
+    """True, pokud smlouva zasahovala alespoň do části kalendářního roku.
 
-    Podmínky:
-    - valid_from <= 31.12.R
-    - doba neurčitá NEBO valid_to >= 1.1.R
-
-    Deaktivace záznamu na výsledek nemá vliv.
+    Konec je sjednaná platnost, u ukončené smlouvy nejpozději datum ukončení.
+    Doba neurčitá bez ukončení pokračuje dál. Deaktivace výsledek nemění.
     """
     valid_from = contract.valid_from
     if valid_from is None:
@@ -71,12 +86,14 @@ def covers_calendar_year(contract: OzoContract, year: int) -> bool:
     year_end = date(year, 12, 31)
     if valid_from > year_end:
         return False
-    if bool(contract.indefinite):
+    end = coverage_end(
+        indefinite=bool(contract.indefinite),
+        valid_to=contract.valid_to,
+        terminated_on=contract.terminated_on,
+    )
+    if end is None:
         return True
-    valid_to = contract.valid_to
-    if valid_to is None:
-        return False
-    return valid_to >= year_start
+    return end >= year_start
 
 
 class OzoContractService:
@@ -220,21 +237,27 @@ class OzoContractService:
         valid_from: date,
         valid_to: date | None,
         indefinite: bool,
+        terminated_on: date | None = None,
         exclude_id: int | None = None,
     ) -> OzoContract | None:
-        """První aktivní smlouva se stejným IČO a překryvem platnosti."""
+        """První aktivní smlouva se stejným IČO a překryvem skutečné platnosti."""
         ico_norm = normalize_ico(ico)
         if not ico_norm:
             return None
-        new_to = validity_end(indefinite=indefinite, valid_to=valid_to)
+        new_to = coverage_end(
+            indefinite=indefinite,
+            valid_to=valid_to,
+            terminated_on=terminated_on,
+        )
         for other in self.repository.get_all(active_only=True):
             if exclude_id is not None and other.id == exclude_id:
                 continue
             if normalize_ico(other.ico) != ico_norm:
                 continue
-            other_to = validity_end(
+            other_to = coverage_end(
                 indefinite=bool(other.indefinite),
                 valid_to=other.valid_to,
+                terminated_on=other.terminated_on,
             )
             if validity_intervals_overlap(
                 valid_from,
@@ -305,6 +328,7 @@ class OzoContractService:
                 valid_from=valid_from,
                 valid_to=valid_to,
                 indefinite=indefinite,
+                terminated_on=terminated_on,
                 exclude_id=exclude_id,
             )
             if overlapping is not None:

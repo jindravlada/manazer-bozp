@@ -122,6 +122,7 @@ class OzoSmlouvy2TestCase(unittest.TestCase):
                 "Číslo smlouvy",
                 "Platnost od",
                 "Platnost do",
+                "Ukončeno",
                 "Stav",
             ],
         )
