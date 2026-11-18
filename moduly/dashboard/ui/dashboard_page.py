@@ -76,7 +76,8 @@ class DashboardPage(QWidget):
         self.setStyleSheet("""
             QFrame#HeaderCard,
             QFrame#DashboardPanel,
-            QFrame#DashboardCard {
+            QFrame#DashboardCard,
+            QFrame#novinky-dashboard-karta {
                 border: 1px solid #d6dce5;
                 border-radius: 10px;
                 background: #ffffff;

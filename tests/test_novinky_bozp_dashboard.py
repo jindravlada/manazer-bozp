@@ -177,7 +177,11 @@ with patch.object(Path, "home", return_value=tmp):
         app.processEvents()
         return [widget.width() for widget in widgets], [widget.x() for widget in widgets]
 
-    for width in (1100, 1280, 1680):
+    def frame_edge(widget):
+        image = widget.grab().toImage()
+        return image.pixelColor(max(image.width() // 2, 0), 0).name()
+
+    for width in (1100, 1280, 1440, 1680):
         sizes, xs = widths(width)
         assert xs == sorted(xs), (width, xs)
         assert all(item > 70 for item in sizes), (width, sizes)
@@ -185,6 +189,9 @@ with patch.object(Path, "home", return_value=tmp):
         for earlier, later in zip(rights, xs[1:]):
             assert earlier <= later, (width, rights, xs)
         assert widgets[-1].geometry().right() <= content.width() + 1, (width, widgets[-1].geometry().right(), content.width())
+        edges = [frame_edge(widget) for widget in widgets]
+        assert edges == ["#d6dce5"] * 4, (width, edges)
+        assert page.novinky.layout().contentsMargins().left() > 0
     narrow, wide = widths(1100)[0], widths(1680)[0]
     assert wide[1] > narrow[1]
     assert wide[2] > narrow[2]
