@@ -83,6 +83,7 @@ def main():
     instance_backup_workflow_service.check_recovery_markers_at_startup(None)
 
     window = MainWindow()
+    window.spustit_automaticke_novinky()
     if not app_icon.isNull():
         window.setWindowIcon(app_icon)
     if settings.get("window_maximized", True):

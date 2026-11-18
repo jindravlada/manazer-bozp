@@ -22,6 +22,7 @@ EXPECTED_TAB_TITLES = [
     "Funkce / role",
     "Ohrožené skupiny",
     "Zaměstnavatel",
+    "Novinky BOZP",
 ]
 
 

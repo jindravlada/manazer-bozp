@@ -688,6 +688,7 @@ class StateSupervisionAuthoritySelectionCore8a2ServiceTestCase(unittest.TestCase
                 "Funkce / role",
                 "Ohrožené skupiny",
                 "Zaměstnavatel",
+                "Novinky BOZP",
             ],
         )
         self.assertEqual(settings.tabs.indexOf(settings.workers_tab), 0)

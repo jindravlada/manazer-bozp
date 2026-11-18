@@ -788,6 +788,7 @@ class StateSupervisionAuthorityCatalogCore8a0ServiceTestCase(unittest.TestCase):
                 "Funkce / role",
                 "Ohrožené skupiny",
                 "Zaměstnavatel",
+                "Novinky BOZP",
             ],
         )
         settings.close()

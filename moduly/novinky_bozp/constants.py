@@ -2,6 +2,8 @@
 
 TAB_NOVINKY = "Novinky BOZP"
 ACTION_CHECK = "Zkontrolovat novinky"
+AUTO_CHECK_LABEL = "Automatická kontrola"
+SETTINGS_AUTO_LABEL = "Automaticky kontrolovat novinky v pondělí od 9:00"
 
 COL_WEEK = 0
 COL_PERIOD = 1

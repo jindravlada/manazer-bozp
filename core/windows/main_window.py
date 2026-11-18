@@ -223,6 +223,14 @@ class MainWindow(QMainWindow):
 
         return module.page_factory()
 
+    def spustit_automaticke_novinky(self) -> None:
+        """Tichá kontrola novinek mimo vlákno rozhraní. Nespouští se při vytvoření okna."""
+        page = self._page_widgets.get("agenda")
+        tab = getattr(page, "novinky_tab", None)
+        start = getattr(tab, "spustit_plan", None)
+        if callable(start):
+            start()
+
     def _refresh_dashboard_page(self) -> None:
         dashboard = self._page_widgets.get("dashboard")
         if dashboard is not None and hasattr(dashboard, "refresh"):

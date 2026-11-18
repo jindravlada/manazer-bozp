@@ -7,9 +7,10 @@ import json
 from datetime import date
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, QObject, Signal, Slot
+from PySide6.QtCore import Qt, QThread, QObject, QTimer, Signal, Slot
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
+    QCheckBox,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -23,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from moduly.novinky_bozp.constants import (
     ACTION_CHECK,
+    AUTO_CHECK_LABEL,
     CATEGORY_LABELS,
     COL_ISSUED,
     COL_KIND,
@@ -43,6 +45,17 @@ from moduly.novinky_bozp.constants import (
     STATUS_STORED,
     STATUS_UNCHANGED,
     UNREAD_LABEL,
+)
+from moduly.novinky_bozp.sluzby.plan import (
+    PRAGUE,
+    automaticka_kontrola_povolena,
+    cekani_po_kontrole,
+    nastav_automatickou_kontrolu,
+    nyni,
+    ocekavany_tyden,
+    prestan_sledovat,
+    rozhodni,
+    sledovat_automatickou_kontrolu,
 )
 from moduly.novinky_bozp.sluzby.prijem import (
     STAV_BEZE_ZMENY,
@@ -115,12 +128,23 @@ class NovinkyTab(QWidget):
         self._obnovuji = False
         self._thread: QThread | None = None
         self._worker: _Kontrola | None = None
+        self._plan_aktivni = False
+        self._cas = None
+        self._opakovani = 0
+        self._ohlasit = True
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._tik)
 
         layout = QVBoxLayout(self)
         toolbar = QHBoxLayout()
         self.check_btn = QPushButton(ACTION_CHECK)
         self.check_btn.setObjectName("novinky-kontrola")
+        self.auto_check = QCheckBox(AUTO_CHECK_LABEL)
+        self.auto_check.setObjectName("novinky-automaticka-kontrola")
+        self.auto_check.setChecked(automaticka_kontrola_povolena(self._uloziste))
         toolbar.addWidget(self.check_btn)
+        toolbar.addWidget(self.auto_check)
         toolbar.addStretch()
         self.status = QLabel("")
         self.status.setObjectName("novinky-stav")
@@ -173,22 +197,33 @@ class NovinkyTab(QWidget):
         layout.addWidget(self.splitter, 1)
 
         self.check_btn.clicked.connect(self.zkontrolovat)
+        self.auto_check.toggled.connect(self._prepnout_automatiku)
+        sledovat_automatickou_kontrolu(self._automatika_z_venku)
         self.table.itemSelectionChanged.connect(self._vyber)
         self.splitter.splitterMoved.connect(self._uloz_rozlozeni)
         self._obnov()
         self._obnov_rozlozeni()
 
-    def zkontrolovat(self) -> None:
+    def spustit_plan(self, now=None) -> None:
+        """Spustí tichou kontrolu mimo vlákno rozhraní. Samo se nespouští."""
+        self._plan_aktivni = True
+        self._cas = now or nyni
+        self._tik()
+
+    def zkontrolovat(self, *, ohlasit: bool = True) -> None:
         if self._thread is not None and self._thread.isRunning():
             return
+        self._ohlasit = ohlasit
         self.check_btn.setEnabled(False)
-        self.status.setText(STATUS_CHECKING)
+        if ohlasit:
+            self.status.setText(STATUS_CHECKING)
+        den = self._den_kontroly()
         worker = _Kontrola(
             str(self._uloziste),
             self._url,
             self._transport,
             self._timeout,
-            None if self._today is None else self._today.isoformat(),
+            None if den is None else den.isoformat(),
         )
         thread = QThread(self)
         worker.moveToThread(thread)
@@ -205,21 +240,97 @@ class NovinkyTab(QWidget):
         super().closeEvent(event)
 
     def _zastav(self) -> None:
+        self._plan_aktivni = False
+        self._timer.stop()
+        prestan_sledovat(self._automatika_z_venku)
         thread = self._thread
         if thread is not None and thread.isRunning():
             thread.quit()
             thread.wait(3000)
 
+    def _den_kontroly(self):
+        if self._cas is not None:
+            return self._cas().astimezone(PRAGUE).date()
+        return self._today
+
+    def _prepnout_automatiku(self, povoleno: bool) -> None:
+        nastav_automatickou_kontrolu(self._uloziste, povoleno)
+        if not self._plan_aktivni:
+            return
+        if povoleno:
+            self._tik()
+        else:
+            self._timer.stop()
+
+    def _automatika_z_venku(self, povoleno: bool) -> None:
+        if self.auto_check.isChecked() == povoleno:
+            return
+        self.auto_check.blockSignals(True)
+        self.auto_check.setChecked(povoleno)
+        self.auto_check.blockSignals(False)
+        if not self._plan_aktivni:
+            return
+        if povoleno:
+            self._tik()
+        else:
+            self._timer.stop()
+
+    def _tik(self) -> None:
+        if not self._plan_aktivni:
+            return
+        if self._thread is not None and self._thread.isRunning():
+            self._timer.start(30_000)
+            return
+        povoleno = self.auto_check.isChecked() and automaticka_kontrola_povolena(self._uloziste)
+        tydny = set(nacti(self._uloziste).tydny)
+        rozhodnuti = rozhodni(self._cas(), povoleno=povoleno, ulozene_tydny=tydny)
+        if rozhodnuti.kontrolovat:
+            self.zkontrolovat(ohlasit=False)
+            return
+        if rozhodnuti.cekat_sekund > 0:
+            self._timer.start(rozhodnuti.cekat_sekund * 1000)
+        else:
+            self._timer.stop()
+
+    def _naplanuj_po_kontrole(self, vysledek) -> None:
+        if not self._plan_aktivni:
+            return
+        povoleno = self.auto_check.isChecked() and automaticka_kontrola_povolena(self._uloziste)
+        tydny = set(getattr(vysledek, "tydny", ()) or ())
+        stazeno = getattr(vysledek, "stav", "") in {STAV_ULOZENO, STAV_BEZE_ZMENY}
+        chybi = ocekavany_tyden(self._cas()) not in tydny
+        krok = self._opakovani
+        if chybi:
+            self._opakovani += 1
+        else:
+            self._opakovani = 0
+        cekat = cekani_po_kontrole(
+            self._cas(),
+            povoleno=povoleno,
+            ulozene_tydny=tydny,
+            stazeno=stazeno,
+            opakovani=krok,
+        )
+        if cekat > 0 and povoleno:
+            self._timer.start(cekat * 1000)
+        else:
+            self._timer.stop()
+
     @Slot(object)
     def _dokonceno(self, vysledek) -> None:
         self.check_btn.setEnabled(True)
-        if getattr(vysledek, "stav", "") == STAV_ULOZENO:
+        stav = getattr(vysledek, "stav", "")
+        if self._ohlasit:
+            if stav == STAV_ULOZENO:
+                self.status.setText(STATUS_STORED)
+            elif stav == STAV_BEZE_ZMENY:
+                self.status.setText(STATUS_UNCHANGED)
+            else:
+                self.status.setText(STATUS_KEPT)
+        elif stav == STAV_ULOZENO:
             self.status.setText(STATUS_STORED)
-        elif getattr(vysledek, "stav", "") == STAV_BEZE_ZMENY:
-            self.status.setText(STATUS_UNCHANGED)
-        else:
-            self.status.setText(STATUS_KEPT)
         self._obnov()
+        self._naplanuj_po_kontrole(vysledek)
 
     def _obnov(self) -> None:
         vybrany = self._vybrany_tyden()

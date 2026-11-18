@@ -748,6 +748,7 @@ class StateSupervisionAuthorityCatalogSeed8a1ImportTestCase(unittest.TestCase):
                 "Funkce / role",
                 "Ohrožené skupiny",
                 "Zaměstnavatel",
+                "Novinky BOZP",
             ],
         )
         settings.close()

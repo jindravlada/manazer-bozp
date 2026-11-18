@@ -317,8 +317,11 @@ class NovinkyZalozkaTests(unittest.TestCase):
 
     def test_agenda_tab_is_present_without_scheduler(self) -> None:
         source = (ROOT / "moduly" / "novinky_bozp" / "ui" / "novinky_tab.py").read_text(encoding="utf-8")
-        self.assertNotIn("QTimer", source)
         self.assertNotIn("dashboard", source.casefold())
+        self.assertNotIn("QMessageBox", source)
+        tab = self._tab(None)
+        self.assertFalse(tab._timer.isActive())
+        self.assertFalse(tab._plan_aktivni)
         completed = subprocess.run(
             [sys.executable, "-c", _AGENDA_PROBE],
             cwd=ROOT,

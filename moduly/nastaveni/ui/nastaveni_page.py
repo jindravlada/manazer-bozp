@@ -78,6 +78,9 @@ class NastaveniPage(QWidget):
         self.responsibility_roles_tab = self._responsibility_roles_tab()
         self.exposed_groups_tab = self._exposed_groups_tab()
         self.employer_tab = self._employer_tab()
+        from moduly.novinky_bozp.ui.novinky_nastaveni_tab import NovinkyNastaveniTab
+
+        self.novinky_settings_tab = NovinkyNastaveniTab()
 
         self.tabs.addTab(self.workers_tab, "Zaměstnanci")
         self.tabs.addTab(self.persons_tab, "Osoby")
@@ -86,6 +89,7 @@ class NastaveniPage(QWidget):
         self.tabs.addTab(self.responsibility_roles_tab, "Funkce / role")
         self.tabs.addTab(self.exposed_groups_tab, "Ohrožené skupiny")
         self.tabs.addTab(self.employer_tab, "Zaměstnavatel")
+        self.tabs.addTab(self.novinky_settings_tab, "Novinky BOZP")
 
         layout.addWidget(self.tabs)
         self._restoring_settings_tab = False
