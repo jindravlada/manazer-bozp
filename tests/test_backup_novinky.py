@@ -70,6 +70,11 @@ def _paths(package: Path) -> set[str]:
 def test_novinky_is_a_backup_root() -> None:
     assert "novinky" in BACKUP_WORKSPACE_ROOTS
     assert "novinky" not in ("zalohy", "import", "logy", "export", "databaze")
+    worker = (
+        Path(__file__).resolve().parents[1]
+        / "moduly/sprava_dat/sluzby/instance_backup_create_operation.py"
+    ).read_text(encoding="utf-8")
+    assert "include_dirs" not in worker
 
 
 def test_backup_stores_the_whole_news_folder(tmp_path: Path) -> None:

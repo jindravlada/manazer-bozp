@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import ssl
+import sys
 import unicodedata
 import urllib.error
 import urllib.parse
@@ -62,6 +63,10 @@ MAX_FUTURE_DAYS = 2
 MAX_ISSUE_LAG_DAYS = 14
 TRANSPORT_PRODUCTION = "production"
 TRANSPORT_LOOPBACK = "loopback"
+ENV_MISTNI_ZDROJ = "MANAZER_BOZP_NOVINKY_ZDROJ"
+_MISTNI_SOUBOR = re.compile(
+    r"index\.json|prehledy/20\d{2}-W(?:0[1-9]|[1-4]\d|5[0-3])\.json"
+)
 STAV_ULOZENO = "ulozeno"
 STAV_BEZE_ZMENY = "beze_zmeny"
 STAV_ZACHOVAN = "zachovan_stav"
@@ -106,6 +111,26 @@ class _Seznam:
     raw: bytes
 
 
+def distribuovana_aplikace() -> bool:
+    """AppImage a zmrazená instalace. Vývojový běh ze zdrojů sem nepatří."""
+    if getattr(sys, "frozen", False):
+        return True
+    return bool(os.environ.get("APPIMAGE") or os.environ.get("APPDIR"))
+
+
+def mistni_zdroj() -> Path | None:
+    """Složka místo GitHub Pages. V distribuované aplikaci se proměnná ignoruje."""
+    if distribuovana_aplikace():
+        return None
+    raw = os.environ.get(ENV_MISTNI_ZDROJ, "").strip()
+    if not raw:
+        return None
+    path = Path(raw)
+    if path.is_symlink() or not path.is_dir():
+        raise SitError("místní zdroj novinek není dostupná složka")
+    return path
+
+
 def prijmi(
     uloziste: Path,
     *,
@@ -117,6 +142,10 @@ def prijmi(
     """Stáhne jen chybějící týdny. Při chybě vrátí dosavadní platné týdny."""
     den = today or date.today()
     try:
+        if transport == TRANSPORT_PRODUCTION and url == FEED_INDEX_URL:
+            zdroj = mistni_zdroj()
+            if zdroj is not None:
+                return _prijmi_ze_slozky(Path(uloziste), zdroj, den)
         return _prijmi(Path(uloziste), url, den, timeout, transport)
     except PrijemError as exc:
         return Vysledek(STAV_ZACHOVAN, _platne_tydny(Path(uloziste)), str(exc))
@@ -210,10 +239,30 @@ def oznac_precteno(uloziste: Path, week_id: str) -> None:
 
 def _prijmi(root: Path, url: str, den: date, timeout: float, transport: str) -> Vysledek:
     _kontrola_adresy(url, transport)
-    try:
-        index_raw = _stahni(url, transport, timeout, MAX_INDEX_BYTES)
-    except SitError:
-        raise
+
+    def _index() -> bytes:
+        return _stahni(url, transport, timeout, MAX_INDEX_BYTES)
+
+    def _soubor(odkaz: _Odkaz) -> bytes:
+        review_url = _sousedni_adresa(url, odkaz.file)
+        _kontrola_adresy(review_url, transport)
+        return _stahni(review_url, transport, timeout, MAX_REVIEW_BYTES)
+
+    return _zpracuj(root, den, _index, _soubor)
+
+
+def _prijmi_ze_slozky(root: Path, zdroj: Path, den: date) -> Vysledek:
+    def _index() -> bytes:
+        return _cti_soubor_zdroje(zdroj, "index.json", MAX_INDEX_BYTES)
+
+    def _soubor(odkaz: _Odkaz) -> bytes:
+        return _cti_soubor_zdroje(zdroj, odkaz.file, MAX_REVIEW_BYTES)
+
+    return _zpracuj(root, den, _index, _soubor)
+
+
+def _zpracuj(root: Path, den: date, index_loader, file_loader) -> Vysledek:
+    index_raw = index_loader()
     seznam = _over_seznam(index_raw)
     _vyzaduj_platnost(seznam, den)
     _kontrola_poradi(root, seznam)
@@ -224,9 +273,7 @@ def _prijmi(root: Path, url: str, den: date, timeout: float, transport: str) -> 
         if ulozeny is not None and hashlib.sha256(ulozeny).hexdigest() == odkaz.sha256:
             soubory[odkaz.file] = ulozeny
             continue
-        review_url = _sousedni_adresa(url, odkaz.file)
-        _kontrola_adresy(review_url, transport)
-        raw = _stahni(review_url, transport, timeout, MAX_REVIEW_BYTES)
+        raw = file_loader(odkaz)
         if hashlib.sha256(raw).hexdigest() != odkaz.sha256:
             raise OvereniError("otisk týdenního přehledu nesouhlasí")
         _over_prehled(raw, odkaz)
@@ -238,6 +285,26 @@ def _prijmi(root: Path, url: str, den: date, timeout: float, transport: str) -> 
         return Vysledek(STAV_BEZE_ZMENY, tuple(odkaz.week_id for odkaz in seznam.reviews))
     _uloz(root, seznam, soubory)
     return Vysledek(STAV_ULOZENO, tuple(odkaz.week_id for odkaz in seznam.reviews))
+
+
+def _cti_soubor_zdroje(zdroj: Path, relative: str, limit: int) -> bytes:
+    if zdroj.is_symlink() or not zdroj.is_dir():
+        raise SitError("místní zdroj novinek není dostupná složka")
+    if _MISTNI_SOUBOR.fullmatch(relative) is None or ".." in relative.split("/"):
+        raise SitError("nepovolená cesta místního zdroje")
+    current = zdroj
+    for part in relative.split("/"):
+        current = current / part
+        if current.is_symlink():
+            raise SitError("místní zdroj nesmí být symbolický odkaz")
+    if not current.is_file():
+        raise SitError("soubor místního zdroje chybí")
+    if current.stat().st_size > limit:
+        raise SitError("odpověď překračuje povolenou velikost")
+    data = current.read_bytes()
+    if len(data) > limit:
+        raise SitError("odpověď překračuje povolenou velikost")
+    return data
 
 
 def _over_seznam(data: bytes) -> _Seznam:
