@@ -1,0 +1,256 @@
+"""Zkoušky místního příjmu novinek. Na GitHub ani do databáze aplikace nesahají."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import tempfile
+import threading
+import unittest
+import urllib.parse
+from datetime import date
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from moduly.novinky_bozp.sluzby import prijem
+
+TODAY = date(2026, 11, 18)
+AI = prijem.AI_NOTICE
+
+
+def _tyden(week_id: str, start: str, end: str, issued: str, title: str) -> dict:
+    return {
+        "format": prijem.FORMAT_REVIEW,
+        "format_version": 1,
+        "id": week_id,
+        "issued_at": issued,
+        "period": {"start": start, "end": end},
+        "status": "novinky",
+        "ai_notice": AI,
+        "items": [
+            {
+                "id": f"{week_id}-001",
+                "category": "ostatni",
+                "title": title,
+                "text": "Zkušební text položky.",
+                "source": {
+                    "name": "Zkušební zdroj",
+                    "url": "https://invalid.test/novinky/1",
+                    "published_at": start,
+                },
+                "effective_at": None,
+                "practical_meaning": "Zkušební význam.",
+                "recommendation": "Zkušební doporučení.",
+            }
+        ],
+    }
+
+
+def _balik(documents: list[dict], *, sequence: int, issued: str = "2026-11-18") -> tuple[bytes, dict[str, bytes]]:
+    reviews = []
+    files: dict[str, bytes] = {}
+    for document in documents:
+        raw = json.dumps(document, ensure_ascii=False, indent=2).encode("utf-8") + b"\n"
+        files[f"prehledy/{document['id']}.json"] = raw
+        reviews.append(
+            {
+                "id": document["id"],
+                "issued_at": document["issued_at"],
+                "period_start": document["period"]["start"],
+                "period_end": document["period"]["end"],
+                "file": f"prehledy/{document['id']}.json",
+                "sha256": hashlib.sha256(raw).hexdigest(),
+            }
+        )
+    index = {
+        "format": prijem.FORMAT_INDEX,
+        "format_version": 1,
+        "feed": prijem.FEED_ID,
+        "sequence": sequence,
+        "issued_at": issued,
+        "expires_at": "2027-02-16",
+        "reviews": reviews,
+    }
+    return json.dumps(index, ensure_ascii=False, indent=2).encode("utf-8") + b"\n", files
+
+
+W45 = _tyden("2026-W45", "2026-11-02", "2026-11-08", "2026-11-09", "První zkušební položka")
+W46 = _tyden("2026-W46", "2026-11-09", "2026-11-15", "2026-11-16", "Druhá zkušební položka")
+
+
+class _Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def do_GET(self):
+        path = urllib.parse.urlsplit(self.path).path
+        self.server.seen.append(path)
+        route = self.server.routes.get(path)
+        if route is None:
+            status, body = 404, b""
+        else:
+            status, body = route
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
+
+    def log_message(self, fmt, *args):
+        return
+
+
+class PrijemTests(unittest.TestCase):
+    bozp_skip_schema_guard = True
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.store = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_downloads_only_new_week_and_skips_known_bytes(self):
+        first_index, first_files = _balik([W45], sequence=1)
+        with self._server(first_index, first_files) as server:
+            result = prijem.prijmi(
+                self.store,
+                url=server.url,
+                today=TODAY,
+                transport=prijem.TRANSPORT_LOOPBACK,
+            )
+            self.assertEqual(result.stav, prijem.STAV_ULOZENO)
+            self.assertEqual(result.tydny, ("2026-W45",))
+            self.assertEqual(server.seen, ["/index.json", "/prehledy/2026-W45.json"])
+            stored = (self.store / "current" / "prehledy" / "2026-W45.json").read_bytes()
+            server.seen.clear()
+            again = prijem.prijmi(
+                self.store,
+                url=server.url,
+                today=TODAY,
+                transport=prijem.TRANSPORT_LOOPBACK,
+            )
+            self.assertEqual(again.stav, prijem.STAV_BEZE_ZMENY)
+            self.assertEqual(server.seen, ["/index.json"])
+            self.assertEqual((self.store / "current" / "prehledy" / "2026-W45.json").read_bytes(), stored)
+
+        second_index, second_files = _balik([W45, W46], sequence=2)
+        with self._server(second_index, second_files) as server:
+            result = prijem.prijmi(
+                self.store,
+                url=server.url,
+                today=TODAY,
+                transport=prijem.TRANSPORT_LOOPBACK,
+            )
+            self.assertEqual(result.stav, prijem.STAV_ULOZENO)
+            self.assertEqual(result.tydny, ("2026-W45", "2026-W46"))
+            self.assertEqual(server.seen, ["/index.json", "/prehledy/2026-W46.json"])
+            self.assertEqual((self.store / "current" / "prehledy" / "2026-W45.json").read_bytes(), stored)
+
+    def test_offline_and_invalid_data_keep_last_valid_copy(self):
+        index_raw, files = _balik([W45], sequence=1)
+        with self._server(index_raw, files) as server:
+            self.assertEqual(
+                prijem.prijmi(
+                    self.store,
+                    url=server.url,
+                    today=TODAY,
+                    transport=prijem.TRANSPORT_LOOPBACK,
+                ).stav,
+                prijem.STAV_ULOZENO,
+            )
+        before = (self.store / "current" / "index.json").read_bytes()
+        week = (self.store / "current" / "prehledy" / "2026-W45.json").read_bytes()
+        offline = prijem.prijmi(
+            self.store,
+            url="http://127.0.0.1:9/manazer-bozp-novinky/index.json",
+            today=TODAY,
+            transport=prijem.TRANSPORT_LOOPBACK,
+            timeout=0.2,
+        )
+        self.assertEqual(offline.stav, prijem.STAV_ZACHOVAN)
+        self.assertEqual(offline.tydny, ("2026-W45",))
+        self.assertEqual((self.store / "current" / "index.json").read_bytes(), before)
+
+        index = json.loads(index_raw)
+        index["sequence"] = 2
+        index["reviews"][0]["sha256"] = "0" * 64
+        bad_hash = json.dumps(index, ensure_ascii=False).encode("utf-8") + b"\n"
+        with self._server(bad_hash, {"prehledy/2026-W45.json": b'{"format": "jiny"}\n'}) as server:
+            result = prijem.prijmi(
+                self.store,
+                url=server.url,
+                today=TODAY,
+                transport=prijem.TRANSPORT_LOOPBACK,
+            )
+        self.assertEqual(result.stav, prijem.STAV_ZACHOVAN)
+        self.assertIn("otisk", result.duvod)
+        self.assertEqual((self.store / "current" / "prehledy" / "2026-W45.json").read_bytes(), week)
+        self.assertEqual(prijem.nacti(self.store, today=TODAY).tydny, ("2026-W45",))
+
+        unknown = json.loads(files["prehledy/2026-W45.json"])
+        unknown["items"][0]["category"] = "neznama_kategorie"
+        raw = json.dumps(unknown, ensure_ascii=False).encode("utf-8") + b"\n"
+        index = json.loads(index_raw)
+        index["sequence"] = 2
+        index["reviews"][0]["sha256"] = hashlib.sha256(raw).hexdigest()
+        bad_index = json.dumps(index, ensure_ascii=False).encode("utf-8") + b"\n"
+        with self._server(bad_index, {"prehledy/2026-W45.json": raw}) as server:
+            result = prijem.prijmi(
+                self.store,
+                url=server.url,
+                today=TODAY,
+                transport=prijem.TRANSPORT_LOOPBACK,
+            )
+        self.assertEqual(result.stav, prijem.STAV_ZACHOVAN)
+        self.assertIn("kategorie", result.duvod)
+        self.assertEqual((self.store / "current" / "index.json").read_bytes(), before)
+
+    def test_does_not_import_interface_database_or_scheduler(self):
+        source = Path(prijem.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("PyQt", source)
+        self.assertNotIn("sqlite", source)
+        self.assertNotIn("QTimer", source)
+        self.assertNotIn("Thread(", source)
+        self.assertEqual(
+            prijem.prijmi(
+                self.store,
+                url="https://example.com/index.json",
+                today=TODAY,
+            ).stav,
+            prijem.STAV_ZACHOVAN,
+        )
+
+    def _server(self, index_raw: bytes, files: dict[str, bytes]):
+        routes = {"/index.json": (200, index_raw)}
+        for name, raw in files.items():
+            routes["/" + name] = (200, raw)
+        return _Server(routes)
+
+
+class _Server:
+    def __init__(self, routes: dict[str, tuple[int, bytes]]):
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        self.httpd.routes = routes
+        self.httpd.seen = []
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+        port = self.httpd.server_address[1]
+        self.url = f"http://127.0.0.1:{port}/index.json"
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.thread.join(timeout=5)
+        return False
+
+    @property
+    def seen(self):
+        return self.httpd.seen
+
+
+if __name__ == "__main__":
+    unittest.main()
