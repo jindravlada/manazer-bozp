@@ -11,6 +11,7 @@ from moduly.smlouvy_ozo.constants import (
     STATUS_ENDING,
     STATUS_EXPIRED,
     STATUS_INACTIVE,
+    STATUS_TERMINATED,
     UNIT_DAYS,
     UNIT_MONTHS,
     UNIT_WEEKS,
@@ -59,14 +60,17 @@ def contract_status(
     valid_to: date | None,
     notify_before_value: int = 0,
     notify_before_unit: str = DEFAULT_NOTIFY_BEFORE_UNIT,
+    terminated_on: date | None = None,
     today: date | None = None,
 ) -> str:
-    """Vrátí inactive / active / ending / expired (neukládá se do DB)."""
+    """Vrátí inactive / terminated / active / ending / expired (neukládá se do DB)."""
     if not active:
         return STATUS_INACTIVE
+    current = today or date.today()
+    if terminated_on is not None and current >= terminated_on:
+        return STATUS_TERMINATED
     if indefinite or valid_to is None:
         return STATUS_ACTIVE
-    current = today or date.today()
     if current > valid_to:
         return STATUS_EXPIRED
     start = notify_start_date(valid_to, notify_before_value, notify_before_unit)

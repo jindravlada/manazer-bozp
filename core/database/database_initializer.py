@@ -285,6 +285,7 @@ def initialize_database() -> None:
     _ensure_test_employee_central_links()
     _ensure_ozo_person_title_columns()
     _ensure_ozo_person_period_notify_columns()
+    _ensure_ozo_contract_termination_columns()
     _migrate_ozo_person_periods()
     _ensure_employer_columns()
     _ensure_task_columns()
@@ -754,6 +755,17 @@ def _ensure_test_employee_central_links() -> None:
             )
         )
         connection.commit()
+
+
+def _ensure_ozo_contract_termination_columns() -> None:
+    """Doplní ukončení smlouvy. Stávající řádky nemění."""
+    columns = _table_columns("ozo_contracts")
+    if not columns:
+        return
+    if "terminated_on" not in columns:
+        _add_column("ozo_contracts", "terminated_on DATE")
+    if "termination_reason" not in columns:
+        _add_column("ozo_contracts", "termination_reason TEXT DEFAULT ''")
 
 
 def _ensure_ozo_person_title_columns() -> None:

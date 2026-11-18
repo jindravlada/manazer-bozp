@@ -59,6 +59,7 @@ ITEM_NOT_FOUND_MESSAGE = "Smlouva OZO nebyla nalezena."
 EMPLOYER_NAME_REQUIRED_MESSAGE = "Vyplňte název zaměstnavatele / objednatele."
 VALID_FROM_REQUIRED_MESSAGE = "Vyplňte datum platnosti od."
 VALID_TO_REQUIRED_MESSAGE = "U smlouvy na dobu určitou vyplňte platnost do."
+TERMINATION_PAIR_MESSAGE = "Datum a důvod ukončení smlouvy zadejte společně."
 OVERLAP_MESSAGE = (
     "Pro stejné IČO již existuje smlouva s překrývající se platností. "
     "Upravte interval platnosti nebo ukončete stávající smlouvu datem Platnost do."
@@ -96,12 +97,14 @@ STATUS_INACTIVE = "inactive"
 STATUS_ACTIVE = "active"
 STATUS_ENDING = "ending"
 STATUS_EXPIRED = "expired"
+STATUS_TERMINATED = "terminated"
 
 STATUS_LABELS = {
     STATUS_INACTIVE: "Neaktivní",
     STATUS_ACTIVE: "Aktivní",
     STATUS_ENDING: "Končí",
     STATUS_EXPIRED: "Po platnosti",
+    STATUS_TERMINATED: "Ukončená",
 }
 
 COL_ID = 0

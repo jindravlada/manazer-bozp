@@ -46,8 +46,11 @@ class OzoContract(Base):
 
     services_scope: Mapped[str] = mapped_column(Text, default="")
     note: Mapped[str] = mapped_column(Text, default="")
+    # Skutečné ukončení. Prázdné = smlouva nebyla ukončena.
+    # Nemění sjednané valid_to ani indefinite.
+    terminated_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    termination_reason: Mapped[str] = mapped_column(Text, default="", nullable=False)
     # Výjimečná technická archivace chybného záznamu – neukončuje smlouvu.
-    # Ukončení platnosti = valid_to / indefinite=False (stav Po platnosti).
     active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)

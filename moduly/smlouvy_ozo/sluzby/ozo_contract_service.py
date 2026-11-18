@@ -10,6 +10,7 @@ from moduly.smlouvy_ozo.constants import (
     EMPLOYER_NAME_REQUIRED_MESSAGE,
     NOTIFY_UNITS,
     OVERLAP_MESSAGE,
+    TERMINATION_PAIR_MESSAGE,
     VALID_FROM_REQUIRED_MESSAGE,
     VALID_TO_REQUIRED_MESSAGE,
 )
@@ -119,6 +120,7 @@ class OzoContractService:
             valid_to=contract.valid_to,
             notify_before_value=int(contract.notify_before_value or 0),
             notify_before_unit=contract.notify_before_unit or DEFAULT_NOTIFY_BEFORE_UNIT,
+            terminated_on=contract.terminated_on,
             today=today,
         )
 
@@ -141,6 +143,8 @@ class OzoContractService:
         services_scope: str = "",
         note: str = "",
         active: bool = True,
+        terminated_on: date | None = None,
+        termination_reason: str = "",
     ) -> OzoContract:
         data = self._validated(
             employer_name=employer_name,
@@ -159,6 +163,8 @@ class OzoContractService:
             services_scope=services_scope,
             note=note,
             active=active,
+            terminated_on=terminated_on,
+            termination_reason=termination_reason,
         )
         contract = OzoContract(**data)
         return self.repository.add(contract)
@@ -188,6 +194,10 @@ class OzoContractService:
             services_scope=fields.get("services_scope", contract.services_scope),
             note=fields.get("note", contract.note),
             active=fields.get("active", contract.active),
+            terminated_on=fields.get("terminated_on", contract.terminated_on),
+            termination_reason=fields.get(
+                "termination_reason", contract.termination_reason
+            ),
             exclude_id=contract_id,
         )
         for key, value in data.items():
@@ -254,6 +264,8 @@ class OzoContractService:
         services_scope: str = "",
         note: str = "",
         active: bool = True,
+        terminated_on: date | None = None,
+        termination_reason: str = "",
         exclude_id: int | None = None,
     ) -> dict:
         name = (employer_name or "").strip()
@@ -267,6 +279,10 @@ class OzoContractService:
             valid_to = None
         elif valid_to is None:
             raise OzoContractValidationError(VALID_TO_REQUIRED_MESSAGE)
+
+        reason = (termination_reason or "").strip()
+        if (terminated_on is None) != (reason == ""):
+            raise OzoContractValidationError(TERMINATION_PAIR_MESSAGE)
 
         notify_value = int(notify_before_value or 0)
         if notify_value < 0:
@@ -311,6 +327,8 @@ class OzoContractService:
             "services_scope": (services_scope or "").strip(),
             "note": (note or "").strip(),
             "active": bool(active),
+            "terminated_on": terminated_on,
+            "termination_reason": reason,
         }
 
 
