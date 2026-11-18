@@ -181,6 +181,16 @@ with patch.object(Path, "home", return_value=tmp):
         image = widget.grab().toImage()
         return image.pixelColor(max(image.width() // 2, 0), 0).name()
 
+    from PySide6.QtGui import QFontMetrics
+
+    def text_fits(label):
+        if not label.text():
+            return True
+        need = QFontMetrics(label.font()).horizontalAdvance(label.text())
+        if label.wordWrap():
+            return label.height() + 2 >= label.heightForWidth(max(label.width(), 1))
+        return label.width() + 1 >= need
+
     for width in (1100, 1280, 1440, 1680):
         sizes, xs = widths(width)
         assert xs == sorted(xs), (width, xs)
@@ -192,6 +202,19 @@ with patch.object(Path, "home", return_value=tmp):
         edges = [frame_edge(widget) for widget in widgets]
         assert edges == ["#d6dce5"] * 4, (width, edges)
         assert page.novinky.layout().contentsMargins().left() > 0
+        gap = page.summary.layout().spacing()
+        pair = page.summary.overdue.width() + gap + page.summary.today.width()
+        assert abs(page.header.width() - pair) <= 8, (width, page.header.width(), pair)
+        assert text_fits(page.header.findChild(QLabel, "PageTitle"))
+        info = next(label for label in page.header.findChildren(QLabel) if label.objectName() == "InfoText")
+        assert text_fits(info), (width, info.width(), info.height(), info.text())
+        assert page.novinky.title_label.font().pixelSize() >= 16
+        assert text_fits(page.novinky.title_label)
+        assert text_fits(page.novinky.value_label)
+        assert text_fits(page.novinky.subtitle_label), (width, page.novinky.subtitle_label.geometry().getRect())
+        for button in page.quick_actions.findChildren(QPushButton):
+            advance = QFontMetrics(button.font()).horizontalAdvance(button.text())
+            assert button.width() >= advance, (width, button.text(), button.width(), advance)
     narrow, wide = widths(1100)[0], widths(1680)[0]
     assert wide[1] > narrow[1]
     assert wide[2] > narrow[2]

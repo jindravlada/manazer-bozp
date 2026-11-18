@@ -1,5 +1,5 @@
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QIcon
+from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtGui import QFontMetrics, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,
@@ -72,6 +72,17 @@ class DashboardPage(QWidget):
         self.refresh_sprava_dat_callback = refresh_sprava_dat_callback
         self.open_exam_validity_callback = open_exam_validity_callback
         self.open_novinky_callback = open_novinky_callback
+        self._top_sync_pending = False
+        self._top_syncing = False
+        self._top_sync_passes = 0
+        self._quick_rows = 1
+        self._quick_one_row_width = 0
+        self._applied_icon_size = 0
+        self._header_icon = None
+        self._header_icon_base = None
+        self._header_icon_section = None
+        self._header_title = None
+        self._header_subtitle = None
 
         self.setStyleSheet("""
             QFrame#HeaderCard,
@@ -101,6 +112,12 @@ class DashboardPage(QWidget):
 
             QLabel#DashboardCardTitle {
                 font-size: 11px;
+            }
+
+            QLabel#NovinkyCardTitle {
+                font-size: 18px;
+                font-weight: 700;
+                color: #174a8b;
             }
 
             QLabel#DashboardCardValue {
@@ -139,6 +156,7 @@ class DashboardPage(QWidget):
 
         content = QWidget()
         self.scroll_area.setWidget(content)
+        content.installEventFilter(self)
 
         layout = QVBoxLayout(content)
         layout.setContentsMargins(28, 24, 28, 24)
@@ -150,10 +168,11 @@ class DashboardPage(QWidget):
         self.novinky = NovinkyDashboardCard(open_callback=self.open_novinky_callback)
         self.days_without_accident = DaysWithoutAccidentWidget(compact=True)
         self.quick_actions = self._create_quick_actions()
-        top_row.addWidget(self.header, 2)
+        # Šířku pracovní plochy drží _sync_top_row u dvou dlaždic; zbytek patří novinkám.
+        top_row.addWidget(self.header, 0)
         top_row.addWidget(self.novinky, 1)
-        top_row.addWidget(self.days_without_accident, 1)
-        top_row.addWidget(self.quick_actions, 2)
+        top_row.addWidget(self.days_without_accident, 0)
+        top_row.addWidget(self.quick_actions, 0)
         layout.addLayout(top_row)
 
         self.summary = SummaryWidget()
@@ -262,15 +281,32 @@ class DashboardPage(QWidget):
 
         title = QLabel("Pracovní plocha")
         title.setObjectName("PageTitle")
+        title.setWordWrap(False)
+        title.setMinimumWidth(0)
+        title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
 
         subtitle = QLabel("Dobrý den. Co dnes budeme řešit?")
         subtitle.setObjectName("InfoText")
+        subtitle.setWordWrap(True)
+        subtitle.setMinimumWidth(0)
+        subtitle.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
 
         text_layout.addWidget(title, 0, Qt.AlignmentFlag.AlignTop)
         text_layout.addWidget(subtitle, 0, Qt.AlignmentFlag.AlignTop)
         text_layout.addStretch(1)
 
+        self._header_title = title
+        self._header_subtitle = subtitle
+        self._header_icon_section = None
+        self._header_icon = None
+        self._header_icon_base = None
         if icon_layout.count() > 0:
+            icon_label = icon_layout.itemAt(0).widget()
+            if isinstance(icon_label, QLabel) and icon_label.pixmap() is not None:
+                self._header_icon = icon_label
+                self._header_icon_base = QPixmap(icon_label.pixmap())
+                self._applied_icon_size = header_icon_size
+            self._header_icon_section = icon_section
             layout.addWidget(icon_section, 0, Qt.AlignmentFlag.AlignTop)
         layout.addWidget(text_section, 1, Qt.AlignmentFlag.AlignTop)
 
@@ -286,6 +322,285 @@ class DashboardPage(QWidget):
     def _sync_indicator_halves(self) -> None:
         tests_visible = not self.exam_retraining.isHidden()
         self.exam_separator.setVisible(tests_visible)
+        if self.isVisible():
+            self._schedule_top_sync()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._schedule_top_sync()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._schedule_top_sync()
+
+    def _schedule_top_sync(self) -> None:
+        if self._top_sync_pending:
+            return
+        self._top_sync_pending = True
+        QTimer.singleShot(0, self._run_top_sync)
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802
+        content = self.scroll_area.widget()
+        if (
+            watched is content
+            and event.type() == QEvent.Type.Resize
+            and not self._top_syncing
+        ):
+            self._schedule_top_sync()
+        return super().eventFilter(watched, event)
+
+    def _run_top_sync(self) -> None:
+        self._top_sync_pending = False
+        self._sync_top_row()
+        pair = self._summary_pair_width()
+        if pair > 80 and abs(self.header.width() - pair) > 3 and self._top_sync_passes < 4:
+            self._top_sync_passes += 1
+            self._schedule_top_sync()
+            return
+        self._top_sync_passes = 0
+
+    def _top_row_area(self) -> int:
+        content = self.scroll_area.widget()
+        if content is None or content.layout() is None:
+            return 0
+        margins = content.layout().contentsMargins()
+        return content.width() - margins.left() - margins.right() - 14 * 3
+
+    def _summary_pair_width(self) -> int:
+        """Šířka dlaždic Po termínu a Dnes včetně mezery mezi nimi."""
+        if self.summary.width() <= 0 or self.summary.overdue.width() <= 0:
+            return 0
+        gap = self.summary.layout().spacing()
+        return self.summary.overdue.width() + gap + self.summary.today.width()
+
+    def _width_for_height(self, label: QLabel, max_height: int, cap: int = 420) -> int:
+        if max_height <= 0 or not label.text():
+            return 0
+        if label.heightForWidth(cap) > max_height:
+            return cap
+        low, high = 40, cap
+        while low < high:
+            mid = (low + high) // 2
+            if label.heightForWidth(mid) <= max_height:
+                high = mid
+            else:
+                low = mid + 1
+        return low
+
+    def _days_floor_width(self) -> int:
+        panel = self.days_without_accident
+        margins = panel.layout.contentsMargins()
+        budget = panel.height() - margins.top() - margins.bottom()
+        if budget <= 0:
+            budget = 100 - margins.top() - margins.bottom()
+        inner = self._width_for_height(panel.content, budget)
+        return inner + margins.left() + margins.right() + 4
+
+    def _news_floor_width(self) -> int:
+        card = self.novinky
+        margins = card.layout().contentsMargins()
+        spacing = card.layout().spacing()
+        title_h = max(card.title_label.fontMetrics().height(), 18)
+        value_h = max(card.value_label.fontMetrics().height(), 20)
+        card_h = card.height() if card.height() > 0 else 100
+        budget = card_h - margins.top() - margins.bottom() - title_h - value_h - spacing * 2
+        budget = max(budget, card.subtitle_label.fontMetrics().height())
+        subtitle_w = 0
+        if card.subtitle_label.isVisible() and card.subtitle_label.text():
+            subtitle_w = self._width_for_height(card.subtitle_label, budget)
+        title_w = card.title_label.fontMetrics().horizontalAdvance(card.title_label.text()) + 2
+        value_w = card.value_label.fontMetrics().horizontalAdvance(card.value_label.text()) + 2
+        inner = max(title_w, value_w, subtitle_w)
+        # Horní mez, aby zalamovaný popisek nerozšířil kartu na úkor ostatních.
+        inner = min(inner, max(title_w, value_w, 220))
+        return inner + margins.left() + margins.right() + 4
+
+    def _quick_row_width(self, buttons: list[QPushButton], horizontal_margin: int) -> int:
+        spacing = self._quick_layout.horizontalSpacing()
+        if spacing < 0:
+            spacing = 10
+        if not buttons:
+            return horizontal_margin * 2
+        total = sum(button.sizeHint().width() for button in buttons)
+        total += spacing * (len(buttons) - 1)
+        return total + horizontal_margin * 2
+
+    def _set_quick_rows(self, rows: int) -> None:
+        if rows == self._quick_rows:
+            return
+        compact = (
+            "min-height: 30px; max-height: 32px; padding: 2px 10px; font-weight: 600;"
+            if rows == 2
+            else ""
+        )
+        for button in self._quick_buttons:
+            if button.styleSheet() != compact:
+                button.setStyleSheet(compact)
+                button.style().unpolish(button)
+                button.style().polish(button)
+                button.updateGeometry()
+        layout = self._quick_layout
+        for button in self._quick_buttons:
+            layout.removeWidget(button)
+        while layout.count():
+            layout.takeAt(0)
+        for column in range(8):
+            layout.setColumnStretch(column, 0)
+        if rows == 1:
+            layout.setContentsMargins(16, 12, 16, 12)
+            for column, button in enumerate(self._quick_buttons):
+                layout.addWidget(button, 0, column, Qt.AlignmentFlag.AlignVCenter)
+            layout.setColumnStretch(len(self._quick_buttons), 1)
+        else:
+            layout.setContentsMargins(12, 8, 12, 8)
+            for index, button in enumerate(self._quick_buttons):
+                layout.addWidget(
+                    button,
+                    index // 3,
+                    index % 3,
+                    Qt.AlignmentFlag.AlignVCenter,
+                )
+            layout.setColumnStretch(3, 1)
+        self._quick_rows = rows
+
+    def _header_text_fits(self) -> bool:
+        title = self._header_title
+        subtitle = self._header_subtitle
+        if title is None or title.width() <= 0:
+            return False
+        title_need = QFontMetrics(title.font()).horizontalAdvance(title.text())
+        if title.width() + 1 < title_need:
+            return False
+        if subtitle is not None and subtitle.text():
+            needed = subtitle.heightForWidth(max(subtitle.width(), 1))
+            margins = self.header.layout().contentsMargins()
+            available = (
+                self.header.height()
+                - margins.top()
+                - margins.bottom()
+                - title.sizeHint().height()
+                - self.header.layout().spacing()
+            )
+            if available + 2 < needed:
+                return False
+            subtitle.setMinimumHeight(needed)
+        return True
+
+    def _apply_header_metrics(
+        self,
+        icon_size: int,
+        title_px: int,
+        left: int,
+        right: int,
+        gap: int,
+        top: int = 16,
+    ) -> None:
+        layout = self.header.layout()
+        layout.setContentsMargins(left, top, right, top)
+        if self._header_icon_section is not None:
+            self._header_icon_section.layout().setContentsMargins(0, 0, gap, 0)
+        if self._header_icon is not None and self._header_icon_base is not None:
+            if icon_size != self._applied_icon_size:
+                scaled = self._header_icon_base.scaled(
+                    icon_size,
+                    icon_size,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+                self._header_icon.setPixmap(scaled)
+                self._header_icon.setFixedSize(icon_size, icon_size)
+                self._applied_icon_size = icon_size
+        style = f"font-size: {title_px}px; font-weight: 700; color: #174a8b;"
+        title = self._header_title
+        if title is not None and title.styleSheet() != style:
+            title.setStyleSheet(style)
+            title.style().unpolish(title)
+            title.style().polish(title)
+        layout.activate()
+
+    def _fit_header(self, width: int) -> None:
+        """Nechá celý nadpis i pozdrav ve šířce srovnané s dlaždicemi."""
+        candidates = (
+            (60, 28, 18, 20, 18, 16),
+            (60, 28, 14, 16, 12, 12),
+            (60, 28, 12, 12, 10, 10),
+            (60, 24, 12, 12, 10, 8),
+            (60, 22, 12, 12, 10, 8),
+            (60, 20, 12, 12, 10, 8),
+            (60, 18, 10, 10, 8, 6),
+            (48, 18, 10, 10, 8, 6),
+        )
+        if self._header_icon is None:
+            candidates = tuple(
+                (0, title_px, left, right, 0, top)
+                for _, title_px, left, right, _gap, top in candidates
+            )
+        subtitle = self._header_subtitle
+        for icon_size, title_px, left, right, gap, top in candidates:
+            if subtitle is not None:
+                subtitle.setMinimumHeight(0)
+            self._apply_header_metrics(icon_size, title_px, left, right, gap, top)
+            title = self._header_title
+            if title is not None and title.width() <= 0:
+                return
+            if self._header_text_fits():
+                return
+        self._apply_header_metrics(*candidates[-1])
+
+    def _sync_top_row(self) -> None:
+        """Pracovní plocha ≈ Po termínu + Dnes, uvolněná šířka patří novinkám."""
+        if self._top_syncing:
+            return
+        self._top_syncing = True
+        try:
+            self._sync_top_row_now()
+        finally:
+            self._top_syncing = False
+
+    def _sync_top_row_now(self) -> None:
+        area = self._top_row_area()
+        pair = self._summary_pair_width()
+        if area < 240 or pair < 80 or not self._quick_buttons:
+            return
+        if self._quick_rows == 1 or self._quick_one_row_width <= 0:
+            if self._quick_rows != 1:
+                self._set_quick_rows(1)
+            self._quick_one_row_width = self._quick_row_width(self._quick_buttons, 16)
+        one_row = self._quick_one_row_width
+        days_floor = self._days_floor_width()
+        news_floor = self._news_floor_width()
+        wrap = area - pair - one_row < days_floor + news_floor
+        self._set_quick_rows(2 if wrap else 1)
+        if wrap:
+            columns = [0, 0, 0]
+            for index, button in enumerate(self._quick_buttons):
+                columns[index % 3] = max(columns[index % 3], button.sizeHint().width())
+            spacing = self._quick_layout.horizontalSpacing()
+            if spacing < 0:
+                spacing = 10
+            margins = self._quick_layout.contentsMargins()
+            quick_width = (
+                sum(columns)
+                + spacing * 2
+                + margins.left()
+                + margins.right()
+            )
+            self.quick_actions.updateGeometry()
+            quick_width = max(quick_width, self.quick_actions.sizeHint().width())
+        else:
+            quick_width = one_row
+        remain = max(0, area - pair - quick_width)
+        days_width = max(days_floor, int(area * 0.16))
+        if remain - days_width < news_floor:
+            days_width = max(80, remain - news_floor)
+        days_width = min(max(days_width, 80), max(80, remain - 80))
+        self.header.setFixedWidth(pair)
+        self._fit_header(pair)
+        self.days_without_accident.setFixedWidth(days_width)
+        self.quick_actions.setFixedWidth(max(quick_width, 80))
+        content = self.scroll_area.widget()
+        if content is not None and content.layout() is not None:
+            content.layout().activate()
 
     def _create_quick_actions(self) -> QFrame:
         panel = QFrame()
@@ -293,9 +608,13 @@ class DashboardPage(QWidget):
         panel.setFixedHeight(100)
         panel.setMinimumWidth(0)
 
-        layout = QHBoxLayout(panel)
+        layout = QGridLayout(panel)
         layout.setContentsMargins(16, 12, 16, 12)
-        layout.setSpacing(10)
+        layout.setHorizontalSpacing(10)
+        layout.setVerticalSpacing(6)
+        self._quick_layout = layout
+        self._quick_buttons: list[QPushButton] = []
+        self._quick_rows = 1
 
         buttons = [
             ("+ Úraz", True),
@@ -305,10 +624,11 @@ class DashboardPage(QWidget):
             ("♻ Obnova", True),
         ]
 
-        for text, enabled in buttons:
+        for column, (text, enabled) in enumerate(buttons):
             button = QPushButton(text)
             button.setObjectName("QuickButton")
             button.setEnabled(enabled)
+            button.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
 
             if text == "+ Úraz" and self.open_accidents_callback:
                 button.clicked.connect(self.open_accidents_callback)
@@ -321,9 +641,10 @@ class DashboardPage(QWidget):
             elif text == "♻ Obnova":
                 button.clicked.connect(self._show_restore_dialog)
 
-            layout.addWidget(button)
+            self._quick_buttons.append(button)
+            layout.addWidget(button, 0, column, Qt.AlignmentFlag.AlignVCenter)
 
-        layout.addStretch()
+        layout.setColumnStretch(len(buttons), 1)
         return panel
 
     def _show_backup_dialog(self) -> None:

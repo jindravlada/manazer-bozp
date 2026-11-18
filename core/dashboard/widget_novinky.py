@@ -39,6 +39,10 @@ class NovinkyDashboardCard(DashboardCard):
         self.setMinimumWidth(0)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.title_label.setObjectName("NovinkyCardTitle")
+        self.title_label.setStyleSheet(
+            "font-size: 18px; font-weight: 700; color: #174a8b;"
+        )
         self.value_label.setMinimumWidth(0)
         self.value_label.setStyleSheet("font-size: 20px; font-weight: 800; color: #174a8b;")
         for label in (self.title_label, self.value_label, self.subtitle_label):
