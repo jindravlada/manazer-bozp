@@ -78,6 +78,9 @@ class OzoSmlouvy5TestCase(unittest.TestCase):
         with self.assertRaises(OzoContractValidationError) as ctx:
             self._create(employer_name="Duplicita")
         self.assertEqual(str(ctx.exception), OVERLAP_MESSAGE)
+        self.assertIn("Ukončení smlouvy", OVERLAP_MESSAGE)
+        self.assertIn("Platnost do", OVERLAP_MESSAGE)
+        self.assertNotIn("datem Platnost do", OVERLAP_MESSAGE)
 
     def test_definite_overlap_blocked(self) -> None:
         self._create(

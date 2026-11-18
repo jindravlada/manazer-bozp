@@ -63,7 +63,9 @@ VALID_TO_REQUIRED_MESSAGE = "U smlouvy na dobu určitou vyplňte platnost do."
 TERMINATION_PAIR_MESSAGE = "Datum a důvod ukončení smlouvy zadejte společně."
 OVERLAP_MESSAGE = (
     "Pro stejné IČO již existuje smlouva s překrývající se platností. "
-    "Upravte interval platnosti nebo ukončete stávající smlouvu datem Platnost do."
+    "Skutečné ukončení zadejte v sekci „Ukončení smlouvy“. "
+    "Sjednané datum Platnost do ponechte a upravte ho jen tehdy, "
+    "když bylo zadáno chybně."
 )
 YEAR_REQUIRED_FOR_LIST_MESSAGE = "Pro chronologický seznam smluv vyberte kalendářní rok."
 OZO_PERSON_MISSING_MESSAGE = (
