@@ -34,6 +34,8 @@ from moduly.smlouvy_ozo.constants import (
     MODULE_NAME,
     OZO_PERSON_MISSING_MESSAGE,
     SHOW_INACTIVE_LABEL,
+    SHOW_TERMINATED_LABEL,
+    STATUS_TERMINATED,
     YEAR_FILTER_ALL,
     YEAR_REQUIRED_FOR_LIST_MESSAGE,
     YEAR_SPIN_ALL_VALUE,
@@ -86,6 +88,8 @@ class SmlouvyOzoPage(QWidget):
         # Výjimečně archivované (active=False) záznamy – ne běžné ukončení smlouvy.
         self.show_inactive = QCheckBox(SHOW_INACTIVE_LABEL)
         toolbar.addWidget(self.show_inactive)
+        self.only_terminated = QCheckBox(SHOW_TERMINATED_LABEL)
+        toolbar.addWidget(self.only_terminated)
 
         self.table = OzoContractTable()
         configure_table_columns(self.table, "ozo_contracts")
@@ -107,6 +111,7 @@ class SmlouvyOzoPage(QWidget):
         self.list_btn.clicked.connect(self.open_chronological_list)
         self.year_filter.valueChanged.connect(self._on_year_filter_changed)
         self.show_inactive.toggled.connect(self.refresh)
+        self.only_terminated.toggled.connect(self.refresh)
         self.table.doubleClicked.connect(self.edit_selected)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._show_context_menu)
@@ -134,8 +139,9 @@ class SmlouvyOzoPage(QWidget):
         return value
 
     def _on_year_filter_changed(self, *_args) -> None:
-        # Při výběru roku je historie včetně archivovaných – checkbox se nepoužívá.
+        # Při výběru roku je historie včetně archivovaných – filtry evidence se nepoužívají.
         self.show_inactive.setEnabled(self.selected_year() is None)
+        self.only_terminated.setEnabled(self.selected_year() is None)
         self.refresh()
 
     def _populate_year_filter(self, *, select_year: int | None = None) -> None:
@@ -150,10 +156,12 @@ class SmlouvyOzoPage(QWidget):
             # mimo rozsah – výchozí aktuální rok
             self.year_filter.setValue(date.today().year)
         self.year_filter.blockSignals(False)
-        # Při výběru roku je historie včetně archivovaných – checkbox se nepoužívá.
+        # Při výběru roku je historie včetně archivovaných – filtry evidence se nepoužívají.
         self.show_inactive.setEnabled(self.selected_year() is None)
+        self.only_terminated.setEnabled(self.selected_year() is None)
 
-    def refresh(self) -> None:
+    def refresh(self, *, today: date | None = None) -> None:
+        current = today or date.today()
         year = self.selected_year()
         if year is not None:
             contracts = ozo_contract_service.list_for_calendar_year(year)
@@ -164,8 +172,15 @@ class SmlouvyOzoPage(QWidget):
         else:
             contracts = ozo_contract_service.get_all(active_only=True)
             empty_text = EMPTY_STATE_TEXT
+        if year is None and self.only_terminated.isChecked():
+            contracts = [
+                contract
+                for contract in contracts
+                if ozo_contract_service.status_for(contract, today=current)
+                == STATUS_TERMINATED
+            ]
 
-        self.table.load_contracts(contracts)
+        self.table.load_contracts(contracts, today=current)
         configure_table_columns(self.table, "ozo_contracts")
         self.table.clear_selection()
         self.text_filter.update_count()

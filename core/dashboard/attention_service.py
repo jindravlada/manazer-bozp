@@ -473,6 +473,7 @@ def _from_ozo_contracts(today: date) -> list[AttentionItem]:
             valid_to=contract.valid_to,
             notify_before_value=int(contract.notify_before_value or 0),
             notify_before_unit=contract.notify_before_unit or "",
+            terminated_on=contract.terminated_on,
             today=today,
         ):
             continue

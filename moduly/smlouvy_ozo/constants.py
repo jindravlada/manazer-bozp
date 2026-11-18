@@ -48,6 +48,7 @@ CERTIFICATE_EMPTY_STATE = "Nejsou evidována žádná ostatní osvědčení."
 CERTIFICATE_NOT_FOUND_MESSAGE = "Osvědčení nebylo nalezeno."
 
 SHOW_INACTIVE_LABEL = "Zobrazit neaktivní"
+SHOW_TERMINATED_LABEL = "Jen ukončené"
 YEAR_FILTER_ALL = "Vše"
 YEAR_SPIN_MIN = 1900
 YEAR_SPIN_MAX = 2100

@@ -86,9 +86,13 @@ def is_due_for_attention(
     valid_to: date | None,
     notify_before_value: int = 0,
     notify_before_unit: str = DEFAULT_NOTIFY_BEFORE_UNIT,
+    terminated_on: date | None = None,
     today: date | None = None,
 ) -> bool:
     """True od data upozornění (valid_to − předstih) u aktivní smlouvy na dobu určitou."""
+    current = today or date.today()
+    if terminated_on is not None and current >= terminated_on:
+        return False
     if not active or indefinite or valid_to is None:
         return False
     notify_on = notify_start_date(
@@ -98,5 +102,4 @@ def is_due_for_attention(
     )
     if notify_on is None:
         return False
-    current = today or date.today()
     return current >= notify_on

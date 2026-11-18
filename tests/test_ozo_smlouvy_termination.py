@@ -83,7 +83,15 @@ with patch.object(Path, "home", return_value=_TMP):
 
     from PySide6.QtWidgets import QApplication
 
+    from core.dashboard.attention_item import ITEM_TYPE_OZO_CONTRACT
+    from core.dashboard.attention_service import (
+        count_overdue_attention_items,
+        get_attention_items,
+    )
+    from core.dashboard.widget_today import TodayWidget, overdue_ozo_contract_items
     from moduly.smlouvy_ozo.constants import (
+        COL_EMPLOYER,
+        COL_STATUS,
         STATUS_ACTIVE,
         STATUS_ENDING,
         STATUS_EXPIRED,
@@ -93,6 +101,7 @@ with patch.object(Path, "home", return_value=_TMP):
         status_label,
     )
     from moduly.smlouvy_ozo.ui.ozo_contract_dialog import OzoContractDialog
+    from moduly.smlouvy_ozo.ui.smlouvy_ozo_page import SmlouvyOzoPage
     from moduly.smlouvy_ozo.sluzby.ozo_contract_service import (
         OzoContractValidationError,
         ozo_contract_service,
@@ -355,3 +364,218 @@ class OzoContractTerminationTests(unittest.TestCase):
         self.assertEqual(cleared.valid_to, date(2027, 12, 31))
         self.assertTrue(cleared.active)
         dialog.close()
+
+    def _ozo_attention(self, today: date):
+        return [
+            item
+            for item in get_attention_items(today=today)
+            if item.item_type == ITEM_TYPE_OZO_CONTRACT
+        ]
+
+    def _all_years(self, page: SmlouvyOzoPage) -> None:
+        page.year_filter.setValue(page.year_filter.minimum())
+        self.assertIsNone(page.selected_year())
+
+    def _status_by_name(self, page: SmlouvyOzoPage) -> dict[str, str]:
+        found = {}
+        for row in range(page.table.rowCount()):
+            found[page.table.item(row, COL_EMPLOYER).text()] = page.table.item(
+                row, COL_STATUS
+            ).text()
+        return found
+
+    def test_list_shows_terminated_and_can_filter_them(self) -> None:
+        today = date(2026, 11, 18)
+        ended = ozo_contract_service.create(
+            employer_name="Seznam ukončená",
+            ico="91919191",
+            valid_from=date(2026, 1, 1),
+            valid_to=date(2026, 12, 31),
+            indefinite=False,
+            terminated_on=date(2026, 6, 1),
+            termination_reason="Dohoda",
+        )
+        future = ozo_contract_service.create(
+            employer_name="Seznam budoucí",
+            ico="91919192",
+            valid_from=date(2026, 1, 1),
+            indefinite=True,
+            terminated_on=date(2026, 12, 1),
+            termination_reason="Výpověď",
+        )
+        open_contract = ozo_contract_service.create(
+            employer_name="Seznam běžná",
+            ico="91919193",
+            valid_from=date(2026, 1, 1),
+            valid_to=date(2026, 12, 31),
+            indefinite=False,
+        )
+        page = SmlouvyOzoPage()
+        self._all_years(page)
+        page.refresh(today=today)
+        statuses = self._status_by_name(page)
+        self.assertEqual(statuses["Seznam ukončená"], status_label(STATUS_TERMINATED))
+        self.assertEqual(statuses["Seznam budoucí"], status_label(STATUS_ACTIVE))
+        self.assertEqual(statuses["Seznam běžná"], status_label(STATUS_ACTIVE))
+        self.assertIn(ended.employer_name, statuses)
+        self.assertIn(future.employer_name, statuses)
+        self.assertIn(open_contract.employer_name, statuses)
+
+        page.only_terminated.setChecked(True)
+        page.refresh(today=today)
+        filtered = self._status_by_name(page)
+        self.assertEqual(filtered["Seznam ukončená"], status_label(STATUS_TERMINATED))
+        self.assertNotIn("Seznam budoucí", filtered)
+        self.assertNotIn("Seznam běžná", filtered)
+        self.assertTrue(all(status == status_label(STATUS_TERMINATED) for status in filtered.values()))
+        page.close()
+
+    def test_year_list_ignores_terminated_filter(self) -> None:
+        ozo_contract_service.create(
+            employer_name="Rok beze změny",
+            ico="91919194",
+            valid_from=date(2026, 1, 1),
+            indefinite=True,
+            terminated_on=date(2026, 3, 1),
+            termination_reason="Konec spolupráce",
+        )
+        page = SmlouvyOzoPage()
+        page.year_filter.setValue(2026)
+        self.assertFalse(page.only_terminated.isEnabled())
+        page.only_terminated.setChecked(True)
+        page.refresh(today=date(2026, 11, 18))
+        names = {
+            page.table.item(row, COL_EMPLOYER).text()
+            for row in range(page.table.rowCount())
+        }
+        self.assertIn("Rok beze změny", names)
+        self.assertIn("Stará neurčitá", names)
+        page.close()
+
+    def test_archive_stays_separate_from_terminated_filter(self) -> None:
+        today = date(2026, 11, 18)
+        contract = ozo_contract_service.create(
+            employer_name="Archiv není ukončení",
+            ico="91919195",
+            valid_from=date(2024, 1, 1),
+            indefinite=True,
+            terminated_on=date(2025, 1, 1),
+            termination_reason="Ukončeno před archivací",
+        )
+        ozo_contract_service.deactivate(contract.id)
+        page = SmlouvyOzoPage()
+        self._all_years(page)
+        page.refresh(today=today)
+        self.assertNotIn("Archiv není ukončení", self._status_by_name(page))
+        page.show_inactive.setChecked(True)
+        page.refresh(today=today)
+        self.assertEqual(
+            self._status_by_name(page)["Archiv není ukončení"],
+            status_label(STATUS_INACTIVE),
+        )
+        page.only_terminated.setChecked(True)
+        page.refresh(today=today)
+        self.assertNotIn("Archiv není ukončení", self._status_by_name(page))
+        page.close()
+
+    def test_dashboard_drops_terminated_contract_and_restores_it(self) -> None:
+        today = date(2030, 7, 1)
+        contract = ozo_contract_service.create(
+            employer_name="Dashboard po termínu",
+            ico="91919196",
+            contract_number="S-DASH",
+            valid_from=date(2030, 1, 1),
+            valid_to=date(2030, 6, 30),
+            indefinite=False,
+            notify_before_value=30,
+        )
+        self.assertTrue(
+            any(item.source_id == contract.id for item in self._ozo_attention(today))
+        )
+        before = count_overdue_attention_items(today=today)
+        self.assertTrue(
+            any(item.source_id == contract.id for item in overdue_ozo_contract_items(today))
+        )
+
+        ozo_contract_service.update(
+            contract.id,
+            terminated_on=date(2030, 6, 15),
+            termination_reason="Ukončeno před platností",
+        )
+        self.assertFalse(
+            any(item.source_id == contract.id for item in self._ozo_attention(today))
+        )
+        self.assertEqual(count_overdue_attention_items(today=today), before - 1)
+        self.assertFalse(
+            any(item.source_id == contract.id for item in overdue_ozo_contract_items(today))
+        )
+        widget = TodayWidget()
+        widget.refresh(today=today)
+        self.assertNotIn("Dashboard po termínu", widget.content.text())
+        widget.close()
+
+        ozo_contract_service.update(
+            contract.id,
+            terminated_on=None,
+            termination_reason="",
+        )
+        restored = ozo_contract_service.get_by_id(contract.id)
+        self.assertEqual(
+            ozo_contract_service.status_for(restored, today=today),
+            STATUS_EXPIRED,
+        )
+        self.assertEqual(restored.valid_to, date(2030, 6, 30))
+        self.assertFalse(restored.indefinite)
+        self.assertTrue(restored.active)
+        self.assertEqual(count_overdue_attention_items(today=today), before)
+        self.assertTrue(
+            any(item.source_id == contract.id for item in self._ozo_attention(today))
+        )
+
+    def test_future_termination_still_warns_until_the_date(self) -> None:
+        today = date(2030, 7, 1)
+        contract = ozo_contract_service.create(
+            employer_name="Dashboard budoucí",
+            ico="91919197",
+            valid_from=date(2030, 1, 1),
+            valid_to=date(2030, 6, 30),
+            indefinite=False,
+            terminated_on=date(2030, 8, 1),
+            termination_reason="Až v srpnu",
+        )
+        self.assertEqual(
+            ozo_contract_service.status_for(contract, today=today),
+            STATUS_EXPIRED,
+        )
+        self.assertTrue(
+            any(item.source_id == contract.id for item in self._ozo_attention(today))
+        )
+        self.assertTrue(
+            any(item.source_id == contract.id for item in overdue_ozo_contract_items(today))
+        )
+
+    def test_terminated_indefinite_is_listed_and_not_on_dashboard(self) -> None:
+        today = date(2026, 11, 18)
+        contract = ozo_contract_service.create(
+            employer_name="Neurčitá na ploše",
+            ico="91919198",
+            valid_from=date(2020, 1, 1),
+            indefinite=True,
+            terminated_on=date(2026, 1, 1),
+            termination_reason="Ukončení neurčité",
+        )
+        self.assertEqual(
+            ozo_contract_service.status_for(contract, today=today),
+            STATUS_TERMINATED,
+        )
+        self.assertFalse(
+            any(item.source_id == contract.id for item in self._ozo_attention(today))
+        )
+        page = SmlouvyOzoPage()
+        self._all_years(page)
+        page.refresh(today=today)
+        self.assertEqual(
+            self._status_by_name(page)["Neurčitá na ploše"],
+            status_label(STATUS_TERMINATED),
+        )
+        page.close()
