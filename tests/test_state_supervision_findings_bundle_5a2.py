@@ -620,7 +620,7 @@ class StateSupervisionFindingsBundle5a2TestCase(unittest.TestCase):
         self.assertIn("findings=", persist)
         self.assertIn("ACTION_CREATE_TASK", editor)
         agenda = inspect.getsource(AgendaPage)
-        self.assertEqual(agenda.count("self.tabs.addTab("), 4)
+        self.assertEqual(agenda.count("self.tabs.addTab("), 5)
 
         record = state_supervision_service.create_supervision(
             authority_name=f"Open {self.marker}"

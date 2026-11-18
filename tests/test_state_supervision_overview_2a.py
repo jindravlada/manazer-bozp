@@ -138,7 +138,7 @@ class StateSupervisionOverview2aTestCase(unittest.TestCase):
 
     def test_01_four_tabs_in_order(self) -> None:
         page = AgendaPage()
-        self.assertEqual(page.tabs.count(), 4)
+        self.assertEqual(page.tabs.count(), 5)
         self.assertEqual(page.tabs.tabText(0), TAB_TASKS_MEETINGS)
         self.assertEqual(page.tabs.tabText(1), TAB_STATE_SUPERVISION)
         self.assertEqual(page.tabs.tabText(2), TAB_PERIODIC)

@@ -43,6 +43,8 @@ from moduly.agenda.constants import (
 )
 from moduly.agenda.sluzby.agenda_service import agenda_service
 from moduly.agenda.ui.agenda_table import AgendaTable
+from moduly.novinky_bozp.constants import TAB_NOVINKY
+from moduly.novinky_bozp.ui.novinky_tab import NovinkyTab
 from moduly.periodicke_cinnosti.constants import TAB_PERIODIC, TAB_TASKS_MEETINGS
 from moduly.periodicke_cinnosti.ui.periodic_activities_tab import PeriodicActivitiesTab
 from moduly.rocni_plan.constants import TAB_YEARLY_PLAN
@@ -132,10 +134,12 @@ class AgendaPage(QWidget):
             on_changed=self._refresh_dashboard,
         )
 
+        self.novinky_tab = NovinkyTab(self)
         self.tabs.addTab(tasks_tab, TAB_TASKS_MEETINGS)
         self.tabs.addTab(self.state_supervision_tab, TAB_STATE_SUPERVISION)
         self.tabs.addTab(self.periodic_tab, TAB_PERIODIC)
         self.tabs.addTab(self.yearly_plan_tab, TAB_YEARLY_PLAN)
+        self.tabs.addTab(self.novinky_tab, TAB_NOVINKY)
         layout.addWidget(self.tabs)
 
         self.new_task_btn.clicked.connect(self.new_task)

@@ -23,6 +23,7 @@ from pathlib import Path
 FORMAT_INDEX = "manazer-bozp-novinky-index"
 FORMAT_REVIEW = "manazer-bozp-novinky-prehled"
 FORMAT_STATE = "manazer-bozp-novinky-local-state"
+FORMAT_READ = "manazer-bozp-novinky-precteno"
 FORMAT_VERSION = 1
 FEED_ID = "manazer-bozp-novinky"
 FEED_INDEX_URL = "https://jindravlada.github.io/manazer-bozp-novinky/index.json"
@@ -127,6 +128,86 @@ def nacti(uloziste: Path, *, today: date | None = None) -> Vysledek:
     return Vysledek(STAV_BEZE_ZMENY, tydny)
 
 
+@dataclass(frozen=True)
+class Polozka:
+    id: str
+    category: str
+    title: str
+    text: str
+    source_name: str
+    source_url: str
+    published_at: str
+    effective_at: str | None
+    practical_meaning: str
+    recommendation: str
+
+
+@dataclass(frozen=True)
+class Prehled:
+    week_id: str
+    issued_at: str
+    period_start: str
+    period_end: str
+    status: str
+    summary: str
+    ai_notice: str
+    content_markdown: str
+    items: tuple[Polozka, ...]
+
+
+def nacti_prehledy(uloziste: Path) -> tuple[Prehled, ...]:
+    """Vrátí platné místní přehledy od nejnovějšího. Na síť se nepřipojuje."""
+    strom = _nacti_platny_strom(Path(uloziste))
+    if strom is None or "index.json" not in strom:
+        return ()
+    try:
+        seznam = _over_seznam(strom["index.json"])
+        prehledy = tuple(_sestav_prehled(strom[odkaz.file], odkaz) for odkaz in seznam.reviews)
+    except (PrijemError, KeyError):
+        return ()
+    return tuple(sorted(prehledy, key=lambda item: item.week_id, reverse=True))
+
+
+def prectene_tydny(uloziste: Path) -> frozenset[str]:
+    """Vrátí týdny, které už uživatel otevřel. Poškozený soubor se bere jako prázdný."""
+    path = Path(uloziste) / "precteno.json"
+    if not path.is_file() or path.is_symlink():
+        return frozenset()
+    try:
+        obj = _objekt(_json(path.read_bytes()), {"format", "format_version", "weeks"})
+        _verze(obj["format_version"])
+    except PrijemError:
+        return frozenset()
+    if obj["format"] != FORMAT_READ or type(obj["weeks"]) is not list:
+        return frozenset()
+    weeks = []
+    for week_id in obj["weeks"]:
+        if type(week_id) is str and WEEK_ID_PATTERN.fullmatch(week_id) is not None:
+            weeks.append(week_id)
+    return frozenset(weeks)
+
+
+def oznac_precteno(uloziste: Path, week_id: str) -> None:
+    """Zapamatuje přečtený týden mimo stažené přehledy."""
+    if type(week_id) is not str or WEEK_ID_PATTERN.fullmatch(week_id) is None:
+        raise OvereniError("neplatný identifikátor týdne")
+    root = Path(uloziste)
+    if root.is_symlink():
+        raise PrijemError("úložiště je symbolický odkaz")
+    weeks = set(prectene_tydny(root))
+    weeks.add(week_id)
+    payload = {
+        "format": FORMAT_READ,
+        "format_version": FORMAT_VERSION,
+        "weeks": sorted(weeks),
+    }
+    root.mkdir(parents=True, exist_ok=True)
+    _zapis(
+        root / "precteno.json",
+        json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8") + b"\n",
+    )
+
+
 def _prijmi(root: Path, url: str, den: date, timeout: float, transport: str) -> Vysledek:
     _kontrola_adresy(url, transport)
     try:
@@ -208,6 +289,48 @@ def _odkaz(value: object) -> _Odkaz:
     if issued_at < end or issued_at > end + timedelta(days=MAX_ISSUE_LAG_DAYS):
         raise OvereniError("datum vydání neodpovídá sledovanému období")
     return _Odkaz(week_id, issued_at, start, end, file_name, digest)
+
+
+def _sestav_prehled(data: bytes, odkaz: _Odkaz) -> Prehled:
+    _over_prehled(data, odkaz)
+    obj = _json(data)
+    if type(obj) is not dict:
+        raise OvereniError("přehled musí být objekt")
+    items = tuple(_polozka_z_objektu(item) for item in obj["items"])
+    markdown = obj.get("content_markdown") or ""
+    summary = obj.get("summary") or ""
+    return Prehled(
+        week_id=odkaz.week_id,
+        issued_at=str(obj["issued_at"]),
+        period_start=str(obj["period"]["start"]),
+        period_end=str(obj["period"]["end"]),
+        status=str(obj["status"]),
+        summary=str(summary),
+        ai_notice=str(obj["ai_notice"]),
+        content_markdown=str(markdown),
+        items=items,
+    )
+
+
+def _polozka_z_objektu(value: object) -> Polozka:
+    if type(value) is not dict:
+        raise OvereniError("očekáván objekt JSON")
+    source = value["source"]
+    if type(source) is not dict:
+        raise OvereniError("očekáván objekt JSON")
+    effective = value["effective_at"]
+    return Polozka(
+        id=str(value["id"]),
+        category=str(value["category"]),
+        title=str(value["title"]),
+        text=str(value["text"]),
+        source_name=str(source["name"]),
+        source_url=str(source["url"]),
+        published_at=str(source["published_at"]),
+        effective_at=None if effective is None else str(effective),
+        practical_meaning=str(value["practical_meaning"]),
+        recommendation=str(value["recommendation"]),
+    )
 
 
 def _over_prehled(data: bytes, odkaz: _Odkaz) -> None:

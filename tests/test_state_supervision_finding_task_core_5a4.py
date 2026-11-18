@@ -561,7 +561,7 @@ class StateSupervisionFindingTaskCore5a4TestCase(unittest.TestCase):
         dialog.close()
 
         agenda = inspect.getsource(AgendaPage)
-        self.assertEqual(agenda.count("self.tabs.addTab("), 4)
+        self.assertEqual(agenda.count("self.tabs.addTab("), 5)
         self.assertIn("open_supervision", agenda)
         task_src = inspect.getsource(finding_task_service.__class__)
         self.assertNotIn("state_supervision", task_src)

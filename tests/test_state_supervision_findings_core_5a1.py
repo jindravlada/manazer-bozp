@@ -583,7 +583,7 @@ class StateSupervisionFindingsCore5a1TestCase(unittest.TestCase):
         self.assertIn("ACTION_CREATE_TASK", editor_source)
 
         agenda_source = inspect.getsource(AgendaPage)
-        self.assertEqual(agenda_source.count("self.tabs.addTab("), 4)
+        self.assertEqual(agenda_source.count("self.tabs.addTab("), 5)
 
         from moduly.externi_audity.modely import ExternalAuditFinding
 

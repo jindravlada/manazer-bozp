@@ -552,7 +552,7 @@ class StateSupervisionUpcoming6B2TestCase(unittest.TestCase):
             ),
         ):
             ss_index = page.tabs.indexOf(page.state_supervision_tab)
-            self.assertEqual(page.tabs.count(), 4)
+            self.assertEqual(page.tabs.count(), 5)
             self.assertEqual(page.tabs.tabText(ss_index), TAB_STATE_SUPERVISION)
             open_src = inspect.getsource(AgendaPage.open_supervision)
             self.assertIn("indexOf(self.state_supervision_tab)", open_src)

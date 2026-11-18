@@ -65,7 +65,7 @@ class AgendaRocni2bTestCase(unittest.TestCase):
 
     def test_agenda_has_three_tabs(self) -> None:
         page = AgendaPage()
-        self.assertEqual(page.tabs.count(), 4)
+        self.assertEqual(page.tabs.count(), 5)
         self.assertEqual(page.tabs.tabText(0), TAB_TASKS_MEETINGS)
         self.assertEqual(page.tabs.tabText(2), TAB_PERIODIC)
         self.assertEqual(page.tabs.tabText(3), TAB_YEARLY_PLAN)

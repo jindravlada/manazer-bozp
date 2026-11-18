@@ -653,7 +653,7 @@ class StateSupervisionFindingTaskUi5a5TestCase(unittest.TestCase):
         self.assertIsInstance(probe._editor, EditorDialogController)
         probe.close()
         page = AgendaPage()
-        self.assertEqual(page.tabs.count(), 4)
+        self.assertEqual(page.tabs.count(), 5)
         audit_finding = finding_service.create(
             ENTITY_AUDITY,
             88001,

@@ -187,7 +187,7 @@ class StateSupervisionAttachmentsTab4a4TestCase(unittest.TestCase):
         self.assertNotIn("AttachmentWidget", source)
 
         page_agenda = AgendaPage()
-        self.assertEqual(page_agenda.tabs.count(), 4)
+        self.assertEqual(page_agenda.tabs.count(), 5)
         self.assertEqual(page_agenda.tabs.tabText(0), TAB_TASKS_MEETINGS)
         self.assertEqual(page_agenda.tabs.tabText(1), TAB_STATE_SUPERVISION)
         self.assertEqual(page_agenda.tabs.tabText(2), TAB_PERIODIC)

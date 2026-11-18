@@ -532,7 +532,7 @@ class StateSupervisionReminders6B3TestCase(unittest.TestCase):
         )
 
         page = AgendaPage()
-        self.assertEqual(page.tabs.count(), 4)
+        self.assertEqual(page.tabs.count(), 5)
         opened: list[tuple] = []
 
         class FakeDialog:
@@ -672,7 +672,7 @@ class StateSupervisionReminders6B3TestCase(unittest.TestCase):
             inspect.getsource(TodayWidget.refresh),
         )
         page = AgendaPage()
-        self.assertEqual(page.tabs.count(), 4)
+        self.assertEqual(page.tabs.count(), 5)
         page.close()
         dialog = StateSupervisionEditorDialog()
         self.assertEqual(dialog.tabs.count(), 5)
