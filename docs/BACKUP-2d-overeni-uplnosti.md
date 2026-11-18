@@ -49,6 +49,7 @@ předpisy, Správa dat, `SettingsManager`, cesty AppImage/`project_root`), nejen
 | `templates/` | uživatelské ODT + `ensure_default_templates` | B | Ano | Soubory | Ano |
 | `konfigurace/sprava_dat.json` | `DataManagementSettingsService` | A | Ano | JSON (často absolutní cesty k ZIP) | Evidence OK; odkazy „Otevřít“ ne |
 | `snapshot_support_photos/` | zmrazené fotky metodické podpory auditů | A | Ano | Soubor SHA-adresovaný | Ano |
+| `novinky/` | stažené přehledy BOZP, přečtení, automatická kontrola | A | Ano | Celá složka, při obnově se neslučuje | Ano |
 | `export/` | exportní služby | D | Ne (volitelně `include_exports`) | Soubory | — |
 | `import/` | staging dialogů | D | Ne | Dočasné | — |
 | `logy/` | provoz | D | Ne | — | — |
@@ -82,7 +83,7 @@ skutečném domácím adresáři.
 ### Zahrnuto správně
 
 - SQLite evidence (včetně metadat AI/právních záznamů, úkolů, úrazů, auditů, …)
-- `prilohy/`, `control_results/`, `ciselniky/`, `templates/`, `konfigurace/`, `snapshot_support_photos/`
+- `prilohy/`, `control_results/`, `ciselniky/`, `templates/`, `konfigurace/`, `snapshot_support_photos/`, `novinky/`
 - `settings/settings.json`
 
 ### Zahrnuto částečně

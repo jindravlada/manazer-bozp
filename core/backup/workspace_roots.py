@@ -24,6 +24,7 @@ BACKUP_WORKSPACE_ROOTS: tuple[str, ...] = (
     "templates",
     "konfigurace",
     SNAPSHOT_SUPPORT_PHOTOS_DIR,
+    "novinky",
 )
 
 # Provozní / dočasné – záměrně mimo defaultní zálohu.

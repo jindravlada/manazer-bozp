@@ -48,7 +48,8 @@ archive.mbbackup
 │   ├── ciselniky/…
 │   ├── templates/…
 │   ├── konfigurace/…
-│   └── snapshot_support_photos/…   # zmrazené fotografie metodické podpory
+│   ├── snapshot_support_photos/…   # zmrazené fotografie metodické podpory
+│   └── novinky/…                   # stažené přehledy, čtení a automatická kontrola
 └── settings/
     └── settings.json          # pokud existuje (UI téma / okno)
 ```
@@ -56,10 +57,10 @@ archive.mbbackup
 ### Zahrnuto
 
 - SQLite evidence (`database/`)
-- `prilohy/`, `control_results/`, `ciselniky/`, `templates/`, `konfigurace/`, `snapshot_support_photos/`
+- `prilohy/`, `control_results/`, `ciselniky/`, `templates/`, `konfigurace/`, `snapshot_support_photos/`, `novinky/`
 - UI nastavení do `settings/` (mezera z BACKUP-0)
 
-Prázdný nebo chybějící `snapshot_support_photos/` zálohu neblokuje. Neznámé kořeny
+Prázdný nebo chybějící `snapshot_support_photos/` a chybějící `novinky/` zálohu neblokují. Starší balíček bez `novinky/` se obnoví; složka se neslučuje s pozdějšími daty. Neznámé kořeny
 první úrovně workspace se do archivu **nevkládají**; záloha se označí `INCOMPLETE`
 a názvy kořenů se zapíší do logu i do `metadata.unknown_workspace_roots`.
 
