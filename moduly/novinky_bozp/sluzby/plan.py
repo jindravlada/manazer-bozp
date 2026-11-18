@@ -13,6 +13,7 @@ GATE_TIME = time(9, 0)
 OPAKOVANI_MINUT = (15, 30, 60, 120, 180)
 FORMAT_AUTO = "manazer-bozp-novinky-automaticka-kontrola"
 _POSLUCHACI: list = []
+_OBSAH: list = []
 
 
 @dataclass(frozen=True)
@@ -129,6 +130,24 @@ def sledovat_automatickou_kontrolu(callback) -> None:
 def prestan_sledovat(callback) -> None:
     if callback in _POSLUCHACI:
         _POSLUCHACI.remove(callback)
+
+
+def sledovat_obsah(callback) -> None:
+    if callback not in _OBSAH:
+        _OBSAH.append(callback)
+
+
+def prestan_sledovat_obsah(callback) -> None:
+    if callback in _OBSAH:
+        _OBSAH.remove(callback)
+
+
+def oznam_obsah() -> None:
+    for callback in list(_OBSAH):
+        try:
+            callback()
+        except Exception:
+            continue
 
 
 def _praha(okamzik: datetime) -> datetime:

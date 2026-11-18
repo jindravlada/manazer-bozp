@@ -14,12 +14,22 @@ class DaysWithoutAccidentWidget(DashboardPanel):
         self.content = QLabel()
         self.content.setWordWrap(True)
         self.content.setTextFormat(Qt.RichText)
+        self.content.setMinimumWidth(0)
         self.layout.addWidget(self.content)
         if compact:
             self.title_label.hide()
             self.setFixedHeight(100)
+            self.setMinimumWidth(0)
             self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            self.layout.setContentsMargins(12, 8, 12, 8)
+            self.content.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.refresh()
+
+    def minimumSizeHint(self):  # noqa: N802
+        hint = super().minimumSizeHint()
+        if self.compact:
+            hint.setWidth(0)
+        return hint
 
     def _last_accident_date(self) -> date | None:
         return accident_service.get_last_accident_date()
@@ -33,8 +43,8 @@ class DaysWithoutAccidentWidget(DashboardPanel):
         days = (date.today() - last_date).days
         if self.compact:
             self.content.setText(
-                f"<b>{days} dnů bez pracovního úrazu</b><br>"
-                f"<b>Poslední úraz: {last_date.strftime('%d.%m.%Y')}</b>"
+                f"<b>{days} dnů</b> bez pracovního úrazu<br>"
+                f"Poslední úraz: <b>{last_date.strftime('%d.%m.%Y')}</b>"
             )
             return
 

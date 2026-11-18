@@ -1,0 +1,198 @@
+"""Karta novinek na pracovní ploše. Nestahuje data a nemění databázi."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import date
+from pathlib import Path
+from unittest.mock import patch
+
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from core.dashboard.widget_days_without_accident import DaysWithoutAccidentWidget
+from core.dashboard.widget_novinky import (
+    EMPTY_AVAILABLE,
+    EMPTY_DISABLED,
+    NovinkyDashboardCard,
+)
+from moduly.novinky_bozp.sluzby.plan import nastav_automatickou_kontrolu, oznam_obsah
+from moduly.novinky_bozp.sluzby.prijem import TRANSPORT_LOOPBACK, oznac_precteno, prijmi
+from moduly.novinky_bozp.ui.novinky_tab import NovinkyTab
+from tests.test_novinky_bozp_zalozka import W45, W46, _Server, _balik
+
+TODAY = date(2026, 11, 18)
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class NovinkyKartaTests(unittest.TestCase):
+    bozp_skip_schema_guard = True
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._app = QApplication.instance() or QApplication([])
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.store = Path(self._tmp.name)
+        self.widgets = []
+
+    def tearDown(self) -> None:
+        for widget in self.widgets:
+            widget.close()
+            widget.deleteLater()
+        QApplication.processEvents()
+        self._tmp.cleanup()
+
+    def test_ukazuje_datum_neprectene_a_prazdny_stav(self) -> None:
+        index_raw, files = _balik([W45, W46])
+        with _Server(
+            {"/index.json": (200, index_raw), **{"/" + name: (200, raw) for name, raw in files.items()}}
+        ) as server:
+            self.assertEqual(
+                prijmi(self.store, url=server.url, today=TODAY, transport=TRANSPORT_LOOPBACK).stav,
+                "ulozeno",
+            )
+        opened: list[str] = []
+        card = self._card(lambda: opened.append("klik"))
+        self.assertEqual(card.value_label.text(), "16.11.2026")
+        self.assertIn("2 nepřečtené týdny", card.subtitle_label.text())
+        self.assertIn("Fiktivní zkušební přehled", card.subtitle_label.text())
+
+        tab = NovinkyTab(uloziste=self.store, today=TODAY)
+        self.widgets.append(tab)
+        tab.resize(800, 500)
+        tab.show()
+        QApplication.processEvents()
+        tab.table.selectRow(0)
+        QApplication.processEvents()
+        self.assertIn("1 nepřečtený týden", card.subtitle_label.text())
+
+        QTest.mouseClick(card, Qt.MouseButton.LeftButton)
+        self.assertEqual(opened, ["klik"])
+
+        empty_dir = self.store / "prazdne"
+        empty_dir.mkdir()
+        empty = self._card(uloziste=empty_dir)
+        self.assertEqual(empty.value_label.text(), "—")
+        self.assertEqual(empty.subtitle_label.text(), EMPTY_AVAILABLE)
+        nastav_automatickou_kontrolu(empty_dir, False)
+        self.assertEqual(empty.subtitle_label.text(), EMPTY_DISABLED)
+        nastav_automatickou_kontrolu(empty_dir, True)
+        self.assertEqual(empty.subtitle_label.text(), EMPTY_AVAILABLE)
+
+        oznac_precteno(self.store, "2026-W45")
+        oznam_obsah()
+        self.assertIn("všechny týdny jsou přečtené", card.subtitle_label.text())
+
+    def test_karta_urazu_se_da_zuzit(self) -> None:
+        with patch.object(DaysWithoutAccidentWidget, "_last_accident_date", return_value=date(2026, 1, 15)):
+            widget = DaysWithoutAccidentWidget(compact=True)
+        self.widgets.append(widget)
+        self.assertEqual(widget.minimumSizeHint().width(), 0)
+        self.assertIn("Poslední úraz", widget.content.text())
+        self.assertIn("15.01.2026", widget.content.text())
+        self.assertIn("bez pracovního úrazu", widget.content.text())
+        widget.resize(150, 100)
+        widget.show()
+        QApplication.processEvents()
+        self.assertLessEqual(widget.width(), 150)
+        self.assertGreater(widget.content.height(), 0)
+
+    def test_horni_rada_drzi_poradi_a_sirku(self) -> None:
+        completed = subprocess.run(
+            [sys.executable, "-c", _LAYOUT_PROBE],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr + completed.stdout)
+        self.assertIn("OK novinky-dashboard", completed.stdout)
+
+    def _card(self, callback=None, uloziste: Path | None = None) -> NovinkyDashboardCard:
+        card = NovinkyDashboardCard(callback, uloziste=self.store if uloziste is None else uloziste)
+        self.widgets.append(card)
+        card.show()
+        return card
+
+
+_LAYOUT_PROBE = r"""
+import importlib
+import os
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+tmp = Path(tempfile.mkdtemp())
+with patch.object(Path, "home", return_value=tmp):
+    import core.services.storage_service as storage_module
+    importlib.reload(storage_module)
+    import core.database.session as session_module
+    importlib.reload(session_module)
+    from core.database.database_initializer import initialize_database
+    initialize_database()
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    from moduly.agenda.ui.agenda_page import AgendaPage
+    from moduly.dashboard.ui.dashboard_page import DashboardPage
+    from moduly.novinky_bozp.constants import TAB_NOVINKY
+
+    opened = []
+    page = DashboardPage(open_novinky_callback=lambda: opened.append("novinky"))
+    agenda = AgendaPage()
+    agenda.open_novinky()
+    assert agenda.tabs.tabText(agenda.tabs.currentIndex()) == TAB_NOVINKY, agenda.tabs.tabText(agenda.tabs.currentIndex())
+
+    content = page.scroll_area.widget()
+    row = content.layout().itemAt(0).layout()
+    widgets = [row.itemAt(index).widget() for index in range(row.count())]
+    assert widgets == [page.header, page.novinky, page.days_without_accident, page.quick_actions]
+    from PySide6.QtWidgets import QLabel, QPushButton
+    titles = [label.text() for label in page.header.findChildren(QLabel)]
+    assert "Pracovní plocha" in titles
+    assert page.novinky.title_label.text() == "Novinky BOZP"
+    buttons = [button.text() for button in page.quick_actions.findChildren(QPushButton)]
+    assert buttons[:5] == ["+ Úraz", "Nový úkol", "Nová událost", "💾 Záloha", "♻ Obnova"]
+
+    from PySide6.QtTest import QTest
+    from PySide6.QtCore import Qt
+    page.resize(1280, 760)
+    page.show()
+    app.processEvents()
+    QTest.mouseClick(page.novinky, Qt.MouseButton.LeftButton)
+    assert opened == ["novinky"]
+
+    def widths(window_width):
+        page.resize(window_width, 760)
+        app.processEvents()
+        return [widget.width() for widget in widgets], [widget.x() for widget in widgets]
+
+    for width in (1100, 1280, 1680):
+        sizes, xs = widths(width)
+        assert xs == sorted(xs), (width, xs)
+        assert all(item > 70 for item in sizes), (width, sizes)
+        rights = [widget.geometry().right() for widget in widgets]
+        for earlier, later in zip(rights, xs[1:]):
+            assert earlier <= later, (width, rights, xs)
+        assert widgets[-1].geometry().right() <= content.width() + 1, (width, widgets[-1].geometry().right(), content.width())
+    narrow, wide = widths(1100)[0], widths(1680)[0]
+    assert wide[1] > narrow[1]
+    assert wide[2] > narrow[2]
+    page.close()
+    agenda.close()
+    print("OK novinky-dashboard")
+"""
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -165,6 +165,12 @@ class AgendaPage(QWidget):
         """Přepne na záložku Úkoly a události."""
         self.tabs.setCurrentIndex(0)
 
+    def open_novinky(self) -> None:
+        """Přepne na záložku Novinky BOZP."""
+        index = self.tabs.indexOf(self.novinky_tab)
+        if index >= 0:
+            self.tabs.setCurrentIndex(index)
+
     def open_periodic_activity(self, activity_id: int) -> None:
         """Přepne na Periodické činnosti a otevře konkrétní záznam."""
         index = self.tabs.indexOf(self.periodic_tab)

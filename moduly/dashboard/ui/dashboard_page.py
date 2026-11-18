@@ -31,6 +31,7 @@ from core.dashboard import (
     CalendarPlaceholderWidget,
     ControlsWidget,
     DaysWithoutAccidentWidget,
+    NovinkyDashboardCard,
     ExamRetrainingWidget,
     RecentActivityWidget,
     StatisticsPlaceholderWidget,
@@ -56,6 +57,7 @@ class DashboardPage(QWidget):
         open_sprava_dat_callback=None,
         refresh_sprava_dat_callback=None,
         open_exam_validity_callback=None,
+        open_novinky_callback=None,
     ) -> None:
         super().__init__()
         self.open_tasks_callback = open_tasks_callback
@@ -69,6 +71,7 @@ class DashboardPage(QWidget):
         self.open_sprava_dat_callback = open_sprava_dat_callback
         self.refresh_sprava_dat_callback = refresh_sprava_dat_callback
         self.open_exam_validity_callback = open_exam_validity_callback
+        self.open_novinky_callback = open_novinky_callback
 
         self.setStyleSheet("""
             QFrame#HeaderCard,
@@ -142,11 +145,14 @@ class DashboardPage(QWidget):
 
         top_row = QHBoxLayout()
         top_row.setSpacing(14)
+        self.header = self._create_header()
+        self.novinky = NovinkyDashboardCard(open_callback=self.open_novinky_callback)
         self.days_without_accident = DaysWithoutAccidentWidget(compact=True)
-        top_row.addWidget(self._create_header(), 0)
-        top_row.addWidget(self._create_vertical_separator())
+        self.quick_actions = self._create_quick_actions()
+        top_row.addWidget(self.header, 2)
+        top_row.addWidget(self.novinky, 1)
         top_row.addWidget(self.days_without_accident, 1)
-        top_row.addWidget(self._create_quick_actions(), 0)
+        top_row.addWidget(self.quick_actions, 2)
         layout.addLayout(top_row)
 
         self.summary = SummaryWidget()
@@ -221,7 +227,7 @@ class DashboardPage(QWidget):
         header = QFrame()
         header.setObjectName("HeaderCard")
         header.setFixedHeight(100)
-        header.setMinimumWidth(360)
+        header.setMinimumWidth(220)
 
         layout = QHBoxLayout(header)
         layout.setContentsMargins(18, 16, 20, 16)
@@ -280,17 +286,11 @@ class DashboardPage(QWidget):
         tests_visible = not self.exam_retraining.isHidden()
         self.exam_separator.setVisible(tests_visible)
 
-    def _create_vertical_separator(self) -> QFrame:
-        line = QFrame()
-        line.setFrameShape(QFrame.VLine)
-        line.setFrameShadow(QFrame.Sunken)
-        line.setFixedHeight(80)
-        return line
-
     def _create_quick_actions(self) -> QFrame:
         panel = QFrame()
         panel.setObjectName("DashboardPanel")
         panel.setFixedHeight(100)
+        panel.setMinimumWidth(0)
 
         layout = QHBoxLayout(panel)
         layout.setContentsMargins(16, 12, 16, 12)
@@ -390,6 +390,7 @@ class DashboardPage(QWidget):
             self.controls,
             self.accidents,
             self.days_without_accident,
+            self.novinky,
             self.exam_retraining,
         ]:
             if hasattr(widget, "refresh"):

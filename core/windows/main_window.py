@@ -191,6 +191,7 @@ class MainWindow(QMainWindow):
                 open_kontroly_callback=self._open_kontroly,
                 open_kniha_urazu_callback=self._open_kniha_urazu,
                 open_agenda_callback=self._open_agenda_from_dashboard,
+                open_novinky_callback=self._open_novinky_from_dashboard,
                 open_sprava_dat_callback=self._open_sprava_dat,
                 refresh_sprava_dat_callback=self._refresh_sprava_dat_status,
                 open_exam_validity_callback=self._open_exam_validity_from_dashboard,
@@ -241,6 +242,12 @@ class MainWindow(QMainWindow):
         agenda = self._page_widgets.get("agenda")
         if agenda is not None and hasattr(agenda, "refresh"):
             agenda.refresh()
+
+    def _open_novinky_from_dashboard(self) -> None:
+        page = self._page_widgets.get("agenda")
+        if page is not None and hasattr(page, "open_novinky"):
+            page.open_novinky()
+        self._show("agenda")
 
     def _open_agenda_from_dashboard(self) -> None:
         page = self._page_widgets.get("agenda")

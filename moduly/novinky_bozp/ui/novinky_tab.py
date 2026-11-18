@@ -53,6 +53,7 @@ from moduly.novinky_bozp.sluzby.plan import (
     nastav_automatickou_kontrolu,
     nyni,
     ocekavany_tyden,
+    oznam_obsah,
     prestan_sledovat,
     rozhodni,
     sledovat_automatickou_kontrolu,
@@ -331,6 +332,7 @@ class NovinkyTab(QWidget):
             self.status.setText(STATUS_STORED)
         self._obnov()
         self._naplanuj_po_kontrole(vysledek)
+        oznam_obsah()
 
     def _obnov(self) -> None:
         vybrany = self._vybrany_tyden()
@@ -390,6 +392,7 @@ class NovinkyTab(QWidget):
             except OSError:
                 pass
             self._oznac_radek_precteny(week_id)
+            oznam_obsah()
         self._zobraz(prehled)
 
     def _oznac_radek_precteny(self, week_id: str) -> None:
