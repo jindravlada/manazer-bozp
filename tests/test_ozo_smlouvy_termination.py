@@ -81,14 +81,18 @@ with patch.object(Path, "home", return_value=_TMP):
 
     initialize_database()
 
+    from PySide6.QtWidgets import QApplication
+
     from moduly.smlouvy_ozo.constants import (
         STATUS_ACTIVE,
         STATUS_ENDING,
         STATUS_EXPIRED,
         STATUS_INACTIVE,
         STATUS_TERMINATED,
+        TERMINATION_PAIR_MESSAGE,
         status_label,
     )
+    from moduly.smlouvy_ozo.ui.ozo_contract_dialog import OzoContractDialog
     from moduly.smlouvy_ozo.sluzby.ozo_contract_service import (
         OzoContractValidationError,
         ozo_contract_service,
@@ -97,6 +101,10 @@ with patch.object(Path, "home", return_value=_TMP):
 
 class OzoContractTerminationTests(unittest.TestCase):
     bozp_skip_schema_guard = True
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._app = QApplication.instance() or QApplication([])
 
     def setUp(self) -> None:
         with patch.object(Path, "home", return_value=_TMP):
@@ -253,3 +261,97 @@ class OzoContractTerminationTests(unittest.TestCase):
             ozo_contract_service.status_for(archived, today=date(2026, 1, 1)),
             STATUS_INACTIVE,
         )
+
+    def _fill_minimum(self, dialog: OzoContractDialog, name: str, ico: str) -> None:
+        dialog.employer_name.setText(name)
+        dialog.ico.setText(ico)
+        dialog.valid_from.set_date_value(date(2024, 1, 1))
+
+    def test_termination_section_is_separate_from_agreed_term(self) -> None:
+        dialog = OzoContractDialog()
+        self.assertEqual(dialog.terminated_on.parent().title(), "Ukončení smlouvy")
+        self.assertEqual(dialog.valid_to.parent().title(), "Smlouva")
+        self.assertNotEqual(
+            dialog.terminated_on.parent().title(),
+            dialog.valid_to.parent().title(),
+        )
+        dialog.indefinite_checkbox.setChecked(True)
+        self.assertFalse(dialog.valid_to.isEnabled())
+        self.assertTrue(dialog.terminated_on.isEnabled())
+        self.assertTrue(dialog.termination_reason.isEnabled())
+        self.assertNotIn("active", dialog.get_data())
+        dialog.close()
+
+    def test_dialog_saves_termination_of_indefinite_contract(self) -> None:
+        dialog = OzoContractDialog()
+        self._fill_minimum(dialog, "Editor neurčitá", "88888881")
+        dialog.indefinite_checkbox.setChecked(True)
+        dialog.terminated_on.set_date_value(date(2026, 4, 1))
+        dialog.termination_reason.setText("Výpověď")
+        self.assertTrue(dialog._save())
+        stored = ozo_contract_service.get_by_id(dialog.contract.id)
+        self.assertIsNotNone(stored)
+        self.assertTrue(stored.indefinite)
+        self.assertIsNone(stored.valid_to)
+        self.assertTrue(stored.active)
+        self.assertEqual(stored.terminated_on, date(2026, 4, 1))
+        self.assertEqual(stored.termination_reason, "Výpověď")
+        dialog.close()
+
+    def test_dialog_rejects_incomplete_termination_and_keeps_contract(self) -> None:
+        contract = ozo_contract_service.create(
+            employer_name="Editor určitá",
+            ico="88888882",
+            valid_from=date(2026, 1, 1),
+            valid_to=date(2026, 12, 31),
+            indefinite=False,
+        )
+        dialog = OzoContractDialog(contract=contract)
+        dialog.terminated_on.set_date_value(date(2026, 5, 1))
+        dialog.termination_reason.clear()
+        with patch(
+            "moduly.smlouvy_ozo.ui.ozo_contract_dialog.QMessageBox.warning",
+        ) as warn:
+            self.assertFalse(dialog._save())
+        self.assertIn(TERMINATION_PAIR_MESSAGE, warn.call_args.args[2])
+        stored = ozo_contract_service.get_by_id(contract.id)
+        self.assertIsNone(stored.terminated_on)
+        self.assertEqual(stored.termination_reason, "")
+        self.assertEqual(stored.valid_to, date(2026, 12, 31))
+        self.assertFalse(stored.indefinite)
+        self.assertTrue(stored.active)
+        dialog.close()
+
+    def test_dialog_can_correct_and_clear_termination(self) -> None:
+        contract = ozo_contract_service.create(
+            employer_name="Editor oprava",
+            ico="88888883",
+            valid_from=date(2025, 1, 1),
+            valid_to=date(2027, 12, 31),
+            indefinite=False,
+            terminated_on=date(2026, 1, 15),
+            termination_reason="Původní důvod",
+        )
+        dialog = OzoContractDialog(contract=contract)
+        self.assertEqual(dialog.terminated_on.get_date(), date(2026, 1, 15))
+        self.assertEqual(dialog.termination_reason.text(), "Původní důvod")
+        dialog.terminated_on.set_date_value(date(2026, 2, 1))
+        dialog.termination_reason.setText("Opravený důvod")
+        self.assertTrue(dialog._save())
+        stored = ozo_contract_service.get_by_id(contract.id)
+        self.assertEqual(stored.terminated_on, date(2026, 2, 1))
+        self.assertEqual(stored.termination_reason, "Opravený důvod")
+        self.assertEqual(stored.valid_to, date(2027, 12, 31))
+        self.assertFalse(stored.indefinite)
+        self.assertTrue(stored.active)
+
+        dialog.terminated_on.clear_date()
+        dialog.termination_reason.clear()
+        self.assertTrue(dialog._save())
+        cleared = ozo_contract_service.get_by_id(contract.id)
+        self.assertIsNotNone(cleared)
+        self.assertIsNone(cleared.terminated_on)
+        self.assertEqual(cleared.termination_reason, "")
+        self.assertEqual(cleared.valid_to, date(2027, 12, 31))
+        self.assertTrue(cleared.active)
+        dialog.close()

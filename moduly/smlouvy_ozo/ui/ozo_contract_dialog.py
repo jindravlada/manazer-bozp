@@ -37,6 +37,7 @@ from moduly.smlouvy_ozo.constants import (
     EMPLOYER_NAME_REQUIRED_MESSAGE,
     NOTIFY_UNITS,
     UNIT_LABELS,
+    TERMINATION_PAIR_MESSAGE,
     VALID_FROM_REQUIRED_MESSAGE,
     VALID_TO_REQUIRED_MESSAGE,
 )
@@ -54,7 +55,7 @@ class OzoContractDialog(QDialog):
             DIALOG_TITLE_EDIT if contract is not None else DIALOG_TITLE_NEW
         )
         configure_resizable_form_dialog(
-            self, width=720, height=720, min_width=560, min_height=520
+            self, width=720, height=820, min_width=560, min_height=560
         )
 
         layout = QVBoxLayout(self)
@@ -64,6 +65,7 @@ class OzoContractDialog(QDialog):
         form_layout.addWidget(self._employer_group())
         form_layout.addWidget(self._contact_group())
         form_layout.addWidget(self._contract_group())
+        form_layout.addWidget(self._termination_group())
 
         attachments_box = QGroupBox("Přílohy")
         attachments_layout = QVBoxLayout(attachments_box)
@@ -175,6 +177,23 @@ class OzoContractDialog(QDialog):
         form.addRow("Poznámka:", self.note)
         return box
 
+    def _termination_group(self) -> QGroupBox:
+        box = QGroupBox("Ukončení smlouvy")
+        form = QFormLayout(box)
+        hint = QLabel(
+            "Skutečné ukončení smlouvy. Není to sjednaná platnost do "
+            "ani volba doby neurčité. Obě pole vyplňte společně, "
+            "nebo je nechte prázdná, pokud smlouva pokračuje."
+        )
+        hint.setObjectName("MutedText")
+        hint.setWordWrap(True)
+        self.terminated_on = NullableDateEdit()
+        self.termination_reason = QLineEdit()
+        form.addRow(hint)
+        form.addRow("Datum ukončení:", self.terminated_on)
+        form.addRow("Důvod ukončení:", self.termination_reason)
+        return box
+
     def _load(self, contract) -> None:
         self.employer_name.setText(contract.employer_name or "")
         self.ico.setText(contract.ico or "")
@@ -199,6 +218,8 @@ class OzoContractDialog(QDialog):
             self.notify_before_unit.setCurrentIndex(unit_index)
         self.services_scope.setPlainText(contract.services_scope or "")
         self.note.setPlainText(contract.note or "")
+        self.terminated_on.set_date_value(contract.terminated_on)
+        self.termination_reason.setText(contract.termination_reason or "")
 
     def _sync_validity_fields(self) -> None:
         indefinite = self.indefinite_checkbox.isChecked()
@@ -206,6 +227,8 @@ class OzoContractDialog(QDialog):
         self.notify_widget.setEnabled(not indefinite)
         if indefinite:
             self.valid_to.clear_date()
+        self.terminated_on.setEnabled(True)
+        self.termination_reason.setEnabled(True)
 
     def _sync_attachments_hint(self) -> None:
         has_id = self.contract is not None and self.contract.id is not None
@@ -250,6 +273,8 @@ class OzoContractDialog(QDialog):
             or DEFAULT_NOTIFY_BEFORE_UNIT,
             "services_scope": self.services_scope.toPlainText().strip(),
             "note": self.note.toPlainText().strip(),
+            "terminated_on": self.terminated_on.get_date(),
+            "termination_reason": self.termination_reason.text().strip(),
         }
 
     def _save(self) -> bool:
@@ -262,6 +287,9 @@ class OzoContractDialog(QDialog):
             return False
         if not data["indefinite"] and data["valid_to"] is None:
             QMessageBox.warning(self, self.windowTitle(), VALID_TO_REQUIRED_MESSAGE)
+            return False
+        if (data["terminated_on"] is None) != (data["termination_reason"] == ""):
+            QMessageBox.warning(self, self.windowTitle(), TERMINATION_PAIR_MESSAGE)
             return False
         try:
             if self.contract is None:
