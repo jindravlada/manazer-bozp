@@ -508,44 +508,105 @@ def _kontrola_poradi(root: Path, seznam: _Seznam) -> None:
         raise OvereniError("skok pořadového čísla je příliš velký")
 
 
+def _adresar_sedi(directory: Path, stav: tuple[int, str] | None) -> bool:
+    """Platná kopie má shodný stav, index i otisky a neobsahuje symbolický odkaz."""
+    if stav is None or not directory.is_dir() or directory.is_symlink():
+        return False
+    try:
+        index_path = directory / "index.json"
+        if not index_path.is_file() or index_path.is_symlink():
+            return False
+        index_raw = index_path.read_bytes()
+        if hashlib.sha256(index_raw).hexdigest() != stav[1]:
+            return False
+        seznam = _over_seznam(index_raw)
+        if seznam.sequence != stav[0]:
+            return False
+        for odkaz in seznam.reviews:
+            path = directory / odkaz.file
+            if not path.is_file() or path.is_symlink():
+                return False
+            if hashlib.sha256(path.read_bytes()).hexdigest() != odkaz.sha256:
+                return False
+    except (PrijemError, OSError):
+        return False
+    return True
+
+
+def _smaz_bezpecne(path: Path) -> None:
+    if path.is_symlink():
+        return
+    if path.exists():
+        shutil.rmtree(path)
+
+
+def _opravit_nedokoncenou(root: Path) -> None:
+    """Vrátí poslední kopii, která sedí se stavem. Hotovou aktuální kopii nemění."""
+    if root.is_symlink() or not root.is_dir():
+        return
+    current = root / "current"
+    previous = root / "previous"
+    staging = root / ".staging"
+    if current.is_symlink() or previous.is_symlink():
+        return
+    stav = _precti_stav(root / "stav.json")
+    if _adresar_sedi(current, stav):
+        _smaz_bezpecne(staging)
+        return
+    if not _adresar_sedi(previous, stav):
+        return
+    broken = root / ".nedokoncene"
+    try:
+        _smaz_bezpecne(broken)
+        if current.exists():
+            os.replace(current, broken)
+        os.replace(previous, current)
+    except OSError:
+        return
+    _smaz_bezpecne(broken)
+    _smaz_bezpecne(staging)
+
+
 def _uloz(root: Path, seznam: _Seznam, soubory: dict[str, bytes]) -> None:
     if root.is_symlink():
         raise PrijemError("úložiště je symbolický odkaz")
     root.mkdir(parents=True, exist_ok=True)
     staging = root / ".staging"
-    if staging.exists() or staging.is_symlink():
-        if staging.is_symlink():
-            raise PrijemError("dočasná složka je symbolický odkaz")
-        shutil.rmtree(staging)
+    if staging.is_symlink():
+        raise PrijemError("dočasná složka je symbolický odkaz")
+    _smaz_bezpecne(staging)
     current = root / "current"
     previous = root / "previous"
-    moved = False
+    if previous.is_symlink():
+        raise PrijemError("záložní kopie je symbolický odkaz")
+    if current.is_symlink():
+        raise PrijemError("aktuální kopie je symbolický odkaz")
+    vymeneno = False
     try:
         (staging / "prehledy").mkdir(parents=True)
         _zapis(staging / "index.json", seznam.raw)
         for name, raw in soubory.items():
             _zapis(staging / name, raw)
-        if previous.exists() or previous.is_symlink():
-            if previous.is_symlink():
-                raise PrijemError("záložní kopie je symbolický odkaz")
-            shutil.rmtree(previous)
+        _smaz_bezpecne(previous)
         if current.exists():
-            if current.is_symlink():
-                raise PrijemError("aktuální kopie je symbolický odkaz")
             os.replace(current, previous)
-            moved = True
         os.replace(staging, current)
-        staging = None
+        vymeneno = True
         _zapis(root / "stav.json", _stav_bytes(seznam.sequence, seznam.sha256))
-    except Exception:
-        if staging is not None and staging.exists() and not staging.is_symlink():
-            shutil.rmtree(staging, ignore_errors=True)
-        if moved and not current.exists() and previous.exists():
-            os.replace(previous, current)
+    except OSError as exc:
+        _opravit_nedokoncenou(root)
+        if vymeneno and not _adresar_sedi(current, _precti_stav(root / "stav.json")):
+            _smaz_bezpecne(current)
+        _smaz_bezpecne(staging)
+        raise PrijemError("aktualizaci se nepodařilo dokončit") from exc
+    except PrijemError:
+        _opravit_nedokoncenou(root)
+        _smaz_bezpecne(staging)
         raise
 
 
 def _nacti_platny_strom(root: Path) -> dict[str, bytes] | None:
+    _opravit_nedokoncenou(root)
     current = root / "current"
     if not current.is_dir() or current.is_symlink():
         return None
