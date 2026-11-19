@@ -1,4 +1,7 @@
-"""Stáhne veřejné novinky a uloží jen ověřené nové týdny.
+"""Stáhne veřejné novinky a uloží jen ověřený seznam.
+
+Platný prázdný seznam nahradí místní evidenci. Záložní kopie se vrátí jen
+tehdy, když souhlasí s uloženým pořadím a otiskem.
 
 Volání samo nic nespouští, neotevírá okno a nezapisuje do databáze.
 Při chybě sítě nebo neplatných datech vrátí poslední platný místní stav.
@@ -322,13 +325,13 @@ def _over_seznam(data: bytes) -> _Seznam:
     if validity < 1 or validity > MAX_VALIDITY_DAYS:
         raise OvereniError("doba platnosti seznamu je mimo povolený rozsah")
     reviews_value = obj["reviews"]
-    if type(reviews_value) is not list or not reviews_value or len(reviews_value) > MAX_REVIEWS:
+    if type(reviews_value) is not list or len(reviews_value) > MAX_REVIEWS:
         raise OvereniError("neplatný seznam přehledů")
     reviews = tuple(_odkaz(item) for item in reviews_value)
     ids = [item.week_id for item in reviews]
     if len(ids) != len(set(ids)) or ids != sorted(ids):
         raise OvereniError("přehledy nejsou jednoznačně seřazené")
-    if issued_at < max(item.issued_at for item in reviews):
+    if reviews and issued_at < max(item.issued_at for item in reviews):
         raise OvereniError("seznam je starší než některý přehled")
     return _Seznam(sequence, issued_at, expires_at, reviews, hashlib.sha256(data).hexdigest(), data)
 

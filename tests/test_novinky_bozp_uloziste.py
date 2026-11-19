@@ -99,6 +99,42 @@ class UlozeniTests(unittest.TestCase):
         self.assertFalse((self.store / ".nedokoncene").exists())
         self.assertFalse((self.store / ".staging").exists())
 
+    def test_prazdny_seznam_pri_vypadku_zustane_a_po_zapisu_se_nevrati(self) -> None:
+        self._install([W45, W46], 2)
+        self.assertEqual(prijem.prijmi(self.store, today=TODAY).stav, prijem.STAV_ULOZENO)
+        self._install([], 3)
+        real = prijem._zapis
+
+        def zapis(path, data):
+            if path.name == "stav.json":
+                raise OSError("stav")
+            return real(path, data)
+
+        with patch.object(prijem, "_zapis", side_effect=zapis):
+            failed = prijem.prijmi(self.store, today=TODAY)
+        self.assertEqual(failed.stav, prijem.STAV_ZACHOVAN)
+        self.assertEqual(
+            [item.week_id for item in prijem.nacti_prehledy(self.store)],
+            ["2026-W46", "2026-W45"],
+        )
+        self.assertEqual(json.loads((self.store / "stav.json").read_text(encoding="utf-8"))["sequence"], 2)
+
+        cleared = prijem.prijmi(self.store, today=TODAY)
+        self.assertEqual(cleared.stav, prijem.STAV_ULOZENO)
+        self.assertEqual(cleared.tydny, ())
+        fiction = (self.store / "previous" / "prehledy" / "2026-W45.json").read_bytes()
+        self.assertTrue((self.store / "previous" / "prehledy" / "2026-W46.json").is_file())
+
+        current = self.store / "current"
+        (current / "index.json").write_bytes(b'{"rozbite": true}\n')
+        self.assertEqual(prijem.nacti_prehledy(self.store), ())
+        self.assertEqual(prijem.nacti(self.store).tydny, ())
+        self.assertFalse((current / "prehledy" / "2026-W45.json").exists())
+        self.assertFalse((current / "prehledy" / "2026-W46.json").exists())
+        self.assertEqual((self.store / "previous" / "prehledy" / "2026-W45.json").read_bytes(), fiction)
+        self.assertFalse((self.store / ".nedokoncene").exists())
+        self.assertFalse((self.store / ".staging").exists())
+
     def test_dokoncena_aktualizace_se_nevraci(self) -> None:
         self._install([W45, W46], 2)
         result = prijem.prijmi(self.store, today=TODAY)

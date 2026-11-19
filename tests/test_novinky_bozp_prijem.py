@@ -206,6 +206,93 @@ class PrijemTests(unittest.TestCase):
         self.assertIn("kategorie", result.duvod)
         self.assertEqual((self.store / "current" / "index.json").read_bytes(), before)
 
+    def test_empty_index_clears_local_weeks_and_rejects_older_sequence(self):
+        index_raw, files = _balik([W45, W46], sequence=1)
+        with self._server(index_raw, files) as server:
+            stored = prijem.prijmi(
+                self.store,
+                url=server.url,
+                today=TODAY,
+                transport=prijem.TRANSPORT_LOOPBACK,
+            )
+        self.assertEqual(stored.stav, prijem.STAV_ULOZENO)
+        self.assertEqual(self._neprectene(), ["2026-W46", "2026-W45"])
+
+        empty_index, empty_files = _balik([], sequence=2)
+        with self._server(empty_index, empty_files) as server:
+            cleared = prijem.prijmi(
+                self.store,
+                url=server.url,
+                today=TODAY,
+                transport=prijem.TRANSPORT_LOOPBACK,
+            )
+            self.assertEqual(cleared.stav, prijem.STAV_ULOZENO)
+            self.assertEqual(cleared.tydny, ())
+            self.assertEqual(server.seen, ["/index.json"])
+            repeated = prijem.prijmi(
+                self.store,
+                url=server.url,
+                today=TODAY,
+                transport=prijem.TRANSPORT_LOOPBACK,
+            )
+            self.assertEqual(repeated.stav, prijem.STAV_BEZE_ZMENY)
+            self.assertEqual(server.seen, ["/index.json", "/index.json"])
+        self._aktivni_evidence_je_prazdna()
+
+        same = json.loads(empty_index)
+        same["issued_at"] = "2026-11-17"
+        same_raw = json.dumps(same, ensure_ascii=False).encode("utf-8") + b"\n"
+        with self._server(same_raw, {}) as server:
+            rejected_same = prijem.prijmi(
+                self.store,
+                url=server.url,
+                today=TODAY,
+                transport=prijem.TRANSPORT_LOOPBACK,
+            )
+        self.assertEqual(rejected_same.stav, prijem.STAV_ZACHOVAN)
+        self.assertIn("stejné pořadí", rejected_same.duvod)
+        self._aktivni_evidence_je_prazdna()
+
+        with self._server(index_raw, files) as server:
+            older = prijem.prijmi(
+                self.store,
+                url=server.url,
+                today=TODAY,
+                transport=prijem.TRANSPORT_LOOPBACK,
+            )
+        self.assertEqual(older.stav, prijem.STAV_ZACHOVAN)
+        self.assertIn("starší", older.duvod)
+        self._aktivni_evidence_je_prazdna()
+        self.assertTrue((self.store / "previous" / "prehledy" / "2026-W45.json").is_file())
+        self.assertTrue((self.store / "previous" / "prehledy" / "2026-W46.json").is_file())
+
+    def test_reviews_must_stay_a_list(self):
+        empty_index, _files = _balik([], sequence=1)
+        with self._server(empty_index, {}) as server:
+            self.assertEqual(
+                prijem.prijmi(
+                    self.store,
+                    url=server.url,
+                    today=TODAY,
+                    transport=prijem.TRANSPORT_LOOPBACK,
+                ).stav,
+                prijem.STAV_ULOZENO,
+            )
+        broken = json.loads(empty_index)
+        broken["sequence"] = 2
+        broken["reviews"] = {}
+        raw = json.dumps(broken, ensure_ascii=False).encode("utf-8") + b"\n"
+        with self._server(raw, {}) as server:
+            result = prijem.prijmi(
+                self.store,
+                url=server.url,
+                today=TODAY,
+                transport=prijem.TRANSPORT_LOOPBACK,
+            )
+        self.assertEqual(result.stav, prijem.STAV_ZACHOVAN)
+        self.assertIn("seznam", result.duvod)
+        self.assertEqual(prijem.nacti(self.store).tydny, ())
+
     def test_does_not_import_interface_database_or_scheduler(self):
         source = Path(prijem.__file__).read_text(encoding="utf-8")
         self.assertNotIn("PyQt", source)
@@ -220,6 +307,17 @@ class PrijemTests(unittest.TestCase):
             ).stav,
             prijem.STAV_ZACHOVAN,
         )
+
+    def _neprectene(self) -> list[str]:
+        prectene = prijem.prectene_tydny(self.store)
+        return [item.week_id for item in prijem.nacti_prehledy(self.store) if item.week_id not in prectene]
+
+    def _aktivni_evidence_je_prazdna(self) -> None:
+        self.assertEqual(self._neprectene(), [])
+        self.assertEqual(prijem.nacti(self.store).tydny, ())
+        self.assertEqual(prijem.nacti_prehledy(self.store), ())
+        self.assertFalse((self.store / "current" / "prehledy" / "2026-W45.json").exists())
+        self.assertFalse((self.store / "current" / "prehledy" / "2026-W46.json").exists())
 
     def _server(self, index_raw: bytes, files: dict[str, bytes]):
         routes = {"/index.json": (200, index_raw)}
