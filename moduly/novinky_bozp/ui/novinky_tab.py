@@ -35,7 +35,6 @@ from moduly.novinky_bozp.constants import (
     DETAIL_EMPTY,
     FICTIONAL_BANNER,
     FICTIONAL_LABEL,
-    FICTIONAL_WEEKS,
     ORDINARY_LABEL,
     READ_LABEL,
     STATUS_CHECKING,
@@ -64,6 +63,7 @@ from moduly.novinky_bozp.sluzby.prijem import (
     STAV_ZACHOVAN,
     Prehled,
     Vysledek,
+    je_fiktivni_prehled,
     nacti,
     nacti_prehledy,
     oznac_precteno,
@@ -359,7 +359,7 @@ class NovinkyTab(QWidget):
                     f"{_datum(prehled.period_start)} – {_datum(prehled.period_end)}",
                     _datum(prehled.issued_at),
                     READ_LABEL if precten else UNREAD_LABEL,
-                    FICTIONAL_LABEL if prehled.week_id in FICTIONAL_WEEKS else ORDINARY_LABEL,
+                    FICTIONAL_LABEL if je_fiktivni_prehled(prehled) else ORDINARY_LABEL,
                 )
                 for column, text in enumerate(hodnoty):
                     cell = QTableWidgetItem(text)
@@ -415,7 +415,7 @@ class NovinkyTab(QWidget):
             self.banner.hide()
             self.browser.setHtml(_odstavec(DETAIL_EMPTY))
             return
-        self.banner.setVisible(prehled.week_id in FICTIONAL_WEEKS)
+        self.banner.setVisible(je_fiktivni_prehled(prehled))
         self.browser.setHtml(_html_prehledu(prehled))
 
     def _vybrany_tyden(self) -> str | None:

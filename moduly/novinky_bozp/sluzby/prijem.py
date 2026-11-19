@@ -187,6 +187,25 @@ class Prehled:
     items: tuple[Polozka, ...]
 
 
+_FIKTIVNI_DOKLAD = "fiktivn"
+
+
+def je_fiktivni_prehled(prehled: Prehled) -> bool:
+    """Zkušební přehled prozrazuje vlastní text, ne číslo týdne."""
+    texty = [prehled.summary, prehled.content_markdown]
+    for polozka in prehled.items:
+        texty.extend(
+            (
+                polozka.title,
+                polozka.text,
+                polozka.source_name,
+                polozka.practical_meaning,
+                polozka.recommendation,
+            )
+        )
+    return any(_FIKTIVNI_DOKLAD in text.casefold() for text in texty)
+
+
 def nacti_prehledy(uloziste: Path) -> tuple[Prehled, ...]:
     """Vrátí platné místní přehledy od nejnovějšího. Na síť se nepřipojuje."""
     strom = _nacti_platny_strom(Path(uloziste))

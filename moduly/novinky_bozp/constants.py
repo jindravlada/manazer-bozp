@@ -16,7 +16,6 @@ READ_LABEL = "Přečteno"
 UNREAD_LABEL = "Nepřečteno"
 FICTIONAL_LABEL = "Fiktivní zkušební přehled"
 ORDINARY_LABEL = "Běžný přehled"
-FICTIONAL_WEEKS = frozenset({"2026-W45", "2026-W46"})
 FICTIONAL_BANNER = (
     "Toto je fiktivní zkušební přehled. "
     "Neobsahuje skutečné informace a nesmí se použít jako podklad pro praxi."

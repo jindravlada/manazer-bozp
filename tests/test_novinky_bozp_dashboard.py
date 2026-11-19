@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -91,6 +92,27 @@ class NovinkyKartaTests(unittest.TestCase):
         oznac_precteno(self.store, "2026-W45")
         oznam_obsah()
         self.assertIn("všechny týdny jsou přečtené", card.subtitle_label.text())
+
+    def test_stejne_cislo_tydne_bez_fiktivniho_textu_nema_stitiek(self) -> None:
+        document = json.loads(json.dumps(W46))
+        for item in document["items"]:
+            item["title"] = "Metodická informace k hlášení úrazů"
+            item["text"] = "Ověřený text položky."
+            item["source"]["name"] = "Státní úřad inspekce práce"
+            item["practical_meaning"] = "Praktický dopad na evidenci úrazů."
+            item["recommendation"] = "Ověřte údaj v oficiálním zdroji."
+        index_raw, files = _balik([document])
+        with _Server(
+            {"/index.json": (200, index_raw), **{"/" + name: (200, raw) for name, raw in files.items()}}
+        ) as server:
+            self.assertEqual(
+                prijmi(self.store, url=server.url, today=TODAY, transport=TRANSPORT_LOOPBACK).stav,
+                "ulozeno",
+            )
+        card = self._card()
+        self.assertEqual(card.value_label.text(), "16.11.2026")
+        self.assertNotIn("Fiktivní", card.subtitle_label.text())
+        self.assertIn("1 nepřečtený týden", card.subtitle_label.text())
 
     def test_karta_urazu_se_da_zuzit(self) -> None:
         with patch.object(DaysWithoutAccidentWidget, "_last_accident_date", return_value=date(2026, 1, 15)):

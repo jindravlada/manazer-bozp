@@ -74,6 +74,26 @@ def _balik(documents: list[dict], *, sequence: int, issued: str = "2026-11-18") 
     return json.dumps(index, ensure_ascii=False, indent=2).encode("utf-8") + b"\n", files
 
 
+def _prehled(
+    summary: str,
+    *,
+    ai_notice: str = AI,
+    content_markdown: str = "",
+    items: tuple[prijem.Polozka, ...] = (),
+) -> prijem.Prehled:
+    return prijem.Prehled(
+        week_id="2026-W45",
+        issued_at="2026-11-09",
+        period_start="2026-11-02",
+        period_end="2026-11-08",
+        status="bez_podstatnych_novinek",
+        summary=summary,
+        ai_notice=ai_notice,
+        content_markdown=content_markdown,
+        items=items,
+    )
+
+
 W45 = _tyden("2026-W45", "2026-11-02", "2026-11-08", "2026-11-09", "První zkušební položka")
 W46 = _tyden("2026-W46", "2026-11-09", "2026-11-15", "2026-11-16", "Druhá zkušební položka")
 
@@ -292,6 +312,34 @@ class PrijemTests(unittest.TestCase):
         self.assertEqual(result.stav, prijem.STAV_ZACHOVAN)
         self.assertIn("seznam", result.duvod)
         self.assertEqual(prijem.nacti(self.store).tydny, ())
+
+    def test_fictional_mark_follows_content_not_week_number(self):
+        fictional = _prehled("Jde o fiktivní zkušební záznam, ne o skutečné zjištění.")
+        ordinary = _prehled("Ve sledovaném období nebyly zjištěny žádné podstatné novinky.")
+        self.assertEqual(fictional.week_id, "2026-W45")
+        self.assertTrue(prijem.je_fiktivni_prehled(fictional))
+        self.assertFalse(prijem.je_fiktivni_prehled(ordinary))
+        self.assertFalse(prijem.je_fiktivni_prehled(_prehled("Běžný souhrn.", ai_notice=prijem.AI_NOTICE)))
+        markdown = _prehled("Běžný souhrn.", content_markdown="Interní poznámka: fiktivní zkušební text.")
+        self.assertTrue(prijem.je_fiktivni_prehled(markdown))
+        titled = _prehled(
+            "Běžný souhrn.",
+            items=(
+                prijem.Polozka(
+                    id="2026-W46-001",
+                    category="ostatni",
+                    title="Fiktivní záznam: zkušební pokyn",
+                    text="Text položky.",
+                    source_name="Zkušební zdroj",
+                    source_url="https://invalid.test/novinky/1",
+                    published_at="2026-11-09",
+                    effective_at=None,
+                    practical_meaning="Význam.",
+                    recommendation="Doporučení.",
+                ),
+            ),
+        )
+        self.assertTrue(prijem.je_fiktivni_prehled(titled))
 
     def test_does_not_import_interface_database_or_scheduler(self):
         source = Path(prijem.__file__).read_text(encoding="utf-8")

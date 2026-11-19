@@ -276,6 +276,45 @@ class NovinkyZalozkaTests(unittest.TestCase):
         self.assertTrue((self.store / "precteno.json").is_file())
         self.assertFalse((self.store / "current" / "precteno.json").exists())
 
+    def test_real_replacement_drops_fictional_label_and_keeps_read_state(self) -> None:
+        index_raw, files = _balik([W45])
+        with _Server({"/index.json": (200, index_raw), **{"/" + name: (200, raw) for name, raw in files.items()}}) as server:
+            self.assertEqual(
+                prijmi(self.store, url=server.url, today=TODAY, transport=TRANSPORT_LOOPBACK).stav,
+                "ulozeno",
+            )
+        tab = self._tab(None)
+        tab.resize(800, 500)
+        tab.show()
+        QApplication.processEvents()
+        self.assertEqual(tab.table.item(0, COL_KIND).text(), FICTIONAL_LABEL)
+        tab.table.selectRow(0)
+        QApplication.processEvents()
+        self.assertTrue(tab.banner.isVisible())
+        self.assertEqual(tab.table.item(0, COL_READ).text(), READ_LABEL)
+
+        real = json.loads(json.dumps(W45))
+        real["summary"] = "Ve sledovaném období nebyly zjištěny žádné podstatné novinky."
+        raw = json.dumps(real, ensure_ascii=False, indent=2).encode("utf-8") + b"\n"
+        index = json.loads(index_raw)
+        index["sequence"] = 2
+        index["reviews"][0]["sha256"] = hashlib.sha256(raw).hexdigest()
+        updated = json.dumps(index, ensure_ascii=False, indent=2).encode("utf-8") + b"\n"
+        with _Server({"/index.json": (200, updated), "/prehledy/2026-W45.json": (200, raw)}) as server:
+            replaced = self._tab(server.url)
+            replaced.check_btn.click()
+            self.assertTrue(self._wait(lambda: replaced.check_btn.isEnabled(), 3))
+        self.assertEqual(replaced.status.text(), STATUS_STORED)
+        self.assertEqual(replaced.table.item(0, COL_KIND).text(), ORDINARY_LABEL)
+        self.assertEqual(replaced.table.item(0, COL_READ).text(), READ_LABEL)
+        replaced.resize(800, 500)
+        replaced.show()
+        QApplication.processEvents()
+        replaced.table.selectRow(0)
+        QApplication.processEvents()
+        self.assertFalse(replaced.banner.isVisible())
+        self.assertNotIn("fiktivní", replaced.browser.toPlainText().casefold())
+
     def test_manual_check_stays_responsive_and_keeps_last_copy(self) -> None:
         index_raw, files = _balik([W45, W46])
         routes = {"/index.json": (200, index_raw)}
