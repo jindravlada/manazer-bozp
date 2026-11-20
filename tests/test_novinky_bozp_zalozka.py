@@ -344,6 +344,67 @@ class NovinkyZalozkaTests(unittest.TestCase):
             self.assertEqual((self.store / "current" / "prehledy" / "2026-W46.json").read_bytes(), stored)
             self.assertEqual(broken.table.rowCount(), 0)
 
+    def test_detail_ukazuje_strukturu_a_skryva_puvodni_text(self) -> None:
+        novinky = json.loads(json.dumps(W44))
+        novinky["content_markdown"] = (
+            "Běžná zkušební položka\n\n"
+            "Doplňkový přepis zdroje se v detailu nezobrazuje."
+        )
+        novinky["items"][0]["effective_at"] = "2026-12-01"
+        prazdny = json.loads(json.dumps(W45))
+        prazdny["summary"] = "Ve sledovaném období nebyly zjištěny žádné podstatné novinky."
+        prazdny["content_markdown"] = "Souhrnný přepis zůstává jen v uložených datech."
+        index_raw, files = _balik([novinky, prazdny])
+        with _Server({"/index.json": (200, index_raw), **{"/" + name: (200, raw) for name, raw in files.items()}}) as server:
+            self.assertEqual(
+                prijmi(self.store, url=server.url, today=TODAY, transport=TRANSPORT_LOOPBACK).stav,
+                "ulozeno",
+            )
+        ulozeno = {
+            item.week_id: item.content_markdown for item in nacti_prehledy(self.store)
+        }
+        self.assertEqual(
+            ulozeno["2026-W44"],
+            "Běžná zkušební položka\n\nDoplňkový přepis zdroje se v detailu nezobrazuje.",
+        )
+        self.assertEqual(ulozeno["2026-W45"], "Souhrnný přepis zůstává jen v uložených datech.")
+        self.assertIn(
+            b'"content_markdown"',
+            (self.store / "current" / "prehledy" / "2026-W44.json").read_bytes(),
+        )
+
+        tab = self._tab(None)
+        tab.resize(800, 500)
+        tab.show()
+        QApplication.processEvents()
+        self.assertEqual(
+            [tab.table.item(row, 0).text() for row in range(tab.table.rowCount())],
+            ["45. týden 2026", "44. týden 2026"],
+        )
+        tab.table.selectRow(1)
+        QApplication.processEvents()
+        detail = tab.browser.toPlainText()
+        self.assertIn(AI_NOTICE, detail)
+        self.assertIn("Běžná zkušební položka", detail)
+        self.assertIn("Text běžného přehledu.", detail)
+        self.assertIn("Zkušební zdroj", detail)
+        self.assertIn("https://invalid.test/novinky/44", detail)
+        self.assertIn("26.10.2026", detail)
+        self.assertIn("01.12.2026", detail)
+        self.assertIn("Význam.", detail)
+        self.assertIn("Doporučení.", detail)
+        self.assertNotIn("Původní text", detail)
+        self.assertNotIn("Doplňkový přepis", detail)
+        self.assertNotIn("Shrnutí", detail)
+
+        tab.table.selectRow(0)
+        QApplication.processEvents()
+        souhrn = tab.browser.toPlainText()
+        self.assertIn(AI_NOTICE, souhrn)
+        self.assertIn("nebyly zjištěny žádné podstatné novinky", souhrn)
+        self.assertNotIn("Původní text", souhrn)
+        self.assertNotIn("Souhrnný přepis", souhrn)
+
     def test_agenda_tab_is_present_without_scheduler(self) -> None:
         source = (ROOT / "moduly" / "novinky_bozp" / "ui" / "novinky_tab.py").read_text(encoding="utf-8")
         self.assertNotIn("dashboard", source.casefold())

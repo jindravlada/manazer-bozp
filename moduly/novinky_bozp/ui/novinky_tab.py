@@ -491,17 +491,8 @@ def _html_prehledu(prehled: Prehled) -> str:
         "<h3>Upozornění</h3>",
         _odstavec(prehled.ai_notice),
     ]
-    if prehled.summary:
+    if prehled.status == "bez_podstatnych_novinek" and prehled.summary:
         parts.extend(["<h3>Shrnutí</h3>", _odstavec(prehled.summary)])
-    if prehled.content_markdown:
-        parts.extend(
-            [
-                "<h3>Původní text</h3>",
-                "<pre>",
-                html.escape(prehled.content_markdown),
-                "</pre>",
-            ]
-        )
     for item in prehled.items:
         category = CATEGORY_LABELS.get(item.category, item.category)
         parts.extend(["<h3>", html.escape(item.title), "</h3>", _odstavec(category)])
