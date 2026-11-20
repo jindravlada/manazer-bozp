@@ -25,16 +25,15 @@ from moduly.novinky_bozp.constants import (
     ACTION_CHECK,
     COL_KIND,
     COL_READ,
-    FICTIONAL_BANNER,
-    FICTIONAL_LABEL,
     ORDINARY_LABEL,
     READ_LABEL,
+    STATUS_EMPTY,
     STATUS_KEPT,
     STATUS_STORED,
     TAB_NOVINKY,
     UNREAD_LABEL,
 )
-from moduly.novinky_bozp.sluzby.prijem import AI_NOTICE, TRANSPORT_LOOPBACK, prijmi
+from moduly.novinky_bozp.sluzby.prijem import AI_NOTICE, TRANSPORT_LOOPBACK, nacti_prehledy, oznac_precteno, prijmi
 from moduly.novinky_bozp.ui.novinky_tab import NovinkyTab
 
 TODAY = date(2026, 11, 18)
@@ -225,12 +224,14 @@ class NovinkyZalozkaTests(unittest.TestCase):
             self.assertTrue(tab.check_btn.isEnabled())
             self.assertEqual(tab.check_btn.text(), ACTION_CHECK)
             self.assertEqual(
-                [tab.table.item(row, 0).text() for row in range(tab.table.rowCount())],
-                ["46. týden 2026", "45. týden 2026", "44. týden 2026"],
+                [item.week_id for item in nacti_prehledy(self.store)],
+                ["2026-W46", "2026-W45", "2026-W44"],
             )
-            self.assertEqual(tab.table.item(0, COL_KIND).text(), FICTIONAL_LABEL)
-            self.assertEqual(tab.table.item(1, COL_KIND).text(), FICTIONAL_LABEL)
-            self.assertEqual(tab.table.item(2, COL_KIND).text(), ORDINARY_LABEL)
+            self.assertEqual(
+                [tab.table.item(row, 0).text() for row in range(tab.table.rowCount())],
+                ["44. týden 2026"],
+            )
+            self.assertEqual(tab.table.item(0, COL_KIND).text(), ORDINARY_LABEL)
             self.assertEqual(tab.table.item(0, COL_READ).text(), UNREAD_LABEL)
             self.assertTrue(tab.table.item(0, 0).font().bold())
 
@@ -246,30 +247,21 @@ class NovinkyZalozkaTests(unittest.TestCase):
 
             tab.table.selectRow(0)
             QApplication.processEvents()
-            self.assertTrue(tab.banner.isVisible())
-            self.assertEqual(tab.banner.text(), FICTIONAL_BANNER)
+            self.assertFalse(tab.banner.isVisible())
             text = tab.browser.toPlainText()
             self.assertIn(AI_NOTICE, text)
-            self.assertIn("Fiktivní záznam: zkušební vyhláška č. 9999/2026 Sb.", text)
-            self.assertIn("Fiktivní zdroj pro technickou zkoušku", text)
-            self.assertIn("https://example.com/manazer-bozp-novinky/fiktivni-zdroj", text)
-            self.assertIn("Právní předpis", text)
+            self.assertIn("Běžná zkušební položka", text)
+            self.assertNotIn("fiktivní", text.casefold())
             self.assertEqual(tab.table.item(0, COL_READ).text(), READ_LABEL)
             self.assertFalse(tab.table.item(0, 0).font().bold())
 
-            tab.table.selectRow(1)
-            QApplication.processEvents()
-            summary = tab.browser.toPlainText()
-            self.assertIn("fiktivní zkušební záznam", summary)
-            self.assertIn(AI_NOTICE, summary)
-            self.assertTrue(tab.banner.isVisible())
-
         again = self._tab(None)
+        again.resize(800, 500)
+        again.show()
+        QApplication.processEvents()
+        self.assertEqual(again.table.rowCount(), 1)
         self.assertEqual(again.table.item(0, COL_READ).text(), READ_LABEL)
-        self.assertEqual(again.table.item(1, COL_READ).text(), READ_LABEL)
-        self.assertEqual(again.table.item(2, COL_READ).text(), UNREAD_LABEL)
-        self.assertTrue(again.table.item(2, 0).font().bold())
-        again.table.selectRow(2)
+        again.table.selectRow(0)
         QApplication.processEvents()
         self.assertFalse(again.banner.isVisible())
         self.assertIn("Běžná zkušební položka", again.browser.toPlainText())
@@ -287,11 +279,9 @@ class NovinkyZalozkaTests(unittest.TestCase):
         tab.resize(800, 500)
         tab.show()
         QApplication.processEvents()
-        self.assertEqual(tab.table.item(0, COL_KIND).text(), FICTIONAL_LABEL)
-        tab.table.selectRow(0)
-        QApplication.processEvents()
-        self.assertTrue(tab.banner.isVisible())
-        self.assertEqual(tab.table.item(0, COL_READ).text(), READ_LABEL)
+        self.assertEqual(tab.table.rowCount(), 0)
+        self.assertTrue((self.store / "current" / "prehledy" / "2026-W45.json").is_file())
+        oznac_precteno(self.store, "2026-W45")
 
         real = json.loads(json.dumps(W45))
         real["summary"] = "Ve sledovaném období nebyly zjištěny žádné podstatné novinky."
@@ -331,15 +321,15 @@ class NovinkyZalozkaTests(unittest.TestCase):
             self.assertEqual(ticks, ["tik"])
             self.assertFalse(tab.check_btn.isEnabled())
             self.assertTrue(self._wait(lambda: tab.check_btn.isEnabled(), 4))
-            self.assertEqual(tab.status.text(), STATUS_STORED)
-            self.assertEqual(tab.table.rowCount(), 2)
+            self.assertEqual(tab.status.text(), STATUS_EMPTY)
+            self.assertEqual(tab.table.rowCount(), 0)
             stored = (self.store / "current" / "prehledy" / "2026-W46.json").read_bytes()
 
         offline = self._tab("http://127.0.0.1:9/index.json", timeout=0.2)
         offline.check_btn.click()
         self.assertTrue(self._wait(lambda: offline.check_btn.isEnabled(), 3))
         self.assertEqual(offline.status.text(), STATUS_KEPT)
-        self.assertEqual(offline.table.rowCount(), 2)
+        self.assertEqual(offline.table.rowCount(), 0)
         self.assertEqual((self.store / "current" / "prehledy" / "2026-W46.json").read_bytes(), stored)
 
         index = json.loads(index_raw)
@@ -352,7 +342,7 @@ class NovinkyZalozkaTests(unittest.TestCase):
             self.assertTrue(self._wait(lambda: broken.check_btn.isEnabled(), 3))
             self.assertEqual(broken.status.text(), STATUS_KEPT)
             self.assertEqual((self.store / "current" / "prehledy" / "2026-W46.json").read_bytes(), stored)
-            self.assertIn("46. týden 2026", broken.table.item(0, 0).text())
+            self.assertEqual(broken.table.rowCount(), 0)
 
     def test_agenda_tab_is_present_without_scheduler(self) -> None:
         source = (ROOT / "moduly" / "novinky_bozp" / "ui" / "novinky_tab.py").read_text(encoding="utf-8")

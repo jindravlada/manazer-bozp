@@ -9,7 +9,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QSizePolicy
 
 from core.dashboard.widget_base import DashboardCard
-from moduly.novinky_bozp.constants import FICTIONAL_LABEL
 from moduly.novinky_bozp.sluzby.plan import (
     automaticka_kontrola_povolena,
     prestan_sledovat,
@@ -17,7 +16,7 @@ from moduly.novinky_bozp.sluzby.plan import (
     sledovat_automatickou_kontrolu,
     sledovat_obsah,
 )
-from moduly.novinky_bozp.sluzby.prijem import je_fiktivni_prehled, nacti_prehledy, prectene_tydny
+from moduly.novinky_bozp.sluzby.prijem import nacti_prehledy, prectene_tydny, viditelne_prehledy
 
 EMPTY_AVAILABLE = "Zatím není dostupný žádný přehled."
 EMPTY_DISABLED = "Automatická kontrola je vypnutá."
@@ -59,7 +58,7 @@ class NovinkyDashboardCard(DashboardCard):
 
     def refresh(self) -> None:
         try:
-            prehledy = nacti_prehledy(self._uloziste)
+            prehledy = viditelne_prehledy(nacti_prehledy(self._uloziste))
             prectene = prectene_tydny(self._uloziste)
             povoleno = automaticka_kontrola_povolena(self._uloziste)
         except Exception:
@@ -70,11 +69,8 @@ class NovinkyDashboardCard(DashboardCard):
             return
         latest = prehledy[0]
         unread = sum(1 for item in prehledy if item.week_id not in prectene)
-        subtitle = _neprectene(unread)
-        if je_fiktivni_prehled(latest):
-            subtitle = f"{FICTIONAL_LABEL}, {subtitle}"
         issued = date.fromisoformat(latest.issued_at).strftime("%d.%m.%Y")
-        self.set_value(issued, subtitle)
+        self.set_value(issued, _neprectene(unread))
 
     def _po_nastaveni(self, _povoleno: bool) -> None:
         self.refresh()

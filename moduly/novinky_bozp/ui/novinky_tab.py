@@ -66,6 +66,7 @@ from moduly.novinky_bozp.sluzby.prijem import (
     je_fiktivni_prehled,
     nacti,
     nacti_prehledy,
+    viditelne_prehledy,
     oznac_precteno,
     prectene_tydny,
     prijmi,
@@ -337,7 +338,7 @@ class NovinkyTab(QWidget):
     def _obnov(self) -> None:
         vybrany = self._vybrany_tyden()
         try:
-            prehledy = nacti_prehledy(self._uloziste)
+            prehledy = viditelne_prehledy(nacti_prehledy(self._uloziste))
             precteno = prectene_tydny(self._uloziste)
         except Exception:
             prehledy = ()

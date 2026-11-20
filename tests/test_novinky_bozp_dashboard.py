@@ -24,8 +24,8 @@ from core.dashboard.widget_novinky import (
     EMPTY_DISABLED,
     NovinkyDashboardCard,
 )
-from moduly.novinky_bozp.sluzby.plan import nastav_automatickou_kontrolu, oznam_obsah
-from moduly.novinky_bozp.sluzby.prijem import TRANSPORT_LOOPBACK, oznac_precteno, prijmi
+from moduly.novinky_bozp.sluzby.plan import nastav_automatickou_kontrolu
+from moduly.novinky_bozp.sluzby.prijem import TRANSPORT_LOOPBACK, prijmi
 from moduly.novinky_bozp.ui.novinky_tab import NovinkyTab
 from tests.test_novinky_bozp_zalozka import W45, W46, _Server, _balik
 
@@ -63,18 +63,21 @@ class NovinkyKartaTests(unittest.TestCase):
             )
         opened: list[str] = []
         card = self._card(lambda: opened.append("klik"))
-        self.assertEqual(card.value_label.text(), "16.11.2026")
-        self.assertIn("2 nepřečtené týdny", card.subtitle_label.text())
-        self.assertIn("Fiktivní zkušební přehled", card.subtitle_label.text())
+        self.assertEqual(card.value_label.text(), "—")
+        self.assertEqual(card.subtitle_label.text(), EMPTY_AVAILABLE)
+        self.assertNotIn("nepřečten", card.subtitle_label.text())
+        self.assertTrue((self.store / "current" / "prehledy" / "2026-W46.json").is_file())
+
+        again = self._card()
+        self.assertEqual(again.value_label.text(), "—")
+        self.assertEqual(again.subtitle_label.text(), EMPTY_AVAILABLE)
 
         tab = NovinkyTab(uloziste=self.store, today=TODAY)
         self.widgets.append(tab)
         tab.resize(800, 500)
         tab.show()
         QApplication.processEvents()
-        tab.table.selectRow(0)
-        QApplication.processEvents()
-        self.assertIn("1 nepřečtený týden", card.subtitle_label.text())
+        self.assertEqual(tab.table.rowCount(), 0)
 
         QTest.mouseClick(card, Qt.MouseButton.LeftButton)
         self.assertEqual(opened, ["klik"])
@@ -88,10 +91,6 @@ class NovinkyKartaTests(unittest.TestCase):
         self.assertEqual(empty.subtitle_label.text(), EMPTY_DISABLED)
         nastav_automatickou_kontrolu(empty_dir, True)
         self.assertEqual(empty.subtitle_label.text(), EMPTY_AVAILABLE)
-
-        oznac_precteno(self.store, "2026-W45")
-        oznam_obsah()
-        self.assertIn("všechny týdny jsou přečtené", card.subtitle_label.text())
 
     def test_stejne_cislo_tydne_bez_fiktivniho_textu_nema_stitiek(self) -> None:
         document = json.loads(json.dumps(W46))

@@ -319,6 +319,7 @@ class PrijemTests(unittest.TestCase):
         self.assertEqual(fictional.week_id, "2026-W45")
         self.assertTrue(prijem.je_fiktivni_prehled(fictional))
         self.assertFalse(prijem.je_fiktivni_prehled(ordinary))
+        self.assertEqual(prijem.viditelne_prehledy((fictional, ordinary)), (ordinary,))
         self.assertFalse(prijem.je_fiktivni_prehled(_prehled("Běžný souhrn.", ai_notice=prijem.AI_NOTICE)))
         markdown = _prehled("Běžný souhrn.", content_markdown="Interní poznámka: fiktivní zkušební text.")
         self.assertTrue(prijem.je_fiktivni_prehled(markdown))

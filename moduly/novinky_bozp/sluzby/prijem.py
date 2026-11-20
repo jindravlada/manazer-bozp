@@ -206,6 +206,11 @@ def je_fiktivni_prehled(prehled: Prehled) -> bool:
     return any(_FIKTIVNI_DOKLAD in text.casefold() for text in texty)
 
 
+def viditelne_prehledy(prehledy: tuple[Prehled, ...]) -> tuple[Prehled, ...]:
+    """Fiktivní zkušební text se neukazuje a nepočítá se jako nepřečtený."""
+    return tuple(item for item in prehledy if not je_fiktivni_prehled(item))
+
+
 def nacti_prehledy(uloziste: Path) -> tuple[Prehled, ...]:
     """Vrátí platné místní přehledy od nejnovějšího. Na síť se nepřipojuje."""
     strom = _nacti_platny_strom(Path(uloziste))
