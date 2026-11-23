@@ -75,6 +75,7 @@ class PrehledVyporadaniItemView:
     task_responsible_person: str
     task_completed_on: date | None
     task_completion_captured: bool
+    task_assignment_captured: bool
     categories: str
     description_snapshot: str
     source_number: str
@@ -521,7 +522,7 @@ def _task_column_text(
     if not show_assignment:
         return label
     text = _odt_text(label)
-    if not item.has_task:
+    if not item.has_task or not item.task_assignment_captured:
         return text
     return f"{text}<text:line-break/>{_task_assignment_line(item)}"
 
@@ -606,6 +607,7 @@ def _item_view(
         task_responsible_person=str(item.task_responsible_person or ""),
         task_completed_on=item.task_completed_date,
         task_completion_captured=bool(item.task_completion_captured),
+        task_assignment_captured=bool(item.task_assignment_captured),
         categories=_categories(item, sequence),
         description_snapshot=str(item.description or ""),
         source_number=str(item.audit_number or ""),

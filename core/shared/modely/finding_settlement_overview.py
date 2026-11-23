@@ -89,6 +89,11 @@ class FindingSettlementOverviewItem(Base):
         default=False,
         nullable=False,
     )
+    task_assignment_captured: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        nullable=False,
+    )
 
     settled_since_previous: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     still_unsettled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

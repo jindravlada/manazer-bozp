@@ -80,6 +80,7 @@ class PrehledVyporadaniProverkyExportService:
             view,
             record_heading=RECORD_HEADING,
             include_presented_date=True,
+            show_unsettled_task_assignment=True,
         )
         try:
             return self.engine.render(template, target, values)

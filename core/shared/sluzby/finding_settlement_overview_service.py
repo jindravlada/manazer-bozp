@@ -378,6 +378,7 @@ class FindingSettlementOverviewService:
             task_responsible_person=row.task_responsible_person,
             task_completed_date=row.task_completed_date,
             task_completion_captured=True,
+            task_assignment_captured=True,
             # Období určuje změna stavu mezi snímky, ne den kontroly. Zjištění
             # uzavřené až pozdější kontrolou zůstane v nejbližším dalším přehledu.
             settled_since_previous=bool(
