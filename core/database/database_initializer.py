@@ -1061,6 +1061,8 @@ def _ensure_finding_settlement_overview_tables() -> None:
             "task_id": "task_id INTEGER",
             "task_title": "task_title VARCHAR(200) DEFAULT ''",
             "task_status": "task_status VARCHAR(40) DEFAULT ''",
+            "task_due_date": "task_due_date DATE",
+            "task_responsible_person": "task_responsible_person VARCHAR(150) DEFAULT ''",
             "settled_since_previous": "settled_since_previous BOOLEAN DEFAULT 0",
             "still_unsettled": "still_unsettled BOOLEAN DEFAULT 0",
             "is_new": "is_new BOOLEAN DEFAULT 0",

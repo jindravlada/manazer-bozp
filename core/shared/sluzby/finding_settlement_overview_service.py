@@ -68,6 +68,8 @@ class _CollectedFinding:
     parent: _ParentRecord
     task_title: str
     task_status: str
+    task_due_date: date | None
+    task_responsible_person: str
 
 
 class FindingSettlementOverviewService:
@@ -268,6 +270,10 @@ class FindingSettlementOverviewService:
                     parent=parent,
                     task_title="" if task is None else str(task.title or ""),
                     task_status="" if task is None else str(task.computed_status or ""),
+                    task_due_date=None if task is None else task.due_date,
+                    task_responsible_person=(
+                        "" if task is None else str(task.responsible_person or "")
+                    ),
                 )
             )
         return collected
@@ -366,6 +372,8 @@ class FindingSettlementOverviewService:
             task_id=int(finding.task_id) if finding.task_id else None,
             task_title=row.task_title,
             task_status=row.task_status,
+            task_due_date=row.task_due_date,
+            task_responsible_person=row.task_responsible_person,
             settled_since_previous=bool(
                 has_previous and settled_now and not was_settled
             ),

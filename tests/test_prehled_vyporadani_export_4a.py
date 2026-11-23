@@ -51,6 +51,7 @@ with patch.object(Path, "home", return_value=_TMP):
     from core.shared.sluzby.finding_settlement_overview_service import (
         finding_settlement_overview_service,
     )
+    from core.shared.sluzby.finding_task_service import finding_task_service
     from moduly.audity.constants import AUDIT_STATUS_DOKONCENO
     from moduly.audity.modely.audit import Audit
     from moduly.audity.repository.audit_repository import AuditRepository
@@ -123,6 +124,91 @@ def _pdf_page_count(odt_path: Path) -> int:
         return pages
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def _pdf_plain_text(odt_path: Path) -> str:
+    soffice = shutil.which("libreoffice") or shutil.which("soffice")
+    pdftotext = shutil.which("pdftotext")
+    if not soffice or not pdftotext:
+        raise AssertionError("LibreOffice nebo pdftotext není k dispozici.")
+    work = Path.home() / "manazer-bozp-export-test"
+    work.mkdir(parents=True, exist_ok=True)
+    try:
+        source = work / odt_path.name
+        shutil.copy2(odt_path, source)
+        completed = subprocess.run(
+            [
+                soffice,
+                "--headless",
+                "--norestore",
+                "--convert-to",
+                "pdf",
+                "--outdir",
+                str(work),
+                str(source),
+            ],
+            check=False,
+            capture_output=True,
+            timeout=120,
+        )
+        pdf_path = work / f"{source.stem}.pdf"
+        if completed.returncode != 0 or not pdf_path.exists():
+            detail = (completed.stderr or b"").decode("utf-8", errors="replace")[-500:]
+            raise AssertionError(f"ODT se nepodařilo převést do PDF.\n{detail}")
+        extracted = subprocess.run(
+            [pdftotext, "-enc", "UTF-8", "-layout", str(pdf_path), "-"],
+            check=False,
+            capture_output=True,
+            timeout=30,
+        )
+        if extracted.returncode != 0:
+            detail = (extracted.stderr or b"").decode("utf-8", errors="replace")[-500:]
+            raise AssertionError(f"Z PDF nešlo přečíst text.\n{detail}")
+        return extracted.stdout.decode("utf-8")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _table_xml(xml: str, name: str) -> str:
+    marker = f'<table:table table:name="{name}"'
+    start = xml.index(marker)
+    end = xml.index("</table:table>", start) + len("</table:table>")
+    return xml[start:end]
+
+
+def _rows(table: str) -> list[str]:
+    return re.findall(r"<table:table-row\b.*?</table:table-row>", table, flags=re.DOTALL)
+
+
+def _cells(row: str) -> list[str]:
+    return re.findall(
+        r"<table:table-cell\b.*?</table:table-cell>",
+        row,
+        flags=re.DOTALL,
+    )
+
+
+def _row_with(table: str, needle: str) -> str:
+    for row in _rows(table):
+        if needle in row and "<table:table-header-rows>" not in row:
+            return row
+    raise AssertionError(needle)
+
+
+def _set_task_assignment(task_id: int, *, due: date | None, person: str) -> None:
+    session_module.reconfigure_database_engine()
+    with session_module.engine.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE tasks SET due_date = :due, responsible_person = :person "
+                "WHERE id = :task_id"
+            ),
+            {
+                "due": None if due is None else due.isoformat(),
+                "person": person,
+                "task_id": task_id,
+            },
+        )
 
 
 class PrehledVyporadaniExport4aTestCase(unittest.TestCase):
@@ -357,6 +443,196 @@ class PrehledVyporadaniExport4aTestCase(unittest.TestCase):
         self.assertNotIn(SECTION_NEW, text_value)
         self._assert_odt_valid(path)
         self.assertEqual(_pdf_page_count(path), 1)
+
+    def test_unsettled_task_line_keeps_due_date_and_responsible_person(self) -> None:
+        audit = self.audits.add(
+            Audit(
+                number="7",
+                year=2026,
+                status=AUDIT_STATUS_DOKONCENO,
+                workplace_name="Provoz Most",
+                title="Audit 7",
+            )
+        )
+        assigned = finding_service.create(
+            ENTITY_AUDITY,
+            audit.id,
+            finding_type=FINDING_TYPE_NESHODA,
+            description="Zábradlí chybí",
+            status=FINDING_STATUS_OTEVRENE,
+            recommended_action="Doplnit zábradlí",
+            due_date=date(2020, 1, 1),
+            responsible_person_name="Jiná osoba zjištění",
+        )
+        assigned_task = finding_task_service.create_task_from_finding(assigned.id)
+        _set_task_assignment(
+            assigned_task.id,
+            due=date(2026, 3, 15),
+            person="Jana Malá & syn",
+        )
+        missing = finding_service.create(
+            ENTITY_AUDITY,
+            audit.id,
+            finding_type=FINDING_TYPE_NESHODA,
+            description="Osvětlení chybí",
+            status=FINDING_STATUS_OTEVRENE,
+            recommended_action="Doplnit osvětlení",
+        )
+        missing_task = finding_task_service.create_task_from_finding(missing.id)
+        _set_task_assignment(missing_task.id, due=None, person="   ")
+        finding_service.create(
+            ENTITY_AUDITY,
+            audit.id,
+            finding_type=FINDING_TYPE_POZOROVANI,
+            description="Bez úkolu",
+            status=FINDING_STATUS_OTEVRENE,
+            recommended_action="",
+        )
+        overview = self.service.create_overview(
+            SETTLEMENT_SOURCE_AUDITY,
+            presented_at=date(2026, 3, 20),
+        )
+        self.assertEqual(overview.in_process_count, 2)
+        self.assertEqual(overview.open_count, 1)
+        stored = {
+            item.finding_id: item for item in self.service.items_for(overview.id)
+        }
+        self.assertEqual(stored[assigned.id].status, FINDING_STATUS_V_PROCESU)
+        self.assertEqual(stored[assigned.id].task_due_date, date(2026, 3, 15))
+        self.assertEqual(stored[assigned.id].task_responsible_person, "Jana Malá & syn")
+        self.assertIsNone(stored[missing.id].task_due_date)
+        self.assertEqual(stored[missing.id].task_responsible_person.strip(), "")
+        bare_items = [item for item in stored.values() if item.task_id is None]
+        self.assertEqual(len(bare_items), 1)
+        self.assertEqual(bare_items[0].description, "Bez úkolu")
+
+        path = self.export.generate(overview.id, output_path=_TMP / "ukoly.odt")
+        xml = _odt_xml(path)
+        table = _table_xml(xml, "TabulkaNevyporadana")
+        self.assertEqual(
+            re.findall(r'<table:table-column table:style-name="([^"]+)"/>', table),
+            ["MgmtColAudit", "MgmtColFinding", "MgmtColStatus", "MgmtColTask"],
+        )
+        self.assertIn('table:style-name="MgmtTable"', table)
+        self.assertIn('style:width="17cm"', xml)
+        self.assertIn('style:column-width="3.8cm"', xml)
+        self.assertIn('fo:wrap-option="wrap"', xml)
+        self.assertIn(
+            '<style:style style:name="AuditBold" style:family="text">'
+            '<style:text-properties fo:font-weight="bold"/>'
+            "</style:style>",
+            xml,
+        )
+        header = _rows(table)[0]
+        self.assertEqual(len(_cells(header)), 4)
+        self.assertIn("Úkol", header)
+        self.assertNotIn("Termín", header)
+        self.assertNotIn("Odpovídá", header)
+
+        assigned_cell = _cells(_row_with(table, "Doplnit zábradlí"))[3]
+        self.assertIn(
+            "Doplnit zábradlí (Aktivní)<text:line-break/>"
+            'Termín: <text:span text:style-name="AuditBold">15.03.2026</text:span>'
+            ' | Odpovídá: <text:span text:style-name="AuditBold">'
+            "Jana Malá &amp; syn</text:span>",
+            assigned_cell,
+        )
+        self.assertEqual(assigned_cell.count("<text:line-break/>"), 1)
+        missing_cell = _cells(_row_with(table, "Doplnit osvětlení"))[3]
+        self.assertIn(
+            "Doplnit osvětlení (Aktivní)<text:line-break/>"
+            'Termín: <text:span text:style-name="AuditBold">neuvedeno</text:span>'
+            ' | Odpovídá: <text:span text:style-name="AuditBold">neuvedeno</text:span>',
+            missing_cell,
+        )
+        bare_cell = _cells(_row_with(table, "Bez úkolu"))[3]
+        self.assertNotIn("Termín:", bare_cell)
+        self.assertNotIn("Odpovídá:", bare_cell)
+        text_value = _odt_text(path)
+        self.assertNotIn("01.01.2020", text_value)
+        self.assertNotIn("Jiná osoba zjištění", text_value)
+        self.assertNotIn(SECTION_NEW, text_value)
+
+        _set_task_assignment(
+            assigned_task.id,
+            due=date(2026, 5, 20),
+            person="Karel Dvořák",
+        )
+        repeated = _odt_xml(
+            self.export.generate(overview.id, output_path=_TMP / "ukoly-znovu.odt")
+        )
+        repeated_cell = _cells(
+            _row_with(_table_xml(repeated, "TabulkaNevyporadana"), "Doplnit zábradlí")
+        )[3]
+        self.assertIn("15.03.2026", repeated_cell)
+        self.assertIn("Jana Malá &amp; syn", repeated_cell)
+        self.assertNotIn("20.05.2026", repeated_cell)
+        self.assertNotIn("Karel Dvořák", repeated_cell)
+        frozen = {
+            item.finding_id: item for item in self.service.items_for(overview.id)
+        }
+        self.assertEqual(frozen[assigned.id].task_due_date, date(2026, 3, 15))
+        self.assertEqual(frozen[assigned.id].task_responsible_person, "Jana Malá & syn")
+        self.assertEqual(frozen[assigned.id].status, FINDING_STATUS_V_PROCESU)
+        self.assertEqual(frozen[assigned.id].task_status, "Aktivní")
+
+        later = finding_service.create(
+            ENTITY_AUDITY,
+            audit.id,
+            finding_type=FINDING_TYPE_NESHODA,
+            description="Nové po přehledu",
+            status=FINDING_STATUS_OTEVRENE,
+            recommended_action="Nové opatření",
+        )
+        later_task = finding_task_service.create_task_from_finding(later.id)
+        _set_task_assignment(
+            later_task.id,
+            due=date(2026, 4, 1),
+            person="Petr Novák",
+        )
+        second = self.service.create_overview(
+            SETTLEMENT_SOURCE_AUDITY,
+            presented_at=date(2026, 4, 2),
+        )
+        second_xml = _odt_xml(
+            self.export.generate(second.id, output_path=_TMP / "ukoly-dalsi.odt")
+        )
+        new_table = _table_xml(second_xml, "TabulkaNova")
+        self.assertIn("Nové opatření (Aktivní)", new_table)
+        self.assertNotIn("Termín:", new_table)
+        self.assertNotIn("Odpovídá:", new_table)
+        second_unsettled = _table_xml(second_xml, "TabulkaNevyporadana")
+        later_cell = _cells(_row_with(second_unsettled, "Nové opatření"))[3]
+        self.assertIn(
+            "Nové opatření (Aktivní)<text:line-break/>"
+            'Termín: <text:span text:style-name="AuditBold">01.04.2026</text:span>'
+            ' | Odpovídá: <text:span text:style-name="AuditBold">Petr Novák</text:span>',
+            later_cell,
+        )
+        changed_cell = _cells(_row_with(second_unsettled, "Doplnit zábradlí"))[3]
+        self.assertIn("20.05.2026", changed_cell)
+        self.assertIn("Karel Dvořák", changed_cell)
+        self.assertNotIn("15.03.2026", changed_cell)
+        still_first = {
+            item.finding_id: item for item in self.service.items_for(overview.id)
+        }
+        self.assertEqual(still_first[assigned.id].task_due_date, date(2026, 3, 15))
+        self.assertEqual(
+            still_first[assigned.id].task_responsible_person,
+            "Jana Malá & syn",
+        )
+
+        pdf_text = re.sub(r"\s+", " ", _pdf_plain_text(path))
+        assigned_line = "Termín: 15.03.2026 | Odpovídá: Jana Malá & syn"
+        self.assertLess(pdf_text.index("Doplnit zábradlí"), pdf_text.index(assigned_line))
+        self.assertIn(assigned_line, pdf_text)
+        self.assertIn("Termín: neuvedeno | Odpovídá: neuvedeno", pdf_text)
+        bare_at = pdf_text.index("Bez úkolu")
+        self.assertNotIn("Termín:", pdf_text[bare_at:])
+        self.assertNotIn("Karel Dvořák", pdf_text)
+        self.assertNotIn("01.01.2020", pdf_text)
+        self.assertNotIn("Jiná osoba zjištění", pdf_text)
+        self._assert_odt_valid(path)
 
     def _assert_odt_valid(self, path: Path) -> None:
         self.assertTrue(zipfile.is_zipfile(path))

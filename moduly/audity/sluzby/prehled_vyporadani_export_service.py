@@ -47,6 +47,9 @@ CURRENT_STATE_HEADING = "AKTUÁLNÍ STAV"
 CHANGES_HEADING = "ZMĚNY OD PŘEDCHOZÍHO PŘEHLEDU"
 
 _OPEN_STATUSES = frozenset({FINDING_STATUS_OTEVRENE, FINDING_STATUS_V_PROCESU})
+_TASK_VALUE_MISSING = "neuvedeno"
+# Stejný textový styl doplňuje OdtExportEngine, protože sestava má i bohatý text.
+_TASK_VALUE_STYLE = "AuditBold"
 
 
 class PrehledVyporadaniExportError(Exception):
@@ -65,6 +68,9 @@ class PrehledVyporadaniItemView:
     status_label: str
     resolved_at_label: str
     task_label: str
+    has_task: bool
+    task_due_on: date | None
+    task_responsible_person: str
     categories: str
     description_snapshot: str
     source_number: str
@@ -195,7 +201,7 @@ class PrehledVyporadaniExportService:
             self.EXPORT_SUBDIR,
             self._output_filename(view.sequence_number),
         )
-        values = placeholder_values(view)
+        values = placeholder_values(view, show_unsettled_task_assignment=True)
         try:
             return self.engine.render(template, target, values)
         except (OdtExportError, OSError, FileNotFoundError) as exc:
@@ -258,6 +264,7 @@ def placeholder_values(
     *,
     record_heading: str = "Audit / provoz",
     include_presented_date: bool = False,
+    show_unsettled_task_assignment: bool = False,
 ) -> dict[str, object]:
     if include_presented_date:
         if view.sequence_number == 0:
@@ -304,6 +311,7 @@ def placeholder_values(
             SECTION_UNSETTLED,
             view.unsettled_items,
             record_heading=record_heading,
+            show_task_assignment=show_unsettled_task_assignment,
         ),
         "sekce_nova": _optional_status_section(
             view.shows_changes,
@@ -398,6 +406,7 @@ def _status_section(
     items: tuple[PrehledVyporadaniItemView, ...],
     *,
     record_heading: str,
+    show_task_assignment: bool = False,
 ) -> OdtXmlFragment:
     if not items:
         return _empty_section(title)
@@ -406,7 +415,7 @@ def _status_section(
             _audit_workplace(item),
             _finding_text(item),
             item.status_label or "—",
-            item.task_label or "—",
+            _task_column_text(item, show_assignment=show_task_assignment),
         )
         for item in items
     )
@@ -421,6 +430,7 @@ def _status_section(
         ),
         headers=(record_heading, "Zjištění", "Stav", "Úkol"),
         rows=rows,
+        formatted_columns=frozenset({3}) if show_task_assignment else frozenset(),
     )
 
 
@@ -440,6 +450,7 @@ def _section_with_table(
     column_styles: tuple[str, ...],
     headers: tuple[str, ...],
     rows: tuple[tuple[str, ...], ...],
+    formatted_columns: frozenset[int] = frozenset(),
 ) -> OdtXmlFragment:
     columns = "".join(
         f'<table:table-column table:style-name="{style}"/>'
@@ -453,7 +464,10 @@ def _section_with_table(
     )
     body = "".join(
         '<table:table-row table:style-name="MgmtRow">'
-        + "".join(_cell(value) for value in row)
+        + "".join(
+            _cell(value, formatted=index in formatted_columns)
+            for index, value in enumerate(row)
+        )
         + "</table:table-row>"
         for row in rows
     )
@@ -468,12 +482,13 @@ def _heading(title: str) -> str:
     return f'<text:p text:style-name="H">{escape(title)}</text:p>'
 
 
-def _cell(value: str, *, header: bool = False) -> str:
+def _cell(value: str, *, header: bool = False, formatted: bool = False) -> str:
     style = "MgmtHeaderCell" if header else "MgmtCell"
     paragraph = "MgmtHeader" if header else "MgmtText"
+    content = value if formatted else _odt_text(value)
     return (
         f'<table:table-cell table:style-name="{style}" office:value-type="string">'
-        f'<text:p text:style-name="{paragraph}">{_odt_text(value)}</text:p>'
+        f'<text:p text:style-name="{paragraph}">{content}</text:p>'
         "</table:table-cell>"
     )
 
@@ -482,6 +497,44 @@ def _audit_workplace(item: PrehledVyporadaniItemView) -> str:
     reference = format_audit_reference(item.source_number, item.source_year)
     workplace = str(item.workplace_name or "").strip() or "—"
     return f"{reference}\n{workplace}"
+
+
+def _task_column_text(
+    item: PrehledVyporadaniItemView,
+    *,
+    show_assignment: bool,
+) -> str:
+    label = item.task_label or "—"
+    if not show_assignment:
+        return label
+    text = _odt_text(label)
+    if not item.has_task:
+        return text
+    return f"{text}<text:line-break/>{_task_assignment_line(item)}"
+
+
+def _task_assignment_line(item: PrehledVyporadaniItemView) -> str:
+    due = _task_due_label(item.task_due_on)
+    person = _task_responsible_label(item.task_responsible_person)
+    return f"Termín: {_bold_text(due)} | Odpovídá: {_bold_text(person)}"
+
+
+def _task_due_label(value: date | None) -> str:
+    if value is None:
+        return _TASK_VALUE_MISSING
+    return value.strftime("%d.%m.%Y")
+
+
+def _task_responsible_label(value: str) -> str:
+    text = str(value or "").strip()
+    return text or _TASK_VALUE_MISSING
+
+
+def _bold_text(value: str) -> str:
+    return (
+        f'<text:span text:style-name="{_TASK_VALUE_STYLE}">'
+        f"{_odt_text(value)}</text:span>"
+    )
 
 
 def _finding_text(item: PrehledVyporadaniItemView) -> str:
@@ -535,6 +588,9 @@ def _item_view(
         status_label=finding_status_label(str(item.status or "")),
         resolved_at_label=format_overview_date(item.resolved_at),
         task_label=task_label,
+        has_task=item.task_id is not None,
+        task_due_on=item.task_due_date,
+        task_responsible_person=str(item.task_responsible_person or ""),
         categories=_categories(item, sequence),
         description_snapshot=str(item.description or ""),
         source_number=str(item.audit_number or ""),
