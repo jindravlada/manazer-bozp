@@ -38,6 +38,8 @@ from core.shared.sluzby.finding_settlement_overview_service import (
 
 SECTION_SETTLED_BASELINE = "Vypořádaná zjištění"
 SECTION_SETTLED_SINCE = "Vypořádaná od posledního přehledu"
+COLUMN_SETTLED_ON = "Datum vypořádání"
+COLUMN_COMPLETED_ON = "Datum splnění"
 SECTION_UNSETTLED = "Dosud nevypořádaná zjištění"
 SECTION_NEW = "Nová zjištění"
 SECTION_REOPENED = "Znovuotevřená zjištění"
@@ -71,6 +73,8 @@ class PrehledVyporadaniItemView:
     has_task: bool
     task_due_on: date | None
     task_responsible_person: str
+    task_completed_on: date | None
+    task_completion_captured: bool
     categories: str
     description_snapshot: str
     source_number: str
@@ -384,11 +388,13 @@ def _settled_section(
 ) -> OdtXmlFragment:
     if not items:
         return _empty_section(title)
+    use_completion_date = all(item.task_completion_captured for item in items)
+    date_heading = COLUMN_COMPLETED_ON if use_completion_date else COLUMN_SETTLED_ON
     rows = tuple(
         (
             _audit_workplace(item),
             _finding_text(item),
-            item.resolved_at_label,
+            _settled_date_label(item),
         )
         for item in items
     )
@@ -396,7 +402,7 @@ def _settled_section(
         title,
         table_name="TabulkaVyporadana",
         column_styles=("MgmtColAudit", "MgmtColFindingWide", "MgmtColDate"),
-        headers=(record_heading, "Zjištění", "Datum vypořádání"),
+        headers=(record_heading, "Zjištění", date_heading),
         rows=rows,
     )
 
@@ -491,6 +497,13 @@ def _cell(value: str, *, header: bool = False, formatted: bool = False) -> str:
         f'<text:p text:style-name="{paragraph}">{content}</text:p>'
         "</table:table-cell>"
     )
+
+
+def _settled_date_label(item: PrehledVyporadaniItemView) -> str:
+    """Nový snímek ukáže Splněno dne. Starší přehled ponechá původní datum vypořádání."""
+    if item.task_completion_captured:
+        return format_overview_date(item.task_completed_on)
+    return item.resolved_at_label
 
 
 def _audit_workplace(item: PrehledVyporadaniItemView) -> str:
@@ -591,6 +604,8 @@ def _item_view(
         has_task=item.task_id is not None,
         task_due_on=item.task_due_date,
         task_responsible_person=str(item.task_responsible_person or ""),
+        task_completed_on=item.task_completed_date,
+        task_completion_captured=bool(item.task_completion_captured),
         categories=_categories(item, sequence),
         description_snapshot=str(item.description or ""),
         source_number=str(item.audit_number or ""),

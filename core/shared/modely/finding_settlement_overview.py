@@ -49,9 +49,9 @@ class FindingSettlementOverview(Base):
 class FindingSettlementOverviewItem(Base):
     """Neměnný snímek jednoho zjištění v přehledu.
 
-    Texty, stav, datum vypořádání, stav úkolu, termín splnění a odpovědná
-    osoba jsou kopie v okamžiku vzniku. Pozdější úprava zjištění, auditu
-    nebo úkolu tento řádek nemění.
+    Texty, stav, datum vypořádání, stav úkolu, den splnění úkolu, termín
+    splnění a odpovědná osoba jsou kopie v okamžiku vzniku. Pozdější úprava
+    zjištění, auditu nebo úkolu tento řádek nemění.
     """
 
     __tablename__ = "finding_settlement_overview_items"
@@ -81,6 +81,12 @@ class FindingSettlementOverviewItem(Base):
     task_responsible_person: Mapped[str] = mapped_column(
         String(150),
         default="",
+        nullable=False,
+    )
+    task_completed_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    task_completion_captured: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
         nullable=False,
     )
 

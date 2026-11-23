@@ -56,13 +56,18 @@ with patch.object(Path, "home", return_value=_TMP):
     from moduly.audity.modely.audit import Audit
     from moduly.audity.repository.audit_repository import AuditRepository
     from moduly.audity.sluzby.prehled_vyporadani_export_service import (
+        COLUMN_COMPLETED_ON,
+        COLUMN_SETTLED_ON,
         EMPTY_SECTION,
         SECTION_NEW,
         SECTION_REOPENED,
+        SECTION_SETTLED_SINCE,
+        SECTION_UNSETTLED,
         count_with_percent,
         format_audit_reference,
         prehled_vyporadani_export_service,
     )
+    from moduly.ukoly.sluzby.task_service import task_service
 
 
 def _wipe() -> None:
@@ -193,6 +198,43 @@ def _row_with(table: str, needle: str) -> str:
         if needle in row and "<table:table-header-rows>" not in row:
             return row
     raise AssertionError(needle)
+
+
+def _record_task_completion(
+    task_id: int,
+    *,
+    completed_on: date,
+    checked_on: date | None,
+    saved_on: date,
+) -> None:
+    """Zapíše splnění a volitelnou kontrolu. Den uložení řídí jen datum uzavření zjištění."""
+    task = task_service.get_task_by_id(task_id)
+    assert task is not None
+
+    class _SavedOn:
+        @staticmethod
+        def today() -> date:
+            return saved_on
+
+    with patch("core.shared.sluzby.finding_service.date", _SavedOn):
+        task_service.update_task(
+            task.id,
+            title=task.title,
+            description=task.description,
+            priority=task.priority,
+            due_date=task.due_date,
+            remind_from=task.remind_from,
+            responsible_person_id=task.responsible_person_id,
+            workplace_id=task.workplace_id,
+            completed=True,
+            completed_date=completed_on,
+            requires_verification=True,
+            check_due_date=task.check_due_date,
+            checked_date=checked_on,
+            checked_by_id=task.checked_by_id,
+            canceled=False,
+            note=task.note or "",
+        )
 
 
 def _set_task_assignment(task_id: int, *, due: date | None, person: str) -> None:
@@ -633,6 +675,199 @@ class PrehledVyporadaniExport4aTestCase(unittest.TestCase):
         self.assertNotIn("01.01.2020", pdf_text)
         self.assertNotIn("Jiná osoba zjištění", pdf_text)
         self._assert_odt_valid(path)
+
+    def test_completion_date_survives_later_check_across_periods(self) -> None:
+        audit = self.audits.add(
+            Audit(
+                number="12",
+                year=2026,
+                status=AUDIT_STATUS_DOKONCENO,
+                workplace_name="Provoz Most",
+                title="Audit 12",
+            )
+        )
+        same_period = finding_service.create(
+            ENTITY_AUDITY,
+            audit.id,
+            finding_type=FINDING_TYPE_NESHODA,
+            description="Splnění a kontrola v jednom období",
+            status=FINDING_STATUS_OTEVRENE,
+            recommended_action="Doplnit značení",
+        )
+        later_period = finding_service.create(
+            ENTITY_AUDITY,
+            audit.id,
+            finding_type=FINDING_TYPE_NESHODA,
+            description="Splnění v dřívějším období",
+            status=FINDING_STATUS_OTEVRENE,
+            recommended_action="Doplnit zábradlí",
+        )
+        same_task = finding_task_service.create_task_from_finding(same_period.id)
+        later_task = finding_task_service.create_task_from_finding(later_period.id)
+        self.service.create_overview(
+            SETTLEMENT_SOURCE_AUDITY,
+            presented_at=date(2026, 3, 1),
+        )
+
+        _record_task_completion(
+            later_task.id,
+            completed_on=date(2026, 3, 10),
+            checked_on=None,
+            saved_on=date(2026, 3, 10),
+        )
+        waiting = finding_service.get_by_id(later_period.id)
+        assert waiting is not None
+        self.assertEqual(waiting.status, FINDING_STATUS_V_PROCESU)
+        self.assertIsNone(waiting.resolved_at)
+        period = self.service.create_overview(
+            SETTLEMENT_SOURCE_AUDITY,
+            presented_at=date(2026, 3, 31),
+        )
+        period_items = {
+            item.finding_id: item for item in self.service.items_for(period.id)
+        }
+        self.assertFalse(period_items[later_period.id].settled_since_previous)
+        self.assertEqual(period_items[later_period.id].status, FINDING_STATUS_V_PROCESU)
+        self.assertEqual(
+            period_items[later_period.id].task_completed_date,
+            date(2026, 3, 10),
+        )
+        period_xml = _odt_xml(
+            self.export.generate(period.id, output_path=_TMP / "obdobi-splneni.odt")
+        )
+        self.assertNotIn("TabulkaVyporadana", period_xml)
+        self.assertIn(EMPTY_SECTION, _odt_text(Path(_TMP / "obdobi-splneni.odt")))
+        unsettled = _table_xml(period_xml, "TabulkaNevyporadana")
+        self.assertIn("Splnění v dřívějším období", unsettled)
+        self.assertIn("Splnění a kontrola v jednom období", unsettled)
+
+        _record_task_completion(
+            same_task.id,
+            completed_on=date(2026, 4, 2),
+            checked_on=None,
+            saved_on=date(2026, 4, 2),
+        )
+        announced = finding_service.get_by_id(same_period.id)
+        assert announced is not None
+        self.assertEqual(announced.status, FINDING_STATUS_V_PROCESU)
+        self.assertIsNone(announced.resolved_at)
+        _record_task_completion(
+            same_task.id,
+            completed_on=date(2026, 4, 2),
+            checked_on=date(2026, 4, 9),
+            saved_on=date(2026, 4, 9),
+        )
+        _record_task_completion(
+            later_task.id,
+            completed_on=date(2026, 3, 10),
+            checked_on=date(2026, 4, 20),
+            saved_on=date(2026, 4, 20),
+        )
+        checked_same = finding_service.get_by_id(same_period.id)
+        checked_later = finding_service.get_by_id(later_period.id)
+        assert checked_same is not None and checked_later is not None
+        self.assertEqual(checked_same.status, FINDING_STATUS_VYPORADANO)
+        self.assertEqual(checked_same.resolved_at, date(2026, 4, 9))
+        self.assertEqual(checked_later.resolved_at, date(2026, 4, 20))
+        stored_same = task_service.get_task_by_id(same_task.id)
+        stored_later = task_service.get_task_by_id(later_task.id)
+        assert stored_same is not None and stored_later is not None
+        self.assertEqual(stored_same.completed_date, date(2026, 4, 2))
+        self.assertEqual(stored_same.checked_date, date(2026, 4, 9))
+        self.assertEqual(stored_later.completed_date, date(2026, 3, 10))
+        self.assertEqual(stored_later.checked_date, date(2026, 4, 20))
+
+        following = self.service.create_overview(
+            SETTLEMENT_SOURCE_AUDITY,
+            presented_at=date(2026, 4, 30),
+        )
+        following_items = {
+            item.finding_id: item for item in self.service.items_for(following.id)
+        }
+        self.assertTrue(following_items[same_period.id].settled_since_previous)
+        self.assertTrue(following_items[later_period.id].settled_since_previous)
+        self.assertEqual(
+            following_items[same_period.id].task_completed_date,
+            date(2026, 4, 2),
+        )
+        self.assertEqual(
+            following_items[later_period.id].task_completed_date,
+            date(2026, 3, 10),
+        )
+        self.assertTrue(following_items[same_period.id].task_completion_captured)
+        path = self.export.generate(following.id, output_path=_TMP / "obdobi-kontrola.odt")
+        table = _table_xml(_odt_xml(path), "TabulkaVyporadana")
+        header = _cells(_rows(table)[0])
+        self.assertIn(COLUMN_COMPLETED_ON, header[2])
+        self.assertNotIn(COLUMN_SETTLED_ON, table)
+        same_cell = _cells(_row_with(table, "Splnění a kontrola v jednom období"))[2]
+        later_cell = _cells(_row_with(table, "Splnění v dřívějším období"))[2]
+        self.assertIn("02.04.2026", same_cell)
+        self.assertNotIn("09.04.2026", same_cell)
+        self.assertIn("10.03.2026", later_cell)
+        self.assertNotIn("20.04.2026", later_cell)
+        self.assertIn(SECTION_SETTLED_SINCE, _odt_text(path))
+        self.assertIn(SECTION_UNSETTLED, _odt_text(path))
+
+        _record_task_completion(
+            later_task.id,
+            completed_on=date(2026, 5, 1),
+            checked_on=date(2026, 5, 12),
+            saved_on=date(2026, 5, 12),
+        )
+        unchanged = finding_service.get_by_id(later_period.id)
+        assert unchanged is not None
+        self.assertEqual(unchanged.status, FINDING_STATUS_VYPORADANO)
+        self.assertEqual(unchanged.resolved_at, date(2026, 4, 20))
+        repeated = _table_xml(
+            _odt_xml(
+                self.export.generate(
+                    following.id,
+                    output_path=_TMP / "obdobi-kontrola-znovu.odt",
+                )
+            ),
+            "TabulkaVyporadana",
+        )
+        repeated_cell = _cells(_row_with(repeated, "Splnění v dřívějším období"))[2]
+        self.assertIn("10.03.2026", repeated_cell)
+        self.assertNotIn("01.05.2026", repeated_cell)
+        self.assertNotIn("12.05.2026", repeated_cell)
+        frozen = {
+            item.finding_id: item for item in self.service.items_for(following.id)
+        }
+        self.assertEqual(frozen[later_period.id].task_completed_date, date(2026, 3, 10))
+        period_again = {
+            item.finding_id: item for item in self.service.items_for(period.id)
+        }
+        self.assertEqual(period_again[later_period.id].task_completed_date, date(2026, 3, 10))
+        self.assertFalse(period_again[later_period.id].settled_since_previous)
+
+        session_module.reconfigure_database_engine()
+        with session_module.engine.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE finding_settlement_overview_items "
+                    "SET task_completion_captured = 0, task_completed_date = NULL "
+                    "WHERE overview_id = :overview_id"
+                ),
+                {"overview_id": following.id},
+            )
+        legacy = _table_xml(
+            _odt_xml(
+                self.export.generate(following.id, output_path=_TMP / "obdobi-historie.odt")
+            ),
+            "TabulkaVyporadana",
+        )
+        self.assertIn(COLUMN_SETTLED_ON, _cells(_rows(legacy)[0])[2])
+        self.assertNotIn(COLUMN_COMPLETED_ON, legacy)
+        self.assertIn(
+            "09.04.2026",
+            _cells(_row_with(legacy, "Splnění a kontrola v jednom období"))[2],
+        )
+        self.assertIn(
+            "20.04.2026",
+            _cells(_row_with(legacy, "Splnění v dřívějším období"))[2],
+        )
 
     def _assert_odt_valid(self, path: Path) -> None:
         self.assertTrue(zipfile.is_zipfile(path))
