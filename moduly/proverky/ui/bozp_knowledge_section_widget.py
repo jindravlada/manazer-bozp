@@ -414,6 +414,9 @@ class BozpKnowledgeSectionWidget(QWidget):
             item = self._content_layout.takeAt(0)
             widget = item.widget()
             if widget is not None:
+                # Skrytí před odebráním rodiče, jinak se z karty stane
+                # samostatné okno a potvrzení uložení ho zobrazí.
+                widget.hide()
                 widget.setParent(None)
                 widget.deleteLater()
 
