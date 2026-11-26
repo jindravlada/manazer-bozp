@@ -36,10 +36,18 @@ class BozpKnowledgeTreeWidget(QTreeWidget):
     def tree_roots(self) -> list[KnowledgeTreeNode]:
         return list(self._roots)
 
-    def reload_tree(self, *, include_inactive: bool = False) -> None:
-        self._roots = proverky_knowledge_service.get_knowledge_tree(
-            include_inactive=include_inactive,
-        )
+    def reload_tree(
+        self,
+        *,
+        include_inactive: bool = False,
+        roots: list[KnowledgeTreeNode] | None = None,
+    ) -> None:
+        if roots is None:
+            self._roots = proverky_knowledge_service.get_knowledge_tree(
+                include_inactive=include_inactive,
+            )
+        else:
+            self._roots = list(roots)
         self.blockSignals(True)
         self.clear()
         self._nodes_by_item.clear()

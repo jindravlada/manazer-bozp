@@ -225,7 +225,16 @@ class InspectionVerificationService:
         )
         overrides = self.overrides_map(inspection_id)
         items: list[InspectionControlPointRef] = []
-        for area_node in proverky_knowledge_service.get_knowledge_tree():
+        roots = None
+        if inspection_id is not None:
+            from moduly.proverky.sluzby.inspection_methodology_snapshot_service import (
+                inspection_methodology_snapshot_service,
+            )
+
+            roots = inspection_methodology_snapshot_service.knowledge_tree(int(inspection_id))
+        if roots is None:
+            roots = proverky_knowledge_service.get_knowledge_tree()
+        for area_node in roots:
             self._collect_from_nodes(
                 area_node.children,
                 area_id=area_node.area_id,

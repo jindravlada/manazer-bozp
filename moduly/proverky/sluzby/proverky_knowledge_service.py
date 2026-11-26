@@ -220,6 +220,63 @@ class ProverkyKnowledgeService:
             )
         return roots
 
+    def build_knowledge_tree_from_documents(
+        self,
+        areas: list[dict],
+        *,
+        include_inactive: bool = False,
+    ) -> list[KnowledgeTreeNode]:
+        """Stejný strom jako živý katalog, ale z uložených dokumentů snímku."""
+        roots: list[KnowledgeTreeNode] = []
+        documents = [area for area in areas if isinstance(area, dict)]
+        if not include_inactive:
+            documents = [area for area in documents if area.get("aktivni", True)]
+        documents.sort(
+            key=lambda item: (
+                int(item.get("poradi") or 0),
+                str(item.get("nazev") or "").casefold(),
+            )
+        )
+        for raw in documents:
+            area = self._parse_area_definition(
+                {
+                    "id": raw.get("id"),
+                    "nazev": raw.get("nazev"),
+                    "popis": raw.get("popis"),
+                    "poradi": raw.get("poradi"),
+                    "aktivni": raw.get("aktivni", True),
+                    "soubor_znalosti": "snapshot.json",
+                }
+            )
+            if area is None:
+                continue
+            raw_sections = raw.get("sekce") or []
+            if include_inactive:
+                sections = [section for section in raw_sections if isinstance(section, dict)]
+                sections.sort(
+                    key=lambda item: (
+                        int(item.get("poradi") or 0),
+                        str(item.get("nazev") or "").casefold(),
+                    )
+                )
+            else:
+                sections = self.get_active_sections({"sekce": raw_sections})
+            roots.append(
+                KnowledgeTreeNode(
+                    node_type=KNOWLEDGE_NODE_AREA,
+                    node_id=area.id,
+                    label=area.nazev,
+                    area_id=area.id,
+                    area_label=area.nazev,
+                    children=self._build_section_nodes(
+                        area,
+                        sections,
+                        include_inactive=include_inactive,
+                    ),
+                )
+            )
+        return roots
+
     def find_tree_node(
         self,
         roots: list[KnowledgeTreeNode],

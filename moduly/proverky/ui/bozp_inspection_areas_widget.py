@@ -29,6 +29,9 @@ from moduly.proverky.constants import (
     VERIFICATION_TYPE_TERRAIN,
 )
 from moduly.proverky.sluzby.bozp_inspection_service import bozp_inspection_service
+from moduly.proverky.sluzby.inspection_methodology_snapshot_service import (
+    inspection_methodology_snapshot_service,
+)
 from moduly.proverky.sluzby.proverky_knowledge_service import (
     KnowledgeTreeNode,
     proverky_knowledge_service,
@@ -155,8 +158,15 @@ class BozpInspectionAreasWidget(QWidget):
         self.reload_areas()
 
     def set_inspection_id(self, inspection_id: int | None) -> None:
+        previous_area_id = self._current_area_id
+        previous_section_id = self._current_section_id
         self._inspection_id = inspection_id
         self.knowledge_widget.set_inspection_id(inspection_id)
+        self._reload_methodology_tree()
+        if previous_area_id and previous_section_id:
+            self.knowledge_tree.select_node(previous_area_id, previous_section_id)
+        elif previous_area_id:
+            self.knowledge_tree.select_node(previous_area_id)
         self.refresh_checklist_button()
 
     def refresh_checklist_button(self) -> None:
@@ -209,8 +219,38 @@ class BozpInspectionAreasWidget(QWidget):
         self.refresh_findings_display()
 
     def reload_areas(self) -> None:
-        self.knowledge_tree.reload_tree()
+        self._reload_methodology_tree()
         self._show_hint()
+
+    def _reload_methodology_tree(self) -> None:
+        roots = None
+        if self._inspection_id is not None:
+            roots = inspection_methodology_snapshot_service.knowledge_tree(self._inspection_id)
+        if roots is None:
+            self.knowledge_tree.reload_tree()
+        else:
+            self.knowledge_tree.reload_tree(roots=roots)
+
+    def _section_document(
+        self,
+        area_id: str,
+        section_id: str,
+        node: KnowledgeTreeNode | None = None,
+    ) -> dict | None:
+        if self._inspection_id is not None:
+            stored = inspection_methodology_snapshot_service.get_section(
+                self._inspection_id,
+                area_id,
+                section_id,
+            )
+            if stored is not None:
+                return stored
+            if inspection_methodology_snapshot_service.has_snapshot(self._inspection_id):
+                return node.section if node is not None else None
+        section = proverky_knowledge_service.get_section(area_id, section_id)
+        if section is None and node is not None:
+            return node.section
+        return section
 
     def _export_terrain_checklist(self) -> None:
         if self._inspection_id is None:
@@ -286,7 +326,7 @@ class BozpInspectionAreasWidget(QWidget):
             )
             return
 
-        section = proverky_knowledge_service.get_section(
+        section = self._section_document(
             self._current_area_id,
             self._current_section_id,
         )
@@ -322,7 +362,7 @@ class BozpInspectionAreasWidget(QWidget):
     def _refresh_after_knowledge_edit(self) -> None:
         area_id = self._current_area_id
         section_id = self._current_section_id
-        self.knowledge_tree.reload_tree()
+        self._reload_methodology_tree()
         if area_id and section_id:
             self.knowledge_tree.select_node(area_id, section_id)
 
@@ -332,7 +372,7 @@ class BozpInspectionAreasWidget(QWidget):
             and area_id
             and section_id
         ):
-            section = proverky_knowledge_service.get_section(area_id, section_id)
+            section = self._section_document(area_id, section_id)
             if section is not None:
                 self._procedure_dialog.set_section(
                     section,
@@ -356,7 +396,24 @@ class BozpInspectionAreasWidget(QWidget):
         self._current_section_label = ""
         self.control_procedure_btn.setEnabled(False)
 
-        area_def = proverky_knowledge_service.get_area_by_id(node.area_id)
+        if (
+            self._inspection_id is not None
+            and inspection_methodology_snapshot_service.has_snapshot(self._inspection_id)
+        ):
+            area_def = inspection_methodology_snapshot_service.get_area(
+                self._inspection_id,
+                node.area_id,
+            )
+            has_sections = bool(node.children)
+        else:
+            area_def = proverky_knowledge_service.get_area_by_id(node.area_id)
+            has_sections = bool(
+                node.children
+                or proverky_knowledge_service.list_sections(
+                    node.area_id,
+                    include_inactive=False,
+                )
+            )
 
         self.area_title_label.setText(node.area_label)
         if area_def and area_def.popis:
@@ -368,15 +425,7 @@ class BozpInspectionAreasWidget(QWidget):
 
         self.knowledge_widget.clear_section()
         has_implemented_content = bool(
-            area_def
-            and area_def.has_knowledge_file
-            and (
-                node.children
-                or proverky_knowledge_service.list_sections(
-                    node.area_id,
-                    include_inactive=False,
-                )
-            )
+            area_def and getattr(area_def, "has_knowledge_file", False) and has_sections
         )
         if has_implemented_content:
             self.content_stack.setCurrentIndex(self._PAGE_HINT)
@@ -387,10 +436,7 @@ class BozpInspectionAreasWidget(QWidget):
         if node is None:
             return
 
-        # Vždy načíst aktuální sekci z metodiky – strom může držet zastaralý snímek.
-        section = proverky_knowledge_service.get_section(node.area_id, node.node_id)
-        if section is None:
-            section = node.section
+        section = self._section_document(node.area_id, node.node_id, node)
         if section is None:
             self._show_hint()
             return

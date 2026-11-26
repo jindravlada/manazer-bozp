@@ -116,6 +116,9 @@ def initialize_database() -> None:
     from moduly.proverky.modely.bozp_inspection_verification_override import (  # noqa: F401
         BozpInspectionVerificationOverride,
     )
+    from moduly.proverky.modely.bozp_inspection_methodology_snapshot import (  # noqa: F401
+        BozpInspectionMethodologySnapshot,
+    )
     from moduly.audity.modely.audit_verification_override import (  # noqa: F401
         AuditVerificationOverride,
     )
@@ -302,6 +305,7 @@ def initialize_database() -> None:
     _ensure_bozp_inspection_commission_table()
     _ensure_bozp_inspection_columns()
     _ensure_bozp_inspection_verification_override_table()
+    _ensure_bozp_inspection_methodology_snapshots()
     _ensure_audit_verification_override_table()
     _ensure_bozp_annual_report_table()
     _ensure_audit_annual_report_table()
@@ -1174,6 +1178,24 @@ def _ensure_bozp_inspection_columns() -> None:
     for column_name, column_sql in additions.items():
         if column_name not in columns:
             _add_column("bozp_inspections", column_sql)
+
+
+def _ensure_bozp_inspection_methodology_snapshots() -> None:
+    """Tabulka snímku je součástí databáze, takže ji pojme běžná záloha souboru SQLite."""
+    columns = _table_columns("bozp_inspection_methodology_snapshots")
+    if not columns:
+        from moduly.proverky.modely.bozp_inspection_methodology_snapshot import (
+            BozpInspectionMethodologySnapshot,
+        )
+
+        BozpInspectionMethodologySnapshot.__table__.create(
+            bind=_db_engine(), checkfirst=True
+        )
+    from moduly.proverky.sluzby.inspection_methodology_snapshot_service import (
+        inspection_methodology_snapshot_service,
+    )
+
+    inspection_methodology_snapshot_service.backfill_existing()
 
 
 def _ensure_bozp_inspection_verification_override_table() -> None:
