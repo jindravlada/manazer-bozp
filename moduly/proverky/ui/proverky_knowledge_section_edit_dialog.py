@@ -786,6 +786,9 @@ class ProverkyKnowledgeSectionEditDialog(QDialog):
                     ids.add(item_id)
         return ids
 
+    def _is_control_point_list(self, list_widget: QListWidget) -> bool:
+        return self._field_by_list.get(list_widget) == "kontrolni_body"
+
     def _selected_row(self, list_widget: QListWidget) -> int:
         return list_widget.currentRow()
 
@@ -921,9 +924,9 @@ class ProverkyKnowledgeSectionEditDialog(QDialog):
             self,
             title="Přidat položku",
             existing_ids=self._existing_ids(list_widget),
-            include_zavaznost=self._field_by_list.get(list_widget) == "kontrolni_body",
-            include_verification_type=self._field_by_list.get(list_widget)
-            == "kontrolni_body",
+            include_zavaznost=self._is_control_point_list(list_widget),
+            include_verification_type=self._is_control_point_list(list_widget),
+            include_objective_evidence=self._is_control_point_list(list_widget),
             **self._similarity_kwargs(list_widget),
         )
         if dialog.exec() != QDialog.DialogCode.Accepted:
@@ -987,9 +990,9 @@ class ProverkyKnowledgeSectionEditDialog(QDialog):
             title="Upravit položku",
             item=current,
             existing_ids=self._existing_ids(list_widget, exclude_row=row),
-            include_zavaznost=self._field_by_list.get(list_widget) == "kontrolni_body",
-            include_verification_type=self._field_by_list.get(list_widget)
-            == "kontrolni_body",
+            include_zavaznost=self._is_control_point_list(list_widget),
+            include_verification_type=self._is_control_point_list(list_widget),
+            include_objective_evidence=self._is_control_point_list(list_widget),
             **self._similarity_kwargs(list_widget),
         )
         if dialog.exec() != QDialog.DialogCode.Accepted:

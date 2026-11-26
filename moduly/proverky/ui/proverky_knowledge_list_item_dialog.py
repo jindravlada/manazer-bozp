@@ -17,6 +17,8 @@ from PySide6.QtWidgets import (
 from core.widgets.dialog_utils import create_save_cancel_box
 from moduly.proverky.constants import (
     CONTROL_POINT_SEVERITY_OPTIONS,
+    OBJECTIVE_EVIDENCE_FIELD,
+    OBJECTIVE_EVIDENCE_LABEL,
     VERIFICATION_TYPE_OPTIONS,
 )
 from moduly.proverky.sluzby.control_point_similarity_service import (
@@ -39,6 +41,7 @@ class ProverkyKnowledgeListItemDialog(QDialog):
         existing_ids: set[str] | None = None,
         include_zavaznost: bool = False,
         include_verification_type: bool = False,
+        include_objective_evidence: bool = False,
         enable_similarity_check: bool = False,
         similarity_area_id: str = "",
         similarity_section_id: str = "",
@@ -48,7 +51,12 @@ class ProverkyKnowledgeListItemDialog(QDialog):
         super().__init__(parent)
 
         self.setWindowTitle(title)
-        self.resize(560, 460 if include_verification_type or enable_similarity_check else 360)
+        self.resize(
+            560,
+            560
+            if include_objective_evidence or include_verification_type or enable_similarity_check
+            else 360,
+        )
 
         self._original_id = str((item or {}).get("id") or "").strip()
         self._existing_ids = set(existing_ids or set())
@@ -77,6 +85,15 @@ class ProverkyKnowledgeListItemDialog(QDialog):
         self._popis_edit = QTextEdit()
         self._popis_edit.setPlainText(str((item or {}).get("popis") or ""))
         self._popis_edit.setMinimumHeight(120)
+
+        self._objective_edit: QTextEdit | None = None
+        if include_objective_evidence:
+            self._objective_edit = QTextEdit()
+            self._objective_edit.setPlainText(
+                str((item or {}).get(OBJECTIVE_EVIDENCE_FIELD) or "")
+            )
+            self._objective_edit.setPlaceholderText("Nepovinné")
+            self._objective_edit.setMinimumHeight(80)
 
         self._aktivni_check = QCheckBox("Aktivní")
         self._aktivni_check.setChecked(bool((item or {}).get("aktivni", True)))
@@ -117,6 +134,8 @@ class ProverkyKnowledgeListItemDialog(QDialog):
         form.addRow("Identifikátor:", self._id_edit)
         form.addRow("Název:", self._nazev_edit)
         form.addRow("Popis:", self._popis_edit)
+        if self._objective_edit is not None:
+            form.addRow(f"{OBJECTIVE_EVIDENCE_LABEL}:", self._objective_edit)
         if self._zavaznost_combo is not None:
             form.addRow("Závažnost:", self._zavaznost_combo)
         if verification_host is not None:
@@ -150,6 +169,10 @@ class ProverkyKnowledgeListItemDialog(QDialog):
             "popis": self._popis_edit.toPlainText().strip(),
             "aktivni": self._aktivni_check.isChecked(),
         }
+        if self._objective_edit is not None:
+            evidence = self._objective_edit.toPlainText().strip()
+            if evidence:
+                data[OBJECTIVE_EVIDENCE_FIELD] = evidence
         if self._zavaznost_combo is not None:
             data["zavaznost"] = proverky_knowledge_service.normalize_control_point_severity(
                 self._zavaznost_combo.currentData()

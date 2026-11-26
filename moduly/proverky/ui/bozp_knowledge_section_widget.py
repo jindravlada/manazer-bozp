@@ -48,6 +48,8 @@ from moduly.proverky.constants import (
     FINDING_SOURCE_LABEL,
     INSPECTION_MUST_BE_SAVED_MESSAGE,
     KNOWLEDGE_BLOCK_NOT_IMPLEMENTED_TEXT,
+    OBJECTIVE_EVIDENCE_FIELD,
+    OBJECTIVE_EVIDENCE_LABEL,
     KNOWLEDGE_REFERENCE_PHOTOS_TITLE,
     MOVE_TO_DOCUMENTATION_LABEL,
     MOVE_TO_TERRAIN_LABEL,
@@ -841,6 +843,16 @@ class BozpKnowledgeSectionWidget(QWidget):
             description.setObjectName("InfoText")
             description.setWordWrap(True)
             row_layout.addWidget(description)
+
+        evidence = str(item.get(OBJECTIVE_EVIDENCE_FIELD) or "").strip()
+        if evidence:
+            evidence_caption = QLabel(OBJECTIVE_EVIDENCE_LABEL)
+            evidence_caption.setObjectName("ControlPointEvidenceLabel")
+            row_layout.addWidget(evidence_caption)
+            evidence_text = QLabel(evidence)
+            evidence_text.setObjectName("ControlPointEvidence")
+            evidence_text.setWordWrap(True)
+            row_layout.addWidget(evidence_text)
 
         result_selector = ControlResultSelectorWidget(
             auto_persist=self._deferred_edits is None,

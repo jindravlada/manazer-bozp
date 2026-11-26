@@ -256,6 +256,8 @@ REFERENCE_PHOTO_PLACEHOLDER_ICON_SIZE_PX = 40
 REFERENCE_PHOTO_FILTER = "Obrázky (*.jpg *.jpeg *.png *.webp *.heic *.heif);;Všechny soubory (*.*)"
 KNOWLEDGE_EDITOR_DEFAULT_AREA_ID = "prvni_pomoc"
 KNOWLEDGE_EDITOR_DEFAULT_SECTION_ID = "lekarnicka"
+OBJECTIVE_EVIDENCE_FIELD = "pozadovany_objektivni_dukaz"
+OBJECTIVE_EVIDENCE_LABEL = "Požadovaný objektivní důkaz"
 
 CONTROL_POINT_SEVERITY_KRITICKA = "kriticka"
 CONTROL_POINT_SEVERITY_VYSOKA = "vysoka"

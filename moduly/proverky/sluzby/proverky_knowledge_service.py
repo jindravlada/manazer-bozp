@@ -15,6 +15,7 @@ from moduly.proverky.constants import (
     CONTROL_POINT_SEVERITY_NIZKA,
     CONTROL_POINT_SEVERITY_STREDNI,
     CONTROL_POINT_SEVERITY_VYSOKA,
+    OBJECTIVE_EVIDENCE_FIELD,
     VERIFICATION_TYPE_DEFAULT,
 )
 
@@ -972,19 +973,21 @@ class ProverkyKnowledgeService:
             nazev = str(raw.get("nazev") or "").strip()
             if not item_id or not nazev:
                 continue
-            normalized.append(
-                {
-                    "id": item_id,
-                    "nazev": nazev,
-                    "popis": str(raw.get("popis") or "").strip(),
-                    "poradi": (index + 1) * 10,
-                    "aktivni": bool(raw.get("aktivni", True)),
-                    "zavaznost": cls.normalize_control_point_severity(raw.get("zavaznost")),
-                    "verification_type": cls.normalize_verification_type(
-                        raw.get("verification_type")
-                    ),
-                }
-            )
+            record = {
+                "id": item_id,
+                "nazev": nazev,
+                "popis": str(raw.get("popis") or "").strip(),
+                "poradi": (index + 1) * 10,
+                "aktivni": bool(raw.get("aktivni", True)),
+                "zavaznost": cls.normalize_control_point_severity(raw.get("zavaznost")),
+                "verification_type": cls.normalize_verification_type(
+                    raw.get("verification_type")
+                ),
+            }
+            evidence = str(raw.get(OBJECTIVE_EVIDENCE_FIELD) or "").strip()
+            if evidence:
+                record[OBJECTIVE_EVIDENCE_FIELD] = evidence
+            normalized.append(record)
         return normalized
 
     @staticmethod
