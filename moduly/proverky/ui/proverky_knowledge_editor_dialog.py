@@ -7,6 +7,7 @@ import logging
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
@@ -540,6 +541,55 @@ class ProverkyKnowledgeEditorDialog(QDialog):
             return
         self._reload_current_tree()
 
+    def _bind_section_editor(self, editor: ProverkyKnowledgeSectionEditDialog) -> None:
+        editor.content_modified.connect(self._mark_modified)
+        editor.content_saved.connect(self._on_section_content_saved)
+        editor.question_transfer_requested.connect(self._transfer_question)
+
+    def _transfer_question(self, mode: str, question_id: str) -> None:
+        source_area_id = self._current_area_id
+        source_section_id = self._current_section_id
+        if not source_area_id or not source_section_id or not question_id:
+            return
+        if not self._prepare_structure_change():
+            return
+        target = _ask_question_target(
+            self,
+            source_area_id=source_area_id,
+            source_section_id=source_section_id,
+            title="Přesunout otázku" if mode == "move" else "Kopírovat otázku",
+            copy=mode == "copy",
+        )
+        if target is None:
+            return
+        target_area_id, target_section_id = target
+        if mode == "copy":
+            new_id, errors = proverky_knowledge_service.copy_question(
+                source_area_id,
+                source_section_id,
+                question_id,
+                target_area_id,
+                target_section_id,
+            )
+            if not new_id:
+                QMessageBox.warning(self, self.windowTitle(), "\n".join(errors))
+                return
+        else:
+            saved, errors = proverky_knowledge_service.move_question(
+                source_area_id,
+                source_section_id,
+                question_id,
+                target_area_id,
+                target_section_id,
+            )
+            if not saved:
+                QMessageBox.warning(self, self.windowTitle(), "\n".join(errors))
+                return
+        self._current_area_id = target_area_id
+        self._current_section_id = target_section_id
+        self._reload_current_tree()
+        show_save_status(self._status_label)
+
     def _clear_section_editor(self) -> None:
         if self._section_editor is None:
             return
@@ -601,8 +651,7 @@ class ProverkyKnowledgeEditorDialog(QDialog):
 
         self._clear_section_editor()
         self._section_editor = editor
-        editor.content_modified.connect(self._mark_modified)
-        editor.content_saved.connect(self._on_section_content_saved)
+        self._bind_section_editor(editor)
         self._editor_host_layout.addWidget(editor, 1)
 
         self._current_area_id = node.area_id
@@ -645,8 +694,7 @@ class ProverkyKnowledgeEditorDialog(QDialog):
 
         self._clear_section_editor()
         self._section_editor = editor
-        editor.content_modified.connect(self._mark_modified)
-        editor.content_saved.connect(self._on_section_content_saved)
+        self._bind_section_editor(editor)
         self._editor_host_layout.addWidget(editor, 1)
         self._current_area_id = area_id
         self._current_section_id = section_id
@@ -685,6 +733,72 @@ class ProverkyKnowledgeEditorDialog(QDialog):
         if not self._reload_section_editor(area_id, section_id, mark_clean=True):
             return True
         return True
+
+
+def _ask_question_target(
+    parent: QWidget,
+    *,
+    source_area_id: str,
+    source_section_id: str,
+    title: str,
+    copy: bool,
+) -> tuple[str, str] | None:
+    areas = proverky_knowledge_service.get_areas(include_inactive=True)
+    dialog = QDialog(parent)
+    dialog.setWindowTitle(title)
+    dialog.setMinimumWidth(460)
+    layout = QVBoxLayout(dialog)
+    hint = QLabel(
+        "Vznikne nezávislá kopie s novým identifikátorem."
+        if copy
+        else "Otázka si ponechá identifikátor a všechny vlastnosti."
+    )
+    hint.setWordWrap(True)
+    layout.addWidget(hint)
+    form = QFormLayout()
+    area_combo = QComboBox()
+    section_combo = QComboBox()
+    for area in areas:
+        prefix = "" if area.aktivni else "[neaktivní] "
+        area_combo.addItem(f"{prefix}{area.nazev}", area.id)
+    form.addRow("Cílová oblast:", area_combo)
+    form.addRow("Cílová podoblast:", section_combo)
+    layout.addLayout(form)
+    buttons = QDialogButtonBox(
+        QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+    )
+    ok_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
+
+    def refill_sections() -> None:
+        section_combo.clear()
+        area_id = str(area_combo.currentData() or "")
+        for section in proverky_knowledge_service.list_sections(
+            area_id,
+            include_inactive=True,
+        ):
+            section_id = str(section.get("id") or "").strip()
+            if not section_id:
+                continue
+            if area_id == source_area_id and section_id == source_section_id:
+                continue
+            prefix = "" if section.get("aktivni", True) else "[neaktivní] "
+            section_combo.addItem(f"{prefix}{section.get('nazev') or section_id}", section_id)
+        if ok_button is not None:
+            ok_button.setEnabled(section_combo.count() > 0)
+
+    area_combo.currentIndexChanged.connect(refill_sections)
+    current_index = next(
+        (index for index in range(area_combo.count()) if area_combo.itemData(index) != source_area_id),
+        0,
+    )
+    area_combo.setCurrentIndex(current_index)
+    refill_sections()
+    if dialog.exec() != QDialog.DialogCode.Accepted or section_combo.count() == 0:
+        return None
+    return str(area_combo.currentData() or ""), str(section_combo.currentData() or "")
 
 
 def _ask_catalog_item(

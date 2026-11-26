@@ -199,6 +199,7 @@ class ProverkyKnowledgeSectionEditDialog(QDialog):
 
     content_modified = Signal()
     content_saved = Signal()
+    question_transfer_requested = Signal(str, str)
 
     def __init__(
         self,
@@ -496,7 +497,12 @@ class ProverkyKnowledgeSectionEditDialog(QDialog):
         )
         list_widget.setMinimumHeight(min_height)
         section.content_layout().addWidget(list_widget)
-        section.content_layout().addLayout(self._list_toolbar(list_widget))
+        section.content_layout().addLayout(
+            self._list_toolbar(
+                list_widget,
+                question_actions=field_name == "kontrolni_body",
+            )
+        )
         self._lists_by_field[field_name] = list_widget
         self._field_by_list[list_widget] = field_name
         self._sections_by_list[list_widget] = section
@@ -542,7 +548,12 @@ class ProverkyKnowledgeSectionEditDialog(QDialog):
         toolbar.addStretch()
         return toolbar
 
-    def _list_toolbar(self, list_widget: QListWidget) -> QHBoxLayout:
+    def _list_toolbar(
+        self,
+        list_widget: QListWidget,
+        *,
+        question_actions: bool = False,
+    ) -> QHBoxLayout:
         toolbar = QHBoxLayout()
 
         add_btn = QPushButton("Přidat")
@@ -559,10 +570,32 @@ class ProverkyKnowledgeSectionEditDialog(QDialog):
         down_btn.clicked.connect(lambda: self._move_item(list_widget, 1))
         toggle_btn.clicked.connect(lambda: self._toggle_active(list_widget))
 
-        for button in (add_btn, edit_btn, remove_btn, up_btn, down_btn, toggle_btn):
+        buttons = [add_btn, edit_btn, remove_btn, up_btn, down_btn, toggle_btn]
+        if question_actions:
+            move_btn = QPushButton("Přesunout")
+            copy_btn = QPushButton("Kopírovat")
+            move_btn.clicked.connect(lambda: self._request_question_transfer("move"))
+            copy_btn.clicked.connect(lambda: self._request_question_transfer("copy"))
+            buttons.extend((move_btn, copy_btn))
+        for button in buttons:
             toolbar.addWidget(button)
         toolbar.addStretch()
         return toolbar
+
+    def _request_question_transfer(self, mode: str) -> None:
+        list_widget = self._lists_by_field.get("kontrolni_body")
+        if list_widget is None:
+            return
+        row = self._selected_row(list_widget)
+        if row < 0:
+            QMessageBox.information(self, self.windowTitle(), "Vyberte otázku.")
+            return
+        current = list_widget.item(row).data(Qt.ItemDataRole.UserRole)
+        question_id = str(current.get("id") or "").strip() if isinstance(current, dict) else ""
+        if not question_id:
+            QMessageBox.information(self, self.windowTitle(), "Vyberte otázku.")
+            return
+        self.question_transfer_requested.emit(mode, question_id)
 
     def _populate_procedure_list(self, list_widget: QListWidget, items: list) -> None:
         list_widget.clear()

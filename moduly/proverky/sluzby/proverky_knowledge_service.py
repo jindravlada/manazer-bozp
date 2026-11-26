@@ -781,6 +781,165 @@ class ProverkyKnowledgeService:
             return False, ["Uložení pořadí se nezdařilo."]
         return True, []
 
+    def move_question(
+        self,
+        source_area_id: str,
+        source_section_id: str,
+        question_id: str,
+        target_area_id: str,
+        target_section_id: str,
+    ) -> tuple[bool, list[str]]:
+        """Přesune otázku. Identifikátor a ostatní vlastnosti zůstanou."""
+        question_key = str(question_id or "").strip()
+        if not question_key:
+            return False, ["Otázka nebyla nalezena."]
+        if source_area_id == target_area_id and source_section_id == target_section_id:
+            return False, ["Vyberte jinou podoblast."]
+        loaded = self._load_transfer_documents(source_area_id, target_area_id)
+        if loaded is None:
+            return False, ["Oblast nebyla nalezena."]
+        documents, source_knowledge, target_knowledge = loaded
+        source_section = self._section_record(source_knowledge, source_section_id)
+        target_section = self._section_record(target_knowledge, target_section_id)
+        if source_section is None or target_section is None:
+            return False, ["Podoblast nebyla nalezena."]
+        source_questions = _question_list(source_section)
+        target_questions = _question_list(target_section)
+        if source_questions is None or target_questions is None:
+            return False, ["Seznam otázek je poškozený."]
+        source_index = _question_index(source_questions, question_key)
+        if source_index is None:
+            return False, ["Otázka nebyla nalezena."]
+        if _question_index(target_questions, question_key) is not None:
+            return False, ["Cílová podoblast už otázku s tímto identifikátorem má."]
+        question = source_questions.pop(source_index)
+        question["poradi"] = _next_poradi(
+            int(item.get("poradi") or 0)
+            for item in target_questions
+            if isinstance(item, dict)
+        )
+        target_questions.append(question)
+        if not self._save_knowledge_documents(documents):
+            return False, ["Uložení otázky se nezdařilo."]
+        return True, []
+
+    def copy_question(
+        self,
+        source_area_id: str,
+        source_section_id: str,
+        question_id: str,
+        target_area_id: str,
+        target_section_id: str,
+    ) -> tuple[str | None, list[str]]:
+        """Vytvoří nezávislou kopii otázky s novým identifikátorem."""
+        question_key = str(question_id or "").strip()
+        if not question_key:
+            return None, ["Otázka nebyla nalezena."]
+        if source_area_id == target_area_id and source_section_id == target_section_id:
+            return None, ["Vyberte jinou podoblast."]
+        loaded = self._load_transfer_documents(source_area_id, target_area_id)
+        if loaded is None:
+            return None, ["Oblast nebyla nalezena."]
+        documents, source_knowledge, target_knowledge = loaded
+        source_section = self._section_record(source_knowledge, source_section_id)
+        target_section = self._section_record(target_knowledge, target_section_id)
+        if source_section is None or target_section is None:
+            return None, ["Podoblast nebyla nalezena."]
+        source_questions = _question_list(source_section, create=False)
+        target_questions = _question_list(target_section)
+        if source_questions is None or target_questions is None:
+            return None, ["Seznam otázek je poškozený."]
+        source_index = _question_index(source_questions, question_key)
+        if source_index is None:
+            return None, ["Otázka nebyla nalezena."]
+        existing_ids = {
+            str(item.get("id") or "").strip()
+            for item in target_questions
+            if isinstance(item, dict) and str(item.get("id") or "").strip()
+        }
+        existing_ids.add(question_key)
+        original = source_questions[source_index]
+        copied = deepcopy(original)
+        copied["id"] = self.generate_item_id(
+            str(original.get("nazev") or question_key),
+            existing_ids,
+        )
+        copied["poradi"] = _next_poradi(
+            int(item.get("poradi") or 0)
+            for item in target_questions
+            if isinstance(item, dict)
+        )
+        target_questions.append(copied)
+        target_document = next(
+            item for item in documents if item[0].id == target_area_id
+        )
+        if not self._save_knowledge_documents([target_document]):
+            return None, ["Uložení kopie se nezdařilo."]
+        return str(copied["id"]), []
+
+    def _load_transfer_documents(
+        self,
+        source_area_id: str,
+        target_area_id: str,
+    ) -> tuple[list[tuple[InspectionAreaDefinition, dict]], dict, dict] | None:
+        source = self._load_area_document(source_area_id)
+        if source is None:
+            return None
+        source_area, source_knowledge = source
+        if source_area_id == target_area_id:
+            documents = [(source_area, source_knowledge)]
+            return documents, source_knowledge, source_knowledge
+        target = self._load_area_document(target_area_id)
+        if target is None:
+            return None
+        target_area, target_knowledge = target
+        return (
+            [(target_area, target_knowledge), (source_area, source_knowledge)],
+            source_knowledge,
+            target_knowledge,
+        )
+
+    def _load_area_document(
+        self,
+        area_id: str,
+    ) -> tuple[InspectionAreaDefinition, dict] | None:
+        area = self.get_area_by_id(area_id)
+        if area is None or not area.has_knowledge_file:
+            return None
+        knowledge = self.load_area_knowledge(area, ensure=False)
+        if knowledge is None:
+            return None
+        return area, knowledge
+
+    def _section_record(self, knowledge: dict, section_id: str) -> dict | None:
+        found = self._find_section_in_sections(knowledge.get("sekce") or [], section_id)
+        if found is None:
+            return None
+        parent_list, index = found
+        section = parent_list[index]
+        if not isinstance(section, dict):
+            return None
+        return section
+
+    def _save_knowledge_documents(
+        self,
+        documents: list[tuple[InspectionAreaDefinition, dict]],
+    ) -> bool:
+        backups: list[tuple[Path, bytes]] = []
+        try:
+            for area, knowledge in documents:
+                path = self.resolve_knowledge_path(area.soubor_znalosti)
+                if path is None or not path.is_file():
+                    raise OSError
+                backups.append((path, path.read_bytes()))
+                if not self._write_json_atomic(path, knowledge):
+                    raise OSError
+        except OSError:
+            for path, content in backups:
+                path.write_bytes(content)
+            return False
+        return True
+
     def generate_item_id(self, nazev: str, existing_ids: set[str]) -> str:
         base = self._slugify(nazev) or "polozka"
         candidate = base
@@ -1109,6 +1268,23 @@ def _name_taken(items: list, nazev: str, ignore_index: int | None) -> bool:
         if str(current or "").strip().casefold() == folded:
             return True
     return False
+
+
+def _question_list(section: dict, *, create: bool = True) -> list | None:
+    items = section.get("kontrolni_body")
+    if isinstance(items, list):
+        return items
+    if items is None and create:
+        section["kontrolni_body"] = []
+        return section["kontrolni_body"]
+    return None
+
+
+def _question_index(items: list, question_id: str) -> int | None:
+    for index, item in enumerate(items):
+        if isinstance(item, dict) and str(item.get("id") or "").strip() == question_id:
+            return index
+    return None
 
 
 def _next_poradi(values) -> int:
