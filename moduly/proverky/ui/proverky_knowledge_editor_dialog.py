@@ -109,7 +109,34 @@ class ProverkyKnowledgeEditorDialog(QDialog):
         hint_label.setWordWrap(True)
         root.addWidget(hint_label)
 
+        toolbar = QHBoxLayout()
+        toolbar.setSpacing(6)
+        self._new_area_btn = QPushButton("Nová oblast")
+        self._new_section_btn = QPushButton("Nová podoblast")
+        self._move_up_btn = QPushButton("Výše")
+        self._move_down_btn = QPushButton("Níže")
+        self._import_btn = QPushButton("Import otázek")
+        self._new_area_btn.clicked.connect(self._create_area)
+        self._new_section_btn.clicked.connect(self._create_section)
+        self._move_up_btn.clicked.connect(lambda: self._move_current(-1))
+        self._move_down_btn.clicked.connect(lambda: self._move_current(1))
+        self._import_btn.clicked.connect(self._import_questions)
+        for button in (
+            self._new_area_btn,
+            self._new_section_btn,
+            self._move_up_btn,
+            self._move_down_btn,
+            self._import_btn,
+        ):
+            button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+            toolbar.addWidget(button)
+        toolbar.addStretch(1)
+        root.addLayout(toolbar)
+
         main_splitter = QSplitter()
+        main_splitter.setObjectName("KnowledgeEditorSplitter")
+        main_splitter.setChildrenCollapsible(False)
+        main_splitter.setHandleWidth(8)
 
         self.knowledge_tree = BozpKnowledgeTreeWidget()
         self.knowledge_tree.section_selected.connect(self._on_section_selected)
@@ -118,32 +145,9 @@ class ProverkyKnowledgeEditorDialog(QDialog):
         tree_panel = QWidget()
         tree_layout = QVBoxLayout(tree_panel)
         tree_layout.setContentsMargins(0, 0, 0, 0)
-        tree_layout.setSpacing(6)
-        structure_row = QHBoxLayout()
-        self._new_area_btn = QPushButton("Nová oblast")
-        self._new_section_btn = QPushButton("Nová podoblast")
-        self._new_area_btn.clicked.connect(self._create_area)
-        self._new_section_btn.clicked.connect(self._create_section)
-        structure_row.addWidget(self._new_area_btn)
-        structure_row.addWidget(self._new_section_btn)
-        order_row = QHBoxLayout()
-        self._move_up_btn = QPushButton("Výše")
-        self._move_down_btn = QPushButton("Níže")
-        self._move_up_btn.clicked.connect(lambda: self._move_current(-1))
-        self._move_down_btn.clicked.connect(lambda: self._move_current(1))
-        order_row.addWidget(self._move_up_btn)
-        order_row.addWidget(self._move_down_btn)
-        import_row = QHBoxLayout()
-        self._import_btn = QPushButton("Import otázek")
-        self._import_btn.clicked.connect(self._import_questions)
-        import_row.addWidget(self._import_btn)
-        import_row.addStretch(1)
-        tree_layout.addLayout(structure_row)
-        tree_layout.addLayout(order_row)
-        tree_layout.addLayout(import_row)
+        tree_layout.setSpacing(0)
         tree_layout.addWidget(self.knowledge_tree, 1)
         tree_panel.setMinimumWidth(AREA_PANEL_LEFT_WIDTH)
-        tree_panel.setMaximumWidth(340)
 
         self.center_panel = QFrame()
         self.center_panel.setObjectName("ModulePanel")
@@ -184,7 +188,8 @@ class ProverkyKnowledgeEditorDialog(QDialog):
         main_splitter.addWidget(self.center_panel)
         main_splitter.setStretchFactor(0, 0)
         main_splitter.setStretchFactor(1, 1)
-        main_splitter.setSizes([AREA_PANEL_LEFT_WIDTH, 960])
+        main_splitter.setSizes([320, 840])
+        self._catalog_splitter = main_splitter
         main_splitter.setSizePolicy(
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Expanding,
