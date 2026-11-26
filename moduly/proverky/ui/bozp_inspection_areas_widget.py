@@ -32,7 +32,13 @@ from moduly.proverky.sluzby.bozp_inspection_service import bozp_inspection_servi
 from moduly.proverky.sluzby.inspection_methodology_snapshot_service import (
     inspection_methodology_snapshot_service,
 )
+from moduly.proverky.sluzby.inspection_scope_service import (
+    InspectionScopeEditor,
+    inspection_scope_service,
+)
 from moduly.proverky.sluzby.proverky_knowledge_service import (
+    KNOWLEDGE_NODE_AREA,
+    KNOWLEDGE_NODE_SECTION,
     KnowledgeTreeNode,
     proverky_knowledge_service,
 )
@@ -41,6 +47,15 @@ from moduly.proverky.ui.bozp_area_knowledge_widget import BozpAreaKnowledgeWidge
 from moduly.proverky.ui.bozp_knowledge_tree_widget import BozpKnowledgeTreeWidget
 from moduly.proverky.ui.proverky_control_procedure_dialog import ProverkyControlProcedureDialog
 from moduly.proverky.ui.proverky_knowledge_editor_dialog import ProverkyKnowledgeEditorDialog
+
+SCOPE_HINT_TEXT = (
+    "Zaškrtněte oblasti a podoblasti zařazené do této prověrky. "
+    "Jednotlivé otázky se nevybírají."
+)
+SCOPE_EXCLUDED_TEXT = (
+    "Tato podoblast není zařazena do kontroly. Zaškrtněte ji ve stromu vlevo."
+)
+_DEFAULT_HINT_TEXT = "Vyberte sekci ve stromu znalostí vlevo."
 
 
 class BozpInspectionAreasWidget(QWidget):
@@ -68,6 +83,8 @@ class BozpInspectionAreasWidget(QWidget):
             TAB_TEREN if self._verification_type == VERIFICATION_TYPE_TERRAIN else TAB_KONTROLOVANE_OBLASTI
         )
         self._inspection_id: int | None = None
+        self._scope_editor: InspectionScopeEditor | None = None
+        self._scope_refreshing = False
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -153,9 +170,22 @@ class BozpInspectionAreasWidget(QWidget):
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
 
+        self.scope_hint = QLabel(SCOPE_HINT_TEXT)
+        self.scope_hint.setObjectName("InfoText")
+        self.scope_hint.setWordWrap(True)
+        self.scope_hint.hide()
+
+        layout.addWidget(self.scope_hint)
         layout.addWidget(splitter)
 
+        self.knowledge_tree.scope_check_changed.connect(self._on_scope_check_changed)
         self.reload_areas()
+
+    def bind_scope(self, editor: InspectionScopeEditor) -> None:
+        if self._scope_editor is not None:
+            return
+        self._scope_editor = editor
+        editor.add_listener(self._on_scope_editor_changed)
 
     def set_inspection_id(self, inspection_id: int | None) -> None:
         previous_area_id = self._current_area_id
@@ -222,12 +252,24 @@ class BozpInspectionAreasWidget(QWidget):
         self._reload_methodology_tree()
         self._show_hint()
 
+    def _scope_is_open(self) -> bool:
+        if self._scope_editor is None:
+            return False
+        if self._inspection_id is None:
+            return True
+        return not inspection_methodology_snapshot_service.has_snapshot(self._inspection_id)
+
     def _reload_methodology_tree(self) -> None:
         roots = None
         if self._inspection_id is not None:
             roots = inspection_methodology_snapshot_service.knowledge_tree(self._inspection_id)
+        scope_open = roots is None and self._scope_is_open()
+        self.knowledge_tree.set_scope_mode(scope_open)
+        self.scope_hint.setVisible(scope_open)
         if roots is None:
             self.knowledge_tree.reload_tree()
+            if scope_open and self._scope_editor is not None:
+                self.knowledge_tree.apply_scope_checks(self._scope_editor.scope)
         else:
             self.knowledge_tree.reload_tree(roots=roots)
 
@@ -282,7 +324,8 @@ class BozpInspectionAreasWidget(QWidget):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 0, 0, 0)
 
-        label = QLabel("Vyberte sekci ve stromu znalostí vlevo.")
+        label = QLabel(_DEFAULT_HINT_TEXT)
+        self._hint_label = label
         label.setObjectName("InfoText")
         label.setWordWrap(True)
         layout.addWidget(label)
@@ -379,13 +422,68 @@ class BozpInspectionAreasWidget(QWidget):
                     section_label=self._current_section_label,
                 )
 
+    def _on_scope_check_changed(self, node: KnowledgeTreeNode, checked: bool) -> None:
+        if self._scope_editor is None or not self._scope_is_open():
+            return
+        area_item = self.knowledge_tree.area_item(node.area_id)
+        area_section_ids = self.knowledge_tree.section_ids_under(area_item)
+        all_area_ids = self.knowledge_tree.area_ids()
+        if node.node_type == KNOWLEDGE_NODE_AREA:
+            self._scope_editor.set_area(
+                node.area_id,
+                checked,
+                area_section_ids,
+                all_area_ids,
+            )
+            return
+        if node.node_type != KNOWLEDGE_NODE_SECTION:
+            return
+        section_ids = self.knowledge_tree.section_ids_under(
+            self.knowledge_tree.item_for_node(node)
+        )
+        if node.node_id not in section_ids:
+            section_ids = [node.node_id]
+        self._scope_editor.set_section(
+            node.area_id,
+            section_ids,
+            checked,
+            area_section_ids,
+            all_area_ids,
+        )
+
+    def _on_scope_editor_changed(self) -> None:
+        if self._scope_refreshing or not self._scope_is_open() or self._scope_editor is None:
+            return
+        self._scope_refreshing = True
+        try:
+            if self._inspection_id is not None:
+                inspection_scope_service.save(self._inspection_id, self._scope_editor.scope)
+            self.knowledge_tree.apply_scope_checks(self._scope_editor.scope)
+            if self._current_area_id and self._current_section_id:
+                node = proverky_knowledge_service.find_tree_node(
+                    self.knowledge_tree.tree_roots,
+                    area_id=self._current_area_id,
+                    section_id=self._current_section_id,
+                )
+                if node is not None:
+                    self._on_section_selected(node)
+            self.refresh_checklist_button()
+        finally:
+            self._scope_refreshing = False
+
+    def _section_is_in_scope(self, area_id: str, section_id: str) -> bool:
+        if not self._scope_is_open() or self._scope_editor is None:
+            return True
+        return self._scope_editor.scope.includes_section(area_id, section_id)
+
     def _show_hint(self) -> None:
         self._current_area_id = ""
         self._current_section_id = ""
         self._current_section_label = ""
         self.control_procedure_btn.setEnabled(False)
         self.area_title_label.setText(self._tab_title)
-        self.area_description_label.setText("Vyberte sekci ve stromu znalostí vlevo.")
+        self._hint_label.setText(_DEFAULT_HINT_TEXT)
+        self.area_description_label.setText(_DEFAULT_HINT_TEXT)
         self.area_description_label.setVisible(True)
         self.knowledge_widget.clear_section()
         self.content_stack.setCurrentIndex(self._PAGE_HINT)
@@ -434,6 +532,19 @@ class BozpInspectionAreasWidget(QWidget):
 
     def _on_section_selected(self, node: KnowledgeTreeNode | None) -> None:
         if node is None:
+            return
+
+        if not self._section_is_in_scope(node.area_id, node.node_id):
+            self._current_area_id = node.area_id
+            self._current_section_id = node.node_id
+            self._current_section_label = node.label
+            self.control_procedure_btn.setEnabled(False)
+            self.area_title_label.setText(node.area_label)
+            self.area_description_label.setText(SCOPE_EXCLUDED_TEXT)
+            self.area_description_label.setVisible(True)
+            self._hint_label.setText(SCOPE_EXCLUDED_TEXT)
+            self.knowledge_widget.clear_section()
+            self.content_stack.setCurrentIndex(self._PAGE_HINT)
             return
 
         section = self._section_document(node.area_id, node.node_id, node)

@@ -140,6 +140,11 @@ class BozpInspectionService:
         )
 
         BozpInspectionMethodologySnapshotRepository().delete_for_inspection(inspection_id)
+        from moduly.proverky.repository.bozp_inspection_scope_selection_repository import (
+            BozpInspectionScopeSelectionRepository,
+        )
+
+        BozpInspectionScopeSelectionRepository().delete_for_inspection(inspection_id)
         return self.repository.delete(inspection_id)
 
     def resolve_workplace_name(self, workplace_id: int | None) -> str:

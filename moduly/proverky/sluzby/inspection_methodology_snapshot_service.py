@@ -41,6 +41,7 @@ logger = logging.getLogger(__name__)
 
 SNAPSHOT_PAYLOAD_VERSION = 1
 SNAPSHOT_SOURCE_EXISTING = "existing-inspection"
+SNAPSHOT_SOURCE_SELECTED = "selected-scope"
 SNAPSHOT_ORIGIN_PRESERVED_QUESTION = "preserved-question"
 SNAPSHOT_ORIGIN_PRESERVED_SECTION = "preserved-section"
 
@@ -165,10 +166,25 @@ class InspectionMethodologySnapshotService:
             inspection_id = getattr(inspection, "id", None)
             if inspection_id is None or int(inspection_id) in existing_ids:
                 continue
-            if not inspection_requires_methodology_snapshot(inspection):
+            from moduly.proverky.sluzby.inspection_scope_service import (
+                inspection_scope_service,
+            )
+
+            scope = inspection_scope_service.load(int(inspection_id))
+            has_result = bool(
+                control_result_service.get_for_entity(ENTITY_PROVERKY, int(inspection_id))
+            )
+            if not inspection_requires_methodology_snapshot(inspection) and not has_result:
                 continue
             try:
-                payload = self.build_payload(int(inspection_id), base_areas=base_areas)
+                if scope.customized:
+                    payload = self.build_scoped_payload(
+                        int(inspection_id),
+                        scope,
+                        base_areas=base_areas,
+                    )
+                else:
+                    payload = self.build_payload(int(inspection_id), base_areas=base_areas)
                 if self._store_payload(int(inspection_id), payload):
                     created += 1
                     existing_ids.add(int(inspection_id))
@@ -193,6 +209,28 @@ class InspectionMethodologySnapshotService:
             "source": SNAPSHOT_SOURCE_EXISTING,
             "areas": areas,
         }
+
+    def build_scoped_payload(
+        self,
+        inspection_id: int,
+        scope,
+        *,
+        base_areas: list[dict] | None = None,
+    ) -> dict:
+        """Snímek jen vybraných aktivních podoblastí. Existující snímek se nepřepisuje."""
+        from moduly.proverky.sluzby.inspection_scope_service import filter_catalog_areas
+
+        areas = deepcopy(base_areas if base_areas is not None else self._catalog_areas())
+        areas = filter_catalog_areas(areas, scope)
+        self._preserve_missing_questions(areas, inspection_id)
+        return {
+            "payload_version": SNAPSHOT_PAYLOAD_VERSION,
+            "source": SNAPSHOT_SOURCE_SELECTED,
+            "areas": areas,
+        }
+
+    def save_if_absent(self, inspection_id: int, payload: dict) -> bool:
+        return self._store_payload(int(inspection_id), payload)
 
     def _store_payload(self, inspection_id: int, payload: dict) -> bool:
         encoded = json.dumps(payload, ensure_ascii=False, indent=2)

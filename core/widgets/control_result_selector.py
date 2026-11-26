@@ -198,6 +198,11 @@ class ControlResultSelectorWidget(QWidget):
                 note=self._note_edit.text(),
                 shared_experience=self._shared_experience_check.isChecked(),
             )
+            from moduly.proverky.sluzby.inspection_scope_service import (
+                lock_proverky_scope_after_control_data,
+            )
+
+            lock_proverky_scope_after_control_data(self._entity_type, self._entity_id)
         if emit_result_changed:
             self.result_changed.emit(self.current_result())
         self.data_saved.emit()

@@ -204,13 +204,6 @@ class ProverkyMethodologySnapshotTestCase(unittest.TestCase):
             section_id="souhrn-bez-otazek",
             summary_text="Souhrn osiřelé podoblasti",
         )
-        control_result_service.set_result(
-            ENTITY_PROVERKY,
-            planned.id,
-            self._context(documentation),
-            result=CONTROL_RESULT_VYHOVUJE,
-            note="Plán se nesnímkuje",
-        )
 
         audit_before = self._audit_snapshot_count()
         created = inspection_methodology_snapshot_service.backfill_existing()

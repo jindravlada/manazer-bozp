@@ -32,6 +32,10 @@ from moduly.proverky.sluzby.bozp_inspection_commission_service import (
 )
 from moduly.proverky.sluzby.bozp_inspection_service import bozp_inspection_service
 from moduly.proverky.sluzby.inspection_deferred_edits import InspectionDeferredEdits
+from moduly.proverky.sluzby.inspection_scope_service import (
+    InspectionScopeEditor,
+    inspection_scope_service,
+)
 from moduly.proverky.ui.bozp_inspection_areas_widget import BozpInspectionAreasWidget
 from moduly.proverky.ui.bozp_inspection_commission_widget import BozpInspectionCommissionWidget
 from moduly.proverky.ui.bozp_inspection_conclusion_widget import BozpInspectionConclusionWidget
@@ -71,6 +75,7 @@ class BozpInspectionDialog(QDialog):
         self._baseline: object | None = None
         self._closing = False
         self._deferred = InspectionDeferredEdits()
+        self._scope_editor = InspectionScopeEditor()
 
         self.setWindowTitle("Prověrka BOZP")
         self.resize(860, 720)
@@ -99,6 +104,8 @@ class BozpInspectionDialog(QDialog):
         layout.addLayout(self._build_footer())
 
         inspection_id = inspection.id if inspection is not None else None
+        self.areas_widget.bind_scope(self._scope_editor)
+        self.terrain_widget.bind_scope(self._scope_editor)
         self._wire_deferred_edits()
         self.set_inspection_id(inspection_id)
         self.areas_widget.set_on_finding_saved(self._on_finding_changed)
@@ -170,6 +177,7 @@ class BozpInspectionDialog(QDialog):
         return self.get_data() != self._baseline or self._deferred.has_changes()
 
     def set_inspection_id(self, inspection_id: int | None) -> None:
+        self._scope_editor.load(inspection_id)
         self.areas_widget.set_inspection_id(inspection_id)
         self.terrain_widget.set_inspection_id(inspection_id)
         self.findings_widget.set_inspection_id(inspection_id)
@@ -248,6 +256,7 @@ class BozpInspectionDialog(QDialog):
             self._save_commission_members(self.inspection.id, data)
             if not self._flush_deferred(self.inspection.id):
                 return False
+            self._save_scope_and_lock()
             self._reload_after_persist()
         else:
             updated = bozp_inspection_service.update_inspection(self.inspection.id, **payload)
@@ -256,6 +265,7 @@ class BozpInspectionDialog(QDialog):
             self._save_commission_members(self.inspection.id, data)
             if not self._flush_deferred(self.inspection.id):
                 return False
+            self._save_scope_and_lock()
             self.inspection = (
                 bozp_inspection_service.get_by_id(updated.id) or updated
             )
@@ -336,6 +346,12 @@ class BozpInspectionDialog(QDialog):
         data["commission_members"] = self.commission_widget.get_members_for_save()
         return data
 
+    def _save_scope_and_lock(self) -> None:
+        if self.inspection is None:
+            return
+        inspection_scope_service.save(self.inspection.id, self._scope_editor.scope)
+        inspection_scope_service.lock_if_needed(self.inspection.id)
+
     def _prepare_save_payload(self, data: dict) -> dict:
         payload = {key: value for key, value in data.items() if key != "commission_members"}
 
@@ -381,6 +397,9 @@ class BozpInspectionDialog(QDialog):
             return False
 
         self.inspection = bozp_inspection_service.get_by_id(updated.id) or updated
+        self._save_scope_and_lock()
+        self.areas_widget.set_inspection_id(self.inspection.id)
+        self.terrain_widget.set_inspection_id(self.inspection.id)
         self.conclusion_widget.load_inspection(self.inspection)
         self.spis_widget.load_inspection(self.inspection)
         self.findings_widget.refresh()

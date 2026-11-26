@@ -15,6 +15,7 @@ from moduly.proverky.sluzby.proverky_knowledge_service import (
 class BozpKnowledgeTreeWidget(QTreeWidget):
     section_selected = Signal(object)
     area_selected = Signal(object)
+    scope_check_changed = Signal(object, bool)
 
     _ROLE_NODE_TYPE = Qt.ItemDataRole.UserRole
     _ROLE_NODE_ID = Qt.ItemDataRole.UserRole + 1
@@ -24,6 +25,8 @@ class BozpKnowledgeTreeWidget(QTreeWidget):
 
         self._roots: list[KnowledgeTreeNode] = []
         self._nodes_by_item: dict[int, KnowledgeTreeNode] = {}
+        self._scope_mode = False
+        self._applying_checks = False
 
         self.setHeaderHidden(True)
         self.setAlternatingRowColors(True)
@@ -31,6 +34,7 @@ class BozpKnowledgeTreeWidget(QTreeWidget):
         self.setIndentation(22)
         self.setExpandsOnDoubleClick(True)
         self.currentItemChanged.connect(self._on_current_item_changed)
+        self.itemChanged.connect(self._on_item_changed)
 
     @property
     def tree_roots(self) -> list[KnowledgeTreeNode]:
@@ -139,3 +143,117 @@ class BozpKnowledgeTreeWidget(QTreeWidget):
 
         if node.node_type == KNOWLEDGE_NODE_SECTION:
             self.section_selected.emit(node)
+
+    def set_scope_mode(self, enabled: bool) -> None:
+        self._scope_mode = enabled
+        if enabled:
+            self.setToolTip(
+                "Zaškrtněte celé oblasti nebo jednotlivé podoblasti. "
+                "Jednotlivé otázky se nevybírají."
+            )
+        else:
+            self.setToolTip("")
+
+    def apply_scope_checks(self, scope) -> None:
+        """Zaškrtne oblasti a podoblasti podle výběru. Otázky ve stromu nejsou."""
+        if not self._scope_mode:
+            return
+        self._applying_checks = True
+        self.blockSignals(True)
+        try:
+            for index in range(self.topLevelItemCount()):
+                area_item = self.topLevelItem(index)
+                self._apply_check_item(area_item, scope)
+        finally:
+            self.blockSignals(False)
+            self._applying_checks = False
+
+    def area_ids(self) -> list[str]:
+        ids: list[str] = []
+        for index in range(self.topLevelItemCount()):
+            node = self.node_for_item(self.topLevelItem(index))
+            if node is not None:
+                ids.append(node.area_id)
+        return ids
+
+    def section_ids_under(self, item: QTreeWidgetItem | None) -> list[str]:
+        if item is None:
+            return []
+        found: list[str] = []
+        node = self.node_for_item(item)
+        if node is not None and node.node_type == KNOWLEDGE_NODE_SECTION:
+            found.append(node.node_id)
+        for index in range(item.childCount()):
+            found.extend(self.section_ids_under(item.child(index)))
+        return found
+
+    def item_for_node(self, node: KnowledgeTreeNode) -> QTreeWidgetItem | None:
+        for index in range(self.topLevelItemCount()):
+            found = self._item_for_node(self.topLevelItem(index), node)
+            if found is not None:
+                return found
+        return None
+
+    def _item_for_node(
+        self,
+        item: QTreeWidgetItem,
+        node: KnowledgeTreeNode,
+    ) -> QTreeWidgetItem | None:
+        if self.node_for_item(item) is node:
+            return item
+        for index in range(item.childCount()):
+            found = self._item_for_node(item.child(index), node)
+            if found is not None:
+                return found
+        return None
+
+    def area_item(self, area_id: str) -> QTreeWidgetItem | None:
+        for index in range(self.topLevelItemCount()):
+            item = self.topLevelItem(index)
+            node = self.node_for_item(item)
+            if node is not None and node.area_id == area_id:
+                return item
+        return None
+
+    def _apply_check_item(self, item: QTreeWidgetItem, scope) -> None:
+        node = self.node_for_item(item)
+        item.setFlags(
+            item.flags()
+            | Qt.ItemFlag.ItemIsUserCheckable
+            | Qt.ItemFlag.ItemIsEnabled
+            | Qt.ItemFlag.ItemIsSelectable
+        )
+        if node is not None and node.node_type == KNOWLEDGE_NODE_SECTION:
+            state = (
+                Qt.CheckState.Checked
+                if scope.includes_section(node.area_id, node.node_id)
+                else Qt.CheckState.Unchecked
+            )
+            item.setCheckState(0, state)
+        for index in range(item.childCount()):
+            self._apply_check_item(item.child(index), scope)
+        if node is not None and node.node_type == KNOWLEDGE_NODE_AREA:
+            states = [
+                item.child(index).checkState(0) for index in range(item.childCount())
+            ]
+            if not states:
+                checked = (not scope.customized) or node.area_id in scope.whole_area_ids
+                item.setCheckState(
+                    0,
+                    Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked,
+                )
+            elif all(state == Qt.CheckState.Checked for state in states):
+                item.setCheckState(0, Qt.CheckState.Checked)
+            elif all(state == Qt.CheckState.Unchecked for state in states):
+                item.setCheckState(0, Qt.CheckState.Unchecked)
+            else:
+                item.setCheckState(0, Qt.CheckState.PartiallyChecked)
+
+    def _on_item_changed(self, item: QTreeWidgetItem, _column: int) -> None:
+        if self._applying_checks or not self._scope_mode:
+            return
+        node = self.node_for_item(item)
+        if node is None:
+            return
+        checked = item.checkState(0) == Qt.CheckState.Checked
+        self.scope_check_changed.emit(node, checked)

@@ -190,6 +190,11 @@ class ControlResultPhotoWidget(QWidget):
                     self._context,
                     Path(selected),
                 )
+                from moduly.proverky.sluzby.inspection_scope_service import (
+                    lock_proverky_scope_after_control_data,
+                )
+
+                lock_proverky_scope_after_control_data(self._entity_type, self._entity_id)
         except Exception as exc:
             QMessageBox.warning(
                 self,

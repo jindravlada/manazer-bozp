@@ -234,6 +234,13 @@ class InspectionVerificationService:
             roots = inspection_methodology_snapshot_service.knowledge_tree(int(inspection_id))
         if roots is None:
             roots = proverky_knowledge_service.get_knowledge_tree()
+            if inspection_id is not None:
+                from moduly.proverky.sluzby.inspection_scope_service import (
+                    inspection_scope_service,
+                )
+
+                scope = inspection_scope_service.load(int(inspection_id))
+                roots = inspection_scope_service.filter_tree(roots, scope)
         for area_node in roots:
             self._collect_from_nodes(
                 area_node.children,
