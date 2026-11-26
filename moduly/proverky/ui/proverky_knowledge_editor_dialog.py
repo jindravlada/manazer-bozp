@@ -8,12 +8,17 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QDialog,
+    QDialogButtonBox,
+    QFormLayout,
     QFrame,
+    QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QPushButton,
     QSizePolicy,
     QSplitter,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -49,6 +54,7 @@ from moduly.proverky.sluzby.proverky_methodology_questions_export import (
     build_proverky_methodology_questions_document_from_editor,
 )
 from moduly.proverky.ui.bozp_knowledge_tree_widget import BozpKnowledgeTreeWidget
+from moduly.proverky.ui.proverky_knowledge_area_panel import ProverkyKnowledgeAreaPanel
 from moduly.proverky.ui.proverky_knowledge_section_edit_dialog import (
     ProverkyKnowledgeSectionEditDialog,
 )
@@ -79,6 +85,7 @@ class ProverkyKnowledgeEditorDialog(QDialog):
         self._modified = False
         self._section_editor: ProverkyKnowledgeSectionEditDialog | None = None
         self._drafts: dict[tuple[str, str], dict] = {}
+        self._area_drafts: dict[str, dict] = {}
         self._pending_control_point_id: str | None = (
             (control_point_id or "").strip() or None
         )
@@ -103,9 +110,26 @@ class ProverkyKnowledgeEditorDialog(QDialog):
         tree_panel = QWidget()
         tree_layout = QVBoxLayout(tree_panel)
         tree_layout.setContentsMargins(0, 0, 0, 0)
+        tree_layout.setSpacing(6)
+        structure_row = QHBoxLayout()
+        self._new_area_btn = QPushButton("Nová oblast")
+        self._new_section_btn = QPushButton("Nová podoblast")
+        self._new_area_btn.clicked.connect(self._create_area)
+        self._new_section_btn.clicked.connect(self._create_section)
+        structure_row.addWidget(self._new_area_btn)
+        structure_row.addWidget(self._new_section_btn)
+        order_row = QHBoxLayout()
+        self._move_up_btn = QPushButton("Výše")
+        self._move_down_btn = QPushButton("Níže")
+        self._move_up_btn.clicked.connect(lambda: self._move_current(-1))
+        self._move_down_btn.clicked.connect(lambda: self._move_current(1))
+        order_row.addWidget(self._move_up_btn)
+        order_row.addWidget(self._move_down_btn)
+        tree_layout.addLayout(structure_row)
+        tree_layout.addLayout(order_row)
         tree_layout.addWidget(self.knowledge_tree, 1)
         tree_panel.setMinimumWidth(AREA_PANEL_LEFT_WIDTH)
-        tree_panel.setMaximumWidth(AREA_PANEL_LEFT_WIDTH)
+        tree_panel.setMaximumWidth(340)
 
         self.center_panel = QFrame()
         self.center_panel.setObjectName("ModulePanel")
@@ -133,9 +157,13 @@ class ProverkyKnowledgeEditorDialog(QDialog):
         self._editor_host_layout.setContentsMargins(0, 0, 0, 0)
         self._editor_host_layout.setSpacing(0)
         self._editor_host.setVisible(False)
+        self._area_panel = ProverkyKnowledgeAreaPanel()
+        self._area_panel.content_modified.connect(self._mark_modified)
+        self._area_panel.setVisible(False)
 
         center_layout.addWidget(self.center_title_label)
         center_layout.addWidget(self._empty_state_label, 1)
+        center_layout.addWidget(self._area_panel, 1)
         center_layout.addWidget(self._editor_host, 1)
 
         main_splitter.addWidget(tree_panel)
@@ -251,7 +279,9 @@ class ProverkyKnowledgeEditorDialog(QDialog):
         self._show_hint()
 
     def _can_save_current(self) -> bool:
-        return self._section_editor is not None
+        if self._section_editor is not None:
+            return True
+        return not self._area_panel.isHidden() and bool(self._area_panel.area_id)
 
     def _update_action_buttons(self) -> None:
         enabled = self._can_save_current()
@@ -267,11 +297,14 @@ class ProverkyKnowledgeEditorDialog(QDialog):
         self._modified = False
         if self._section_editor is not None:
             self._section_editor._mark_saved()
+        self._area_panel.mark_saved()
 
     def _has_unsaved_changes(self) -> bool:
-        if self._drafts:
+        if self._drafts or self._area_drafts:
             return True
         if self._section_editor is not None and self._section_editor.is_modified:
+            return True
+        if not self._area_panel.isHidden() and self._area_panel.is_modified:
             return True
         return False
 
@@ -292,6 +325,7 @@ class ProverkyKnowledgeEditorDialog(QDialog):
 
     def _discard_all_drafts(self) -> None:
         self._drafts.clear()
+        self._area_drafts.clear()
         self._mark_saved()
         clear_save_status(self._status_label)
         self._update_action_buttons()
@@ -316,11 +350,15 @@ class ProverkyKnowledgeEditorDialog(QDialog):
 
     def _save_all_pending(self) -> bool:
         self._stash_current_section_draft()
+        self._stash_current_area_draft()
+        if not self._persist_area_drafts():
+            return False
         pending = list(self._drafts.items())
         if not pending and self._section_editor is not None:
             if not self._section_editor.persist_changes():
                 return False
             self._mark_saved()
+            self._reload_current_tree()
             return True
 
         for (area_id, section_id), payload in pending:
@@ -328,6 +366,7 @@ class ProverkyKnowledgeEditorDialog(QDialog):
                 return False
 
         self._drafts.clear()
+        self._reload_current_tree()
         if self._section_editor is not None:
             area_id = self._section_editor.area_id
             section_id = self._section_editor.section_id
@@ -337,7 +376,7 @@ class ProverkyKnowledgeEditorDialog(QDialog):
         return True
 
     def _apply_changes(self) -> None:
-        if self._save_current():
+        if self._save_all_pending():
             if self._has_unsaved_changes():
                 show_unsaved_status(self._status_label)
             else:
@@ -383,9 +422,11 @@ class ProverkyKnowledgeEditorDialog(QDialog):
 
     def _show_hint(self, *, message: str | None = None) -> None:
         self._stash_current_section_draft()
+        self._stash_current_area_draft()
         self._current_area_id = ""
         self._current_section_id = ""
         self._clear_section_editor()
+        self._area_panel.setVisible(False)
         self.center_title_label.setText(self.windowTitle())
         self._empty_state_label.setText(message or KNOWLEDGE_EDITOR_SELECT_SECTION_HINT)
         self._empty_state_label.setVisible(True)
@@ -393,6 +434,111 @@ class ProverkyKnowledgeEditorDialog(QDialog):
         self._refresh_dirty_status()
         if not self._has_unsaved_changes():
             clear_save_status(self._status_label)
+
+    def _stash_current_area_draft(self) -> None:
+        if self._area_panel.isHidden() or not self._area_panel.is_modified:
+            return
+        if not self._area_panel.area_id:
+            return
+        self._area_drafts[self._area_panel.area_id] = self._area_panel.capture()
+        self._modified = True
+
+    def _persist_area_drafts(self) -> bool:
+        pending = list(self._area_drafts.items())
+        for area_id, payload in pending:
+            title = str(payload.get("nazev") or "").strip()
+            if not title:
+                QMessageBox.warning(self, self.windowTitle(), "Název oblasti je povinný.")
+                return False
+            saved, errors = proverky_knowledge_service.update_area(
+                area_id,
+                nazev=title,
+                popis=str(payload.get("popis") or ""),
+                aktivni=bool(payload.get("aktivni", True)),
+            )
+            if not saved:
+                QMessageBox.warning(
+                    self,
+                    self.windowTitle(),
+                    "\n".join(errors) or "Uložení oblasti se nezdařilo.",
+                )
+                return False
+        self._area_drafts.clear()
+        self._area_panel.mark_saved()
+        return True
+
+    def _reload_current_tree(self) -> None:
+        area_id = self._current_area_id
+        section_id = self._current_section_id
+        self.knowledge_tree.reload_tree(include_inactive=True)
+        if area_id:
+            self.knowledge_tree.select_node(area_id, section_id or None)
+
+    def _prepare_structure_change(self) -> bool:
+        if not self._has_unsaved_changes():
+            return True
+        return self._save_all_pending()
+
+    def _create_area(self) -> None:
+        if not self._prepare_structure_change():
+            return
+        values = _ask_catalog_item(self, "Nová oblast", "Název oblasti:")
+        if values is None:
+            return
+        nazev, popis = values
+        area_id, errors = proverky_knowledge_service.create_area(nazev, popis)
+        if not area_id:
+            QMessageBox.warning(self, self.windowTitle(), "\n".join(errors))
+            return
+        self._current_area_id = area_id
+        self._current_section_id = ""
+        self._reload_current_tree()
+
+    def _create_section(self) -> None:
+        if not self._current_area_id:
+            QMessageBox.information(
+                self,
+                self.windowTitle(),
+                "Nejprve vyberte oblast, do které chcete podoblast přidat.",
+            )
+            return
+        if not self._prepare_structure_change():
+            return
+        values = _ask_catalog_item(self, "Nová podoblast", "Název podoblasti:")
+        if values is None:
+            return
+        nazev, popis = values
+        section_id, errors = proverky_knowledge_service.create_section(
+            self._current_area_id,
+            nazev,
+            popis,
+        )
+        if not section_id:
+            QMessageBox.warning(self, self.windowTitle(), "\n".join(errors))
+            return
+        self._current_section_id = section_id
+        self._reload_current_tree()
+
+    def _move_current(self, direction: int) -> None:
+        if not self._current_area_id:
+            return
+        if not self._prepare_structure_change():
+            return
+        if self._current_section_id:
+            saved, errors = proverky_knowledge_service.move_section(
+                self._current_area_id,
+                self._current_section_id,
+                direction,
+            )
+        else:
+            saved, errors = proverky_knowledge_service.move_area(
+                self._current_area_id,
+                direction,
+            )
+        if not saved:
+            QMessageBox.information(self, self.windowTitle(), "\n".join(errors))
+            return
+        self._reload_current_tree()
 
     def _clear_section_editor(self) -> None:
         if self._section_editor is None:
@@ -403,15 +549,20 @@ class ProverkyKnowledgeEditorDialog(QDialog):
 
     def _on_area_selected(self, node: KnowledgeTreeNode) -> None:
         self._stash_current_section_draft()
+        self._stash_current_area_draft()
         self._clear_section_editor()
-        self._current_area_id = node.area_id
+        area = proverky_knowledge_service.get_area_by_id(node.area_id)
+        if area is None:
+            self._show_hint()
+            return
+        draft = self._area_drafts.pop(area.id, None)
+        self._area_panel.load(area, draft)
+        self._current_area_id = area.id
         self._current_section_id = ""
-        self.center_title_label.setText(node.label)
-        self._empty_state_label.setText(
-            f"Oblast „{node.label}“ — vyberte sekci ve stromu pro editaci metodiky."
-        )
-        self._empty_state_label.setVisible(True)
+        self.center_title_label.setText(area.nazev)
+        self._empty_state_label.setVisible(False)
         self._editor_host.setVisible(False)
+        self._area_panel.setVisible(True)
         self._refresh_dirty_status()
         if not self._has_unsaved_changes():
             clear_save_status(self._status_label)
@@ -422,6 +573,8 @@ class ProverkyKnowledgeEditorDialog(QDialog):
             return
 
         self._stash_current_section_draft()
+        self._stash_current_area_draft()
+        self._area_panel.setVisible(False)
 
         section = node.section
         if section is None:
@@ -532,3 +685,28 @@ class ProverkyKnowledgeEditorDialog(QDialog):
         if not self._reload_section_editor(area_id, section_id, mark_clean=True):
             return True
         return True
+
+
+def _ask_catalog_item(
+    parent: QWidget,
+    title: str,
+    name_label: str,
+) -> tuple[str, str] | None:
+    dialog = QDialog(parent)
+    dialog.setWindowTitle(title)
+    dialog.setMinimumWidth(420)
+    layout = QVBoxLayout(dialog)
+    form = QFormLayout()
+    name_edit = QLineEdit()
+    description_edit = QTextEdit()
+    description_edit.setMinimumHeight(90)
+    form.addRow(name_label, name_edit)
+    form.addRow("Popis:", description_edit)
+    layout.addLayout(form)
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
+    if dialog.exec() != QDialog.DialogCode.Accepted:
+        return None
+    return name_edit.text().strip(), description_edit.toPlainText().strip()

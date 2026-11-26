@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import unicodedata
 from copy import deepcopy
@@ -212,7 +213,7 @@ class ProverkyKnowledgeService:
                 KnowledgeTreeNode(
                     node_type=KNOWLEDGE_NODE_AREA,
                     node_id=area.id,
-                    label=area.nazev,
+                    label=_catalog_label(area.nazev, area.aktivni),
                     area_id=area.id,
                     area_label=area.nazev,
                     children=children,
@@ -265,7 +266,7 @@ class ProverkyKnowledgeService:
                 KnowledgeTreeNode(
                     node_type=KNOWLEDGE_NODE_AREA,
                     node_id=area.id,
-                    label=area.nazev,
+                    label=_catalog_label(area.nazev, area.aktivni),
                     area_id=area.id,
                     area_label=area.nazev,
                     children=self._build_section_nodes(
@@ -329,7 +330,10 @@ class ProverkyKnowledgeService:
                 KnowledgeTreeNode(
                     node_type=KNOWLEDGE_NODE_SECTION,
                     node_id=str(section.get("id") or ""),
-                    label=str(section.get("nazev") or "—"),
+                    label=_catalog_label(
+                        str(section.get("nazev") or "—"),
+                        bool(section.get("aktivni", True)),
+                    ),
                     area_id=area.id,
                     area_label=area.nazev,
                     section=section,
@@ -566,9 +570,215 @@ class ProverkyKnowledgeService:
             else:
                 updated.pop("legal_requirement_id", None)
 
+        nazev = str(updated.get("nazev") or "").strip()
+        if not nazev:
+            return False, ["Název podoblasti je povinný."]
+        updated["nazev"] = nazev
+        current_name = str(existing.get("nazev") or "").strip()
+        if nazev.casefold() != current_name.casefold() and _name_taken(
+            parent_list,
+            nazev,
+            ignore_index=index,
+        ):
+            return False, ["Podoblast se stejným názvem už v této oblasti je."]
+        updated["popis"] = str(updated.get("popis") or "").strip()
+        updated["aktivni"] = bool(updated.get("aktivni", True))
+
         parent_list[index] = updated
         if not self._save_knowledge(area, knowledge):
             return False, ["Uložení sekce se nezdařilo."]
+        return True, []
+
+    def create_area(self, nazev: str, popis: str = "") -> tuple[str | None, list[str]]:
+        """Založí oblast v katalogu. Identifikátor ani soubor už existující oblasti nepřepíše."""
+        title = str(nazev or "").strip()
+        description = str(popis or "").strip()
+        if not title:
+            return None, ["Název oblasti je povinný."]
+        self.ensure_catalogs()
+        areas = self.get_areas(include_inactive=True, ensure=False)
+        if _name_taken(
+            [{"nazev": area.nazev} for area in areas],
+            title,
+            ignore_index=None,
+        ):
+            return None, ["Oblast se stejným názvem už v katalogu je."]
+        area_id = self.generate_item_id(title, {area.id for area in areas})
+        file_name = self._available_knowledge_filename(area_id)
+        if file_name is None:
+            return None, ["Soubor nové oblasti se nepodařilo bezpečně pojmenovat."]
+        poradi = _next_poradi(area.poradi for area in areas)
+        knowledge = {
+            "verze": 1,
+            "id": area_id,
+            "nazev": title,
+            "popis": description,
+            "poradi": poradi,
+            "aktivni": True,
+            "sekce": [],
+        }
+        path = self.resolve_knowledge_path(file_name)
+        if path is None:
+            return None, ["Soubor nové oblasti je mimo katalog prověrek."]
+        if path.exists():
+            return None, ["Soubor nové oblasti už existuje."]
+        if not self._write_json_atomic(path, knowledge):
+            return None, ["Uložení nové oblasti se nezdařilo."]
+        if not self._insert_area_index(
+            {
+                "id": area_id,
+                "nazev": title,
+                "popis": description,
+                "poradi": poradi,
+                "aktivni": True,
+                "soubor_znalosti": file_name,
+            }
+        ):
+            path.unlink(missing_ok=True)
+            return None, ["Uložení katalogu oblastí se nezdařilo."]
+        return area_id, []
+
+    def update_area(
+        self,
+        area_id: str,
+        *,
+        nazev: str,
+        popis: str,
+        aktivni: bool,
+    ) -> tuple[bool, list[str]]:
+        """Přejmenuje oblast a upraví popis nebo aktivitu. Identifikátor a otázky zůstanou."""
+        title = str(nazev or "").strip()
+        description = str(popis or "").strip()
+        if not title:
+            return False, ["Název oblasti je povinný."]
+        area = self.get_area_by_id(area_id)
+        if area is None or not area.has_knowledge_file:
+            return False, ["Oblast nebyla nalezena."]
+        others = [
+            item
+            for item in self.get_areas(include_inactive=True, ensure=False)
+            if item.id != area.id
+        ]
+        if title.casefold() != area.nazev.casefold() and _name_taken(
+            [{"nazev": item.nazev} for item in others],
+            title,
+            ignore_index=None,
+        ):
+            return False, ["Oblast se stejným názvem už v katalogu je."]
+        knowledge = self.load_area_knowledge(area, ensure=False)
+        if knowledge is None:
+            return False, ["Soubor znalostí nelze načíst."]
+        path = self.resolve_knowledge_path(area.soubor_znalosti)
+        if path is None or not path.is_file():
+            return False, ["Soubor znalostí nelze načíst."]
+        backup = path.read_bytes()
+        knowledge["id"] = area.id
+        knowledge["nazev"] = title
+        knowledge["popis"] = description
+        knowledge["aktivni"] = bool(aktivni)
+        if not self._write_json_atomic(path, knowledge):
+            return False, ["Uložení oblasti se nezdařilo."]
+        if not self._update_area_index(
+            area.id,
+            nazev=title,
+            popis=description,
+            aktivni=bool(aktivni),
+        ):
+            path.write_bytes(backup)
+            return False, ["Uložení katalogu oblastí se nezdařilo."]
+        return True, []
+
+    def move_area(self, area_id: str, direction: int) -> tuple[bool, list[str]]:
+        """Posune oblast mezi ostatními. Záporný směr znamená výš."""
+        ordered = [
+            area.id
+            for area in self.get_areas(include_inactive=True, ensure=False)
+        ]
+        return self._move_ordered_ids(ordered, area_id, direction, kind="oblast")
+
+    def create_section(
+        self,
+        area_id: str,
+        nazev: str,
+        popis: str = "",
+    ) -> tuple[str | None, list[str]]:
+        """Přidá podoblast na konec oblasti. Otázky ostatních podoblastí nemění."""
+        title = str(nazev or "").strip()
+        description = str(popis or "").strip()
+        if not title:
+            return None, ["Název podoblasti je povinný."]
+        area = self.get_area_by_id(area_id)
+        if area is None or not area.has_knowledge_file:
+            return None, ["Oblast nebyla nalezena."]
+        knowledge = self.load_area_knowledge(area, ensure=False)
+        if knowledge is None:
+            return None, ["Soubor znalostí nelze načíst."]
+        sections = knowledge.setdefault("sekce", [])
+        if not isinstance(sections, list):
+            return None, ["Katalog podoblastí je poškozený."]
+        if _name_taken(sections, title, ignore_index=None):
+            return None, ["Podoblast se stejným názvem už v této oblasti je."]
+        existing_ids = _section_ids(sections)
+        section_id = self.generate_item_id(title, existing_ids)
+        sections.append(
+            {
+                "id": section_id,
+                "nazev": title,
+                "popis": description,
+                "poradi": _next_poradi(
+                    int(item.get("poradi") or 0)
+                    for item in sections
+                    if isinstance(item, dict)
+                ),
+                "aktivni": True,
+                "sekce": [],
+                "postup_kontroly": [],
+                "kontrolni_body": [],
+                "typicke_zavady": [],
+                "doporucene_postupy": [],
+                "legislativa": [],
+                "historie": [],
+                "referencni_fotografie": [],
+            }
+        )
+        if not self._save_knowledge(area, knowledge):
+            return None, ["Uložení podoblasti se nezdařilo."]
+        return section_id, []
+
+    def move_section(
+        self,
+        area_id: str,
+        section_id: str,
+        direction: int,
+    ) -> tuple[bool, list[str]]:
+        """Posune podoblast mezi sourozenci. Otázky ani identifikátor nemění."""
+        area = self.get_area_by_id(area_id)
+        if area is None or not area.has_knowledge_file:
+            return False, ["Oblast nebyla nalezena."]
+        knowledge = self.load_area_knowledge(area, ensure=False)
+        if knowledge is None:
+            return False, ["Soubor znalostí nelze načíst."]
+        found = self._find_section_in_sections(knowledge.get("sekce") or [], section_id)
+        if found is None:
+            return False, ["Podoblast nebyla nalezena."]
+        parent_list, _index = found
+        ordered = sorted(
+            [item for item in parent_list if isinstance(item, dict)],
+            key=lambda item: (
+                int(item.get("poradi") or 0),
+                str(item.get("nazev") or "").casefold(),
+            ),
+        )
+        ids = [str(item.get("id") or "") for item in ordered]
+        position = ids.index(section_id) if section_id in ids else -1
+        target = position + (1 if direction > 0 else -1)
+        if position < 0 or target < 0 or target >= len(ordered):
+            return False, ["Podoblast už je na kraji seznamu."]
+        ordered[position], ordered[target] = ordered[target], ordered[position]
+        for index, item in enumerate(ordered):
+            item["poradi"] = (index + 1) * 10
+        if not self._save_knowledge(area, knowledge):
+            return False, ["Uložení pořadí se nezdařilo."]
         return True, []
 
     def generate_item_id(self, nazev: str, existing_ids: set[str]) -> str:
@@ -710,15 +920,128 @@ class ProverkyKnowledgeService:
         path = self.resolve_knowledge_path(area.soubor_znalosti)
         if path is None:
             return False
+        return self._write_json_atomic(path, data)
+
+    def _write_json_atomic(self, path: Path, data: dict) -> bool:
+        temporary = path.with_name(f"{path.name}.tmp")
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(
+            temporary.write_text(
                 json.dumps(data, ensure_ascii=False, indent=2) + "\n",
                 encoding="utf-8",
             )
+            os.replace(temporary, path)
         except OSError:
+            temporary.unlink(missing_ok=True)
             return False
         return True
+
+    def _areas_catalog_path(self) -> Path:
+        return self.proverky_dir / "oblasti.json"
+
+    def _available_knowledge_filename(self, area_id: str) -> str | None:
+        candidate = f"{area_id}.json"
+        suffix = 2
+        while True:
+            path = self.resolve_knowledge_path(candidate)
+            if path is None or "/" in candidate or candidate.startswith("."):
+                return None
+            if not path.exists():
+                return candidate
+            candidate = f"{area_id}_{suffix}.json"
+            suffix += 1
+            if suffix > 100:
+                return None
+
+    def _insert_area_index(self, entry: dict) -> bool:
+        path = self._areas_catalog_path()
+        payload = self._load_json(path)
+        areas = payload.get("oblasti")
+        if not isinstance(areas, list):
+            areas = []
+            payload["oblasti"] = areas
+        if any(isinstance(item, dict) and item.get("id") == entry["id"] for item in areas):
+            return False
+        areas.append(entry)
+        return self._write_json_atomic(path, payload)
+
+    def _update_area_index(
+        self,
+        area_id: str,
+        *,
+        nazev: str,
+        popis: str,
+        aktivni: bool,
+    ) -> bool:
+        path = self._areas_catalog_path()
+        payload = self._load_json(path)
+        areas = payload.get("oblasti")
+        if not isinstance(areas, list):
+            return False
+        found = False
+        for item in areas:
+            if isinstance(item, dict) and str(item.get("id") or "") == area_id:
+                item["nazev"] = nazev
+                item["popis"] = popis
+                item["aktivni"] = aktivni
+                found = True
+                break
+        if not found:
+            return False
+        return self._write_json_atomic(path, payload)
+
+    def _move_ordered_ids(
+        self,
+        ordered_ids: list[str],
+        item_id: str,
+        direction: int,
+        *,
+        kind: str,
+    ) -> tuple[bool, list[str]]:
+        if item_id not in ordered_ids:
+            return False, [f"{kind.capitalize()} nebyla nalezena."]
+        position = ordered_ids.index(item_id)
+        target = position + (1 if direction > 0 else -1)
+        if target < 0 or target >= len(ordered_ids):
+            return False, [f"{kind.capitalize()} už je na kraji seznamu."]
+        ordered_ids[position], ordered_ids[target] = ordered_ids[target], ordered_ids[position]
+        areas = {
+            area.id: area
+            for area in self.get_areas(include_inactive=True, ensure=False)
+        }
+        backups: list[tuple[Path, bytes]] = []
+        catalog_path = self._areas_catalog_path()
+        catalog_backup = catalog_path.read_bytes()
+        try:
+            for index, current_id in enumerate(ordered_ids):
+                area = areas[current_id]
+                knowledge = self.load_area_knowledge(area, ensure=False)
+                path = self.resolve_knowledge_path(area.soubor_znalosti)
+                if knowledge is None or path is None or not path.is_file():
+                    raise OSError
+                backups.append((path, path.read_bytes()))
+                knowledge["poradi"] = (index + 1) * 10
+                if not self._write_json_atomic(path, knowledge):
+                    raise OSError
+            payload = self._load_json(catalog_path)
+            by_id = {
+                str(item.get("id") or ""): item
+                for item in payload.get("oblasti") or []
+                if isinstance(item, dict)
+            }
+            payload["oblasti"] = []
+            for index, current_id in enumerate(ordered_ids):
+                entry = by_id[current_id]
+                entry["poradi"] = (index + 1) * 10
+                payload["oblasti"].append(entry)
+            if not self._write_json_atomic(catalog_path, payload):
+                raise OSError
+        except (OSError, KeyError):
+            for path, content in backups:
+                path.write_bytes(content)
+            catalog_path.write_bytes(catalog_backup)
+            return False, ["Uložení pořadí se nezdařilo."]
+        return True, []
 
     def _collect_sections(
         self,
@@ -768,6 +1091,47 @@ class ProverkyKnowledgeService:
         )
         slug = re.sub(r"[^a-z0-9]+", "_", ascii_text).strip("_")
         return slug
+
+
+def _catalog_label(nazev: str, aktivni: bool) -> str:
+    title = str(nazev or "").strip() or "—"
+    if aktivni:
+        return title
+    return f"[neaktivní] {title}"
+
+
+def _name_taken(items: list, nazev: str, ignore_index: int | None) -> bool:
+    folded = str(nazev or "").strip().casefold()
+    for index, item in enumerate(items):
+        if ignore_index is not None and index == ignore_index:
+            continue
+        current = item.get("nazev") if isinstance(item, dict) else getattr(item, "nazev", "")
+        if str(current or "").strip().casefold() == folded:
+            return True
+    return False
+
+
+def _next_poradi(values) -> int:
+    current = [int(value or 0) for value in values]
+    if not current:
+        return 10
+    return max(current) + 10
+
+
+def _section_ids(sections: list) -> set[str]:
+    found: set[str] = set()
+
+    def walk(items: list) -> None:
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            section_id = str(item.get("id") or "").strip()
+            if section_id:
+                found.add(section_id)
+            walk(item.get("sekce") or [])
+
+    walk(sections)
+    return found
 
 
 proverky_knowledge_service = ProverkyKnowledgeService()
