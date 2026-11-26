@@ -28,11 +28,6 @@ _VALID_CONTROL_POINT_SEVERITIES = frozenset(
 
 _CATALOG_DIR = "proverky"
 _OBLASTI_FILE = f"{_CATALOG_DIR}/oblasti.json"
-_ZAVAZNOST_SEED_SYNC_KEY = "zavaznost_seed_sync"
-_ZAVAZNOST_SEED_SYNC_VERSION = 1
-_VERIFICATION_TYPE_SEED_SYNC_KEY = "verification_type_seed_sync"
-# 2 = znovu propsat Dokumentace/Terén ze seedu (prakticka_kontrola → terén)
-_VERIFICATION_TYPE_SEED_SYNC_VERSION = 2
 
 KNOWLEDGE_NODE_AREA = "area"
 KNOWLEDGE_NODE_SECTION = "section"
@@ -102,91 +97,14 @@ class ProverkyKnowledgeService:
     """Načítání znalostní báze oblastí prověrek z editovatelných JSON číselníků."""
 
     def ensure_catalogs(self) -> None:
-        user_path = editable_catalog_service.ensure_catalog(self.ciselniky_dir, _OBLASTI_FILE)
-        self._upgrade_areas_catalog_from_seed(user_path)
+        """Doplní chybějící soubory katalogu. Existující uživatelskou metodiku nemění.
+
+        Distribuční vzor se zkopíruje jen když cílový soubor chybí. Aktualizace
+        aplikace neslučuje oblasti, otázky, popisy, závažnosti ani typy ověření
+        do souborů, které už uživatel má.
+        """
+        editable_catalog_service.ensure_catalog(self.ciselniky_dir, _OBLASTI_FILE)
         self._ensure_knowledge_files_from_areas_catalog()
-
-    def _upgrade_areas_catalog_from_seed(self, user_path: Path) -> None:
-        if not user_path.is_file():
-            return
-
-        bundled_path = editable_catalog_service.bundled_path(_OBLASTI_FILE)
-        if not bundled_path.is_file():
-            return
-
-        user_data = self._load_json(user_path)
-        seed_data = self._load_json(bundled_path)
-        if not self._merge_areas_catalog_from_seed(user_data, seed_data):
-            return
-
-        user_path.write_text(
-            json.dumps(user_data, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
-
-    def _merge_areas_catalog_from_seed(self, user: dict, seed: dict) -> bool:
-        changed = False
-
-        user_areas = user.setdefault("oblasti", [])
-        if not isinstance(user_areas, list):
-            user_areas = []
-            user["oblasti"] = user_areas
-            changed = True
-
-        user_by_id = self._areas_by_id(user_areas)
-        for seed_area in seed.get("oblasti") or []:
-            if not isinstance(seed_area, dict):
-                continue
-
-            area_id = str(seed_area.get("id") or "").strip()
-            if not area_id:
-                continue
-
-            user_area = user_by_id.get(area_id)
-            if user_area is None:
-                user_areas.append(deepcopy(seed_area))
-                user_by_id[area_id] = user_areas[-1]
-                changed = True
-                continue
-
-            if self._merge_area_fields_from_seed(user_area, seed_area):
-                changed = True
-
-        seed_verze = int(seed.get("verze") or 0)
-        user_verze = int(user.get("verze") or 0)
-        if changed and seed_verze > user_verze:
-            user["verze"] = seed_verze
-
-        return changed
-
-    def _merge_area_fields_from_seed(self, user_area: dict, seed_area: dict) -> bool:
-        changed = False
-
-        if self._text_field_is_empty(user_area.get("popis")):
-            seed_popis = str(seed_area.get("popis") or "").strip()
-            if seed_popis:
-                user_area["popis"] = seed_popis
-                changed = True
-
-        user_soubor = user_area.get("soubor_znalosti")
-        if user_soubor is None or not str(user_soubor).strip():
-            seed_soubor = seed_area.get("soubor_znalosti")
-            if seed_soubor and str(seed_soubor).strip():
-                user_area["soubor_znalosti"] = seed_soubor
-                changed = True
-
-        return changed
-
-    @staticmethod
-    def _areas_by_id(areas: list | None) -> dict[str, dict]:
-        result: dict[str, dict] = {}
-        for area in areas or []:
-            if not isinstance(area, dict):
-                continue
-            area_id = str(area.get("id") or "").strip()
-            if area_id:
-                result[area_id] = area
-        return result
 
     def _ensure_knowledge_files_from_areas_catalog(self) -> None:
         path = self.proverky_dir / "oblasti.json"
@@ -207,13 +125,12 @@ class ProverkyKnowledgeService:
                 f"{_CATALOG_DIR}/{confined.relative_to(self.proverky_dir.resolve()).as_posix()}"
             )
             try:
-                user_path = editable_catalog_service.ensure_catalog(
+                editable_catalog_service.ensure_catalog(
                     self.ciselniky_dir,
                     relative_path,
                 )
             except ValueError:
                 continue
-            self._upgrade_knowledge_file_from_seed(user_path, relative_path)
 
     @property
     def ciselniky_dir(self) -> Path:
@@ -449,191 +366,6 @@ class ProverkyKnowledgeService:
             )
         )
         return photos
-
-    def _upgrade_knowledge_file_from_seed(self, user_path: Path, relative_path: str) -> None:
-        if not user_path.is_file():
-            return
-
-        bundled_path = editable_catalog_service.bundled_path(relative_path)
-        if not bundled_path.is_file():
-            return
-
-        user_data = self._load_json(user_path)
-        seed_data = self._load_json(bundled_path)
-        if not self._merge_knowledge_from_seed(user_data, seed_data):
-            return
-
-        user_path.write_text(
-            json.dumps(user_data, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
-
-    def _merge_knowledge_from_seed(self, user: dict, seed: dict) -> bool:
-        changed = False
-
-        user_sections = self._sections_by_id(user.get("sekce"))
-        seed_sections = self._sections_by_id(seed.get("sekce"))
-        full_severity_sync = int(user.get(_ZAVAZNOST_SEED_SYNC_KEY) or 0) < _ZAVAZNOST_SEED_SYNC_VERSION
-        full_verification_sync = (
-            int(user.get(_VERIFICATION_TYPE_SEED_SYNC_KEY) or 0)
-            < _VERIFICATION_TYPE_SEED_SYNC_VERSION
-        )
-
-        for section_id, seed_section in seed_sections.items():
-            user_section = user_sections.get(section_id)
-            if user_section is None:
-                continue
-
-            for field in _KNOWLEDGE_LIST_FIELDS:
-                if field == "kontrolni_body":
-                    continue
-                if not self._list_field_is_empty(user_section.get(field)):
-                    continue
-                seed_values = seed_section.get(field) or []
-                if not seed_values:
-                    continue
-                user_section[field] = deepcopy(seed_values)
-                changed = True
-
-            if self._merge_control_point_severity_from_seed(
-                user_section,
-                seed_section,
-                full_sync=full_severity_sync,
-            ):
-                changed = True
-
-            if self._merge_control_point_verification_type_from_seed(
-                user_section,
-                seed_section,
-                full_sync=full_verification_sync,
-            ):
-                changed = True
-
-            if self._text_field_is_empty(user_section.get("popis")):
-                seed_popis = str(seed_section.get("popis") or "").strip()
-                if seed_popis:
-                    user_section["popis"] = seed_popis
-                    changed = True
-
-        if full_severity_sync:
-            user[_ZAVAZNOST_SEED_SYNC_KEY] = _ZAVAZNOST_SEED_SYNC_VERSION
-            changed = True
-
-        if full_verification_sync:
-            user[_VERIFICATION_TYPE_SEED_SYNC_KEY] = _VERIFICATION_TYPE_SEED_SYNC_VERSION
-            changed = True
-
-        seed_verze = int(seed.get("verze") or 0)
-        user_verze = int(user.get("verze") or 0)
-        if changed and seed_verze > user_verze:
-            user["verze"] = seed_verze
-
-        return changed
-
-    def _merge_control_point_severity_from_seed(
-        self,
-        user_section: dict,
-        seed_section: dict,
-        *,
-        full_sync: bool,
-    ) -> bool:
-        user_items = user_section.get("kontrolni_body") or []
-        seed_items = seed_section.get("kontrolni_body") or []
-        if not user_items or not seed_items:
-            return False
-
-        seed_by_id: dict[str, str] = {}
-        for seed_item in seed_items:
-            if not isinstance(seed_item, dict):
-                continue
-            item_id = str(seed_item.get("id") or "").strip()
-            if item_id:
-                seed_by_id[item_id] = self.normalize_control_point_severity(
-                    seed_item.get("zavaznost")
-                )
-
-        changed = False
-        for user_item in user_items:
-            if not isinstance(user_item, dict):
-                continue
-            item_id = str(user_item.get("id") or "").strip()
-            if not item_id or item_id not in seed_by_id:
-                continue
-
-            if not full_sync and user_item.get("zavaznost") not in (None, ""):
-                continue
-
-            new_severity = seed_by_id[item_id]
-            if user_item.get("zavaznost") != new_severity:
-                user_item["zavaznost"] = new_severity
-                changed = True
-
-        return changed
-
-    def _merge_control_point_verification_type_from_seed(
-        self,
-        user_section: dict,
-        seed_section: dict,
-        *,
-        full_sync: bool,
-    ) -> bool:
-        user_items = user_section.get("kontrolni_body") or []
-        seed_items = seed_section.get("kontrolni_body") or []
-        if not user_items or not seed_items:
-            return False
-
-        seed_by_id: dict[str, str] = {}
-        for seed_item in seed_items:
-            if not isinstance(seed_item, dict):
-                continue
-            item_id = str(seed_item.get("id") or "").strip()
-            if item_id:
-                seed_by_id[item_id] = self.normalize_verification_type(
-                    seed_item.get("verification_type")
-                )
-
-        changed = False
-        for user_item in user_items:
-            if not isinstance(user_item, dict):
-                continue
-            item_id = str(user_item.get("id") or "").strip()
-            if not item_id or item_id not in seed_by_id:
-                continue
-
-            if not full_sync and user_item.get("verification_type") not in (None, ""):
-                continue
-
-            new_type = seed_by_id[item_id]
-            current = user_item.get("verification_type")
-            # Chybějící klíč zapiš i když default = dokumentace (jinak UI/JSON vypadá „prázdně“).
-            if current in (None, "") or self.normalize_verification_type(current) != new_type:
-                user_item["verification_type"] = new_type
-                changed = True
-
-        return changed
-
-    @staticmethod
-    def _sections_by_id(sections: list | None) -> dict[str, dict]:
-        result: dict[str, dict] = {}
-        for section in sections or []:
-            if not isinstance(section, dict):
-                continue
-            section_id = str(section.get("id") or "").strip()
-            if section_id:
-                result[section_id] = section
-        return result
-
-    @staticmethod
-    def _list_field_is_empty(value) -> bool:
-        if value is None:
-            return True
-        if isinstance(value, list):
-            return len(value) == 0
-        return False
-
-    @staticmethod
-    def _text_field_is_empty(value) -> bool:
-        return not str(value or "").strip()
 
     def section_has_content(self, section: dict) -> bool:
         nested = section.get("sekce") or []
