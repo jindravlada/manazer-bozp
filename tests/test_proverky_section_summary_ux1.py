@@ -391,11 +391,22 @@ class ProverkySectionSummaryUx1TestCase(unittest.TestCase):
         self.assertTrue(dialog._persist())
         self.assertIsNotNone(dialog.inspection)
         self.assertTrue(terrain_checklist_service.has_terrain_points(dialog.inspection.id))
+        self.assertFalse(button.isEnabled())
+        from moduly.proverky.constants import INSPECTION_NOT_PREPARED_TAB_MESSAGE
+
+        self.assertEqual(button.toolTip(), INSPECTION_NOT_PREPARED_TAB_MESSAGE)
+        from moduly.proverky.sluzby.inspection_scope_service import inspection_scope_service
+
+        self.assertTrue(inspection_scope_service.prepare(dialog.inspection.id))
+        dialog.set_inspection_id(dialog.inspection.id)
         self.assertTrue(button.isEnabled())
         self.assertEqual(button.toolTip(), TERRAIN_CHECKLIST_TOOLTIP)
 
     def test_saved_inspection_with_terrain_points_enables_checklist(self) -> None:
         inspection = bozp_inspection_service.create_inspection(title="UX1 terrain")
+        from moduly.proverky.sluzby.inspection_scope_service import inspection_scope_service
+
+        inspection_scope_service.prepare(inspection.id)
         widget = BozpInspectionTerrainWidget()
         widget.set_inspection_id(inspection.id)
         self.assertTrue(terrain_checklist_service.has_terrain_points(inspection.id))
@@ -404,6 +415,9 @@ class ProverkySectionSummaryUx1TestCase(unittest.TestCase):
 
     def test_saved_inspection_without_terrain_points_disables_checklist(self) -> None:
         inspection = bozp_inspection_service.create_inspection(title="UX1 no terrain")
+        from moduly.proverky.sluzby.inspection_scope_service import inspection_scope_service
+
+        inspection_scope_service.prepare(inspection.id)
         widget = BozpInspectionTerrainWidget()
         with patch.object(
             terrain_checklist_service, "has_terrain_points", return_value=False

@@ -236,10 +236,16 @@ class InspectionsQuestions1TestCase(unittest.TestCase):
 
     def test_ui_shows_terrain_points_after_type_change_and_refresh(self) -> None:
         section = self._set_all_points_type(self._bl_section(), VERIFICATION_TYPE_TERRAIN)
+        inspection = bozp_inspection_service.create_inspection()
+        from moduly.proverky.sluzby.inspection_scope_service import inspection_scope_service
+
+        self.assertTrue(inspection_scope_service.prepare(inspection.id))
         docs_widget = BozpInspectionAreasWidget(
             verification_type=VERIFICATION_TYPE_DOCUMENTATION,
         )
         terrain_widget = BozpInspectionTerrainWidget()
+        docs_widget.set_inspection_id(inspection.id)
+        terrain_widget.set_inspection_id(inspection.id)
         # Simulace zastaralého snímku na druhé záložce (původní bug).
         stale = dict(section)
         stale["kontrolni_body"] = [
@@ -292,6 +298,10 @@ class InspectionsQuestions1TestCase(unittest.TestCase):
         dialog.show()
         QApplication.processEvents()
         self._set_all_points_type(self._bl_section(), VERIFICATION_TYPE_TERRAIN)
+        from moduly.proverky.sluzby.inspection_scope_service import inspection_scope_service
+
+        self.assertTrue(inspection_scope_service.prepare(inspection.id))
+        dialog.set_inspection_id(inspection.id)
         dialog._on_knowledge_changed()
         QApplication.processEvents()
 

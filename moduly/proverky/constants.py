@@ -91,7 +91,32 @@ YEAR_FILTER_VSE = "Vše"
 ROCNI_ZPRAVA_TOOLTIP = "Bude dostupné po dokončení statistik a ročních přehledů."
 
 TAB_KONTROLOVANE_OBLASTI = "Kontrolované oblasti"
+TAB_PLAN_PROVERKY = "Plán prověrky"
 TAB_TEREN = "Terén"
+
+INSPECTION_PREPARE_BUTTON = "Připravit prověrku"
+INSPECTION_PREPARED_LABEL = "Prověrka je připravena. Rozsah už nelze měnit."
+INSPECTION_PREPARE_CONFIRM_MESSAGE = (
+    "Přípravou prověrky se vybrané oblasti a podoblasti uloží jako neměnný snímek.\n\n"
+    "Další úpravy plánu ani pozdější změny katalogu se do této prověrky nepromítnou.\n\n"
+    "Chcete prověrku připravit?"
+)
+INSPECTION_PREPARE_REQUIRES_SAVE = "Prověrku je nutné nejprve uložit a potom připravit."
+INSPECTION_SCOPE_REQUIRED_MESSAGE = (
+    "Vyberte alespoň jednu oblast nebo podoblast, která obsahuje aktivní otázky."
+)
+INSPECTION_NOT_PREPARED_TAB_MESSAGE = (
+    "Prověrka ještě není připravena. "
+    "Nejprve použijte na záložce Spis funkci Připravit prověrku."
+)
+INSPECTION_COMPLETION_REQUIRES_PREPARATION = (
+    "Prověrku nelze dokončit. Nejprve použijte na záložce Spis funkci Připravit prověrku."
+)
+INSPECTION_PLAN_HINT = (
+    "Zaškrtněte oblasti a podoblasti zařazené do této prověrky. "
+    "Jednotlivé otázky se nevybírají."
+)
+INSPECTION_PLAN_LOCKED_HINT = "Plán je uzamčen. Další úpravy rozsahu nejsou možné."
 
 COMMISSION_RECORD_LEADER = "vedouci_komise"
 COMMISSION_RECORD_WORKPLACE = "zastupce_pracoviste"
@@ -119,6 +144,7 @@ COMMISSION_DUPLICATE_PERSON_MESSAGE = "Tato osoba je již v komisi zařazena."
 
 TAB_LABELS = (
     "Spis",
+    TAB_PLAN_PROVERKY,
     "Komise",
     TAB_KONTROLOVANE_OBLASTI,
     TAB_TEREN,

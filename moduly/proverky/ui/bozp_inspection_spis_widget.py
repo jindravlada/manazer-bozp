@@ -5,7 +5,9 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QFrame,
     QGroupBox,
+    QHBoxLayout,
     QLabel,
+    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -14,6 +16,8 @@ from core.widgets.nullable_date_edit import NullableDateEdit
 from core.widgets.workplace_selector import WorkplaceSelector
 from moduly.proverky.constants import (
     DEFAULT_INSPECTION_TYPE,
+    INSPECTION_PREPARE_BUTTON,
+    INSPECTION_PREPARED_LABEL,
     INSPECTION_TYPES,
     PLANNED_MONTH_NAMES,
     PLANNED_MONTH_NOT_SET_LABEL,
@@ -65,6 +69,18 @@ class BozpInspectionSpisWidget(QWidget):
         type_form = QFormLayout(type_group)
         type_form.addRow("Typ:", self.type_combo)
         layout.addWidget(type_group)
+
+        prepare_row = QHBoxLayout()
+        self.prepare_button = QPushButton(INSPECTION_PREPARE_BUTTON)
+        self.prepare_button.setAutoDefault(False)
+        self.prepare_button.setDefault(False)
+        self.prepared_label = QLabel(INSPECTION_PREPARED_LABEL)
+        self.prepared_label.setObjectName("InfoText")
+        self.prepared_label.setWordWrap(True)
+        self.prepared_label.setVisible(False)
+        prepare_row.addWidget(self.prepare_button)
+        prepare_row.addWidget(self.prepared_label, 1)
+        layout.addLayout(prepare_row)
 
         self.history_panel = QFrame()
         self.history_panel.setObjectName("ModulePanel")
@@ -180,6 +196,10 @@ class BozpInspectionSpisWidget(QWidget):
         self.workplace_selector.set_workplace(workplace_id, workplace_name or "")
 
         self._set_saved_history_placeholder()
+
+    def set_prepare_state(self, *, prepared: bool) -> None:
+        self.prepare_button.setVisible(not prepared)
+        self.prepared_label.setVisible(prepared)
 
     def get_data(self) -> dict:
         return {

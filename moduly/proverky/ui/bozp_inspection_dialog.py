@@ -23,7 +23,13 @@ from core.widgets.editor_dialog_controller import (
     confirm_unsaved_editor_close,
 )
 from moduly.proverky.constants import (
+    INSPECTION_COMPLETION_REQUIRES_PREPARATION,
+    INSPECTION_PREPARE_BUTTON,
+    INSPECTION_PREPARE_CONFIRM_MESSAGE,
+    INSPECTION_PREPARE_REQUIRES_SAVE,
+    INSPECTION_SCOPE_REQUIRED_MESSAGE,
     TAB_KONTROLOVANE_OBLASTI,
+    TAB_PLAN_PROVERKY,
     TAB_TEREN,
     VERIFICATION_TYPE_DOCUMENTATION,
 )
@@ -32,11 +38,17 @@ from moduly.proverky.sluzby.bozp_inspection_commission_service import (
 )
 from moduly.proverky.sluzby.bozp_inspection_service import bozp_inspection_service
 from moduly.proverky.sluzby.inspection_deferred_edits import InspectionDeferredEdits
+from moduly.proverky.sluzby.inspection_methodology_snapshot_service import (
+    inspection_methodology_snapshot_service,
+)
 from moduly.proverky.sluzby.inspection_scope_service import (
     InspectionScopeEditor,
+    InspectionScopeError,
+    count_scope,
     inspection_scope_service,
 )
 from moduly.proverky.ui.bozp_inspection_areas_widget import BozpInspectionAreasWidget
+from moduly.proverky.ui.bozp_inspection_plan_widget import BozpInspectionPlanWidget
 from moduly.proverky.ui.bozp_inspection_commission_widget import BozpInspectionCommissionWidget
 from moduly.proverky.ui.bozp_inspection_conclusion_widget import BozpInspectionConclusionWidget
 from moduly.proverky.ui.bozp_inspection_findings_widget import BozpInspectionFindingsWidget
@@ -78,7 +90,7 @@ class BozpInspectionDialog(QDialog):
         self._scope_editor = InspectionScopeEditor()
 
         self.setWindowTitle("Prověrka BOZP")
-        self.resize(860, 720)
+        self.resize(1040, 760)
 
         layout = QVBoxLayout(self)
 
@@ -86,6 +98,8 @@ class BozpInspectionDialog(QDialog):
         self.spis_widget = BozpInspectionSpisWidget()
         self.commission_widget = BozpInspectionCommissionWidget()
         self.tabs.addTab(self.spis_widget, "Spis")
+        self.plan_widget = BozpInspectionPlanWidget()
+        self.tabs.addTab(self.plan_widget, TAB_PLAN_PROVERKY)
         self.tabs.addTab(self.commission_widget, "Komise")
         self.areas_widget = BozpInspectionAreasWidget(
             verification_type=VERIFICATION_TYPE_DOCUMENTATION
@@ -104,8 +118,8 @@ class BozpInspectionDialog(QDialog):
         layout.addLayout(self._build_footer())
 
         inspection_id = inspection.id if inspection is not None else None
-        self.areas_widget.bind_scope(self._scope_editor)
-        self.terrain_widget.bind_scope(self._scope_editor)
+        self.plan_widget.bind_scope(self._scope_editor)
+        self.spis_widget.prepare_button.clicked.connect(self._prepare_inspection)
         self._wire_deferred_edits()
         self.set_inspection_id(inspection_id)
         self.areas_widget.set_on_finding_saved(self._on_finding_changed)
@@ -177,7 +191,10 @@ class BozpInspectionDialog(QDialog):
         return self.get_data() != self._baseline or self._deferred.has_changes()
 
     def set_inspection_id(self, inspection_id: int | None) -> None:
+        if inspection_id is not None:
+            inspection_scope_service.lock_if_needed(inspection_id)
         self._scope_editor.load(inspection_id)
+        self.plan_widget.set_inspection_id(inspection_id)
         self.areas_widget.set_inspection_id(inspection_id)
         self.terrain_widget.set_inspection_id(inspection_id)
         self.findings_widget.set_inspection_id(inspection_id)
@@ -189,6 +206,7 @@ class BozpInspectionDialog(QDialog):
         )
         self.areas_widget.set_notes_mode(notes_mode)
         self.terrain_widget.set_notes_mode(notes_mode)
+        self._refresh_prepare_controls()
 
     def _on_finding_changed(self) -> None:
         self._on_related_data_changed()
@@ -202,6 +220,7 @@ class BozpInspectionDialog(QDialog):
         self.terrain_widget.refresh_checklist_button()
 
     def _on_knowledge_changed(self) -> None:
+        self.plan_widget.reload()
         self.areas_widget.reload_knowledge()
         self.terrain_widget.reload_knowledge()
 
@@ -371,8 +390,67 @@ class BozpInspectionDialog(QDialog):
             return
         bozp_inspection_commission_service.save_members(inspection_id, members)
 
+    def _prepare_inspection(self) -> None:
+        if count_scope(self._scope_editor.scope).questions < 1:
+            QMessageBox.warning(self, INSPECTION_PREPARE_BUTTON, INSPECTION_SCOPE_REQUIRED_MESSAGE)
+            self.tabs.setCurrentWidget(self.plan_widget)
+            return
+        if self.inspection is None or getattr(self.inspection, "id", None) is None:
+            QMessageBox.information(
+                self,
+                INSPECTION_PREPARE_BUTTON,
+                INSPECTION_PREPARE_REQUIRES_SAVE,
+            )
+            self.tabs.setCurrentWidget(self.spis_widget)
+            return
+        if inspection_methodology_snapshot_service.has_snapshot(self.inspection.id):
+            self._refresh_prepare_controls()
+            return
+        if not self._confirm_prepare():
+            return
+        inspection_scope_service.save(self.inspection.id, self._scope_editor.scope)
+        try:
+            inspection_scope_service.prepare(self.inspection.id)
+        except InspectionScopeError as exc:
+            QMessageBox.warning(self, INSPECTION_PREPARE_BUTTON, str(exc))
+            return
+        if not inspection_methodology_snapshot_service.has_snapshot(self.inspection.id):
+            QMessageBox.warning(
+                self,
+                INSPECTION_PREPARE_BUTTON,
+                "Vybraný rozsah se nepodařilo uložit.",
+            )
+            return
+        self.set_inspection_id(self.inspection.id)
+
+    def _confirm_prepare(self) -> bool:
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle(INSPECTION_PREPARE_BUTTON)
+        box.setText(INSPECTION_PREPARE_CONFIRM_MESSAGE)
+        yes_btn = box.addButton("Ano", QMessageBox.ButtonRole.YesRole)
+        box.addButton("Ne", QMessageBox.ButtonRole.NoRole)
+        _exec_message_box(box)
+        return box.clickedButton() is yes_btn
+
+    def _refresh_prepare_controls(self) -> None:
+        prepared = (
+            self.inspection is not None
+            and getattr(self.inspection, "id", None) is not None
+            and inspection_methodology_snapshot_service.has_snapshot(self.inspection.id)
+        )
+        self.spis_widget.set_prepare_state(prepared=prepared)
+
     def _complete_inspection(self, *, finished_at) -> bool:
         if self.inspection is None:
+            return False
+        inspection_scope_service.lock_if_needed(self.inspection.id)
+        if not inspection_methodology_snapshot_service.has_snapshot(self.inspection.id):
+            QMessageBox.warning(
+                self,
+                "Dokončení prověrky",
+                INSPECTION_COMPLETION_REQUIRES_PREPARATION,
+            )
             return False
 
         valid, message = self.commission_widget.validate()

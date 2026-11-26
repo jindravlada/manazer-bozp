@@ -132,6 +132,9 @@ class ProverkySaveSectionWindowsTestCase(unittest.TestCase):
         )
         reloaded = bozp_inspection_service.get_by_id(inspection.id)
         assert reloaded is not None
+        from moduly.proverky.sluzby.inspection_scope_service import inspection_scope_service
+
+        inspection_scope_service.prepare(reloaded.id)
         return reloaded
 
     def _open_dialog(self, inspection: BozpInspection) -> BozpInspectionDialog:

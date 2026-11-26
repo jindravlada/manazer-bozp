@@ -1,7 +1,8 @@
 """Výběr oblastí a podoblastí prověrky před uzamčením snímku.
 
-Bez uloženého výběru jsou zařazené všechny aktivní oblasti. Po zahájení
-kontroly nebo po prvním uloženém výsledku se výběr uloží jako neměnný snímek.
+Bez uloženého výběru jsou zařazené všechny aktivní oblasti. Příprava prověrky
+uloží výběr jako neměnný snímek. Stejná pojistka platí po zahájení kontroly
+nebo po prvním uloženém výsledku. Existující snímek se nepřepisuje.
 """
 
 from __future__ import annotations
@@ -38,6 +39,17 @@ class InspectionScope:
             tuple(sorted(self.whole_area_ids)),
             tuple(sorted(self.section_keys)),
         )
+
+
+@dataclass(frozen=True)
+class ScopeSelectionCounts:
+    areas: int = 0
+    sections: int = 0
+    questions: int = 0
+
+
+class InspectionScopeError(ValueError):
+    """Výběr nelze uložit jako snímek prověrky."""
 
 
 class InspectionScopeEditor:
@@ -196,6 +208,28 @@ class InspectionScopeService:
             payload = inspection_methodology_snapshot_service.build_payload(inspection_id)
         return inspection_methodology_snapshot_service.save_if_absent(inspection_id, payload)
 
+    def prepare(self, inspection_id: int) -> bool:
+        """Uloží vybraný rozsah jako snímek. Hotový snímek nechá beze změny."""
+        from moduly.proverky.constants import INSPECTION_SCOPE_REQUIRED_MESSAGE
+        from moduly.proverky.sluzby.inspection_methodology_snapshot_service import (
+            inspection_methodology_snapshot_service,
+        )
+
+        inspection_id = int(inspection_id)
+        if inspection_methodology_snapshot_service.has_snapshot(inspection_id):
+            return False
+        scope = self.load(inspection_id)
+        if count_scope(scope).questions < 1:
+            raise InspectionScopeError(INSPECTION_SCOPE_REQUIRED_MESSAGE)
+        if scope.customized:
+            payload = inspection_methodology_snapshot_service.build_scoped_payload(
+                inspection_id,
+                scope,
+            )
+        else:
+            payload = inspection_methodology_snapshot_service.build_payload(inspection_id)
+        return inspection_methodology_snapshot_service.save_if_absent(inspection_id, payload)
+
     def filter_tree(
         self,
         roots: list[KnowledgeTreeNode],
@@ -287,6 +321,70 @@ def _active_sections(
         copied["sekce"] = nested
         chosen.append(copied)
     return chosen
+
+
+def count_scope(scope: InspectionScope) -> ScopeSelectionCounts:
+    """Počty aktivních oblastí, podoblastí a otázek v aktuálním výběru."""
+    from moduly.proverky.sluzby.proverky_knowledge_service import proverky_knowledge_service
+
+    return count_knowledge_tree(proverky_knowledge_service.get_knowledge_tree(), scope)
+
+
+def count_knowledge_tree(roots, scope: InspectionScope | None = None) -> ScopeSelectionCounts:
+    """Sečte otázky ve stromu. Bez výběru počítá celý předaný strom."""
+    selected = scope if scope is not None else InspectionScope()
+    areas = 0
+    sections = 0
+    questions = 0
+    for area in roots:
+        section_count, question_count = _count_section_nodes(
+            getattr(area, "children", ()),
+            getattr(area, "area_id", ""),
+            selected,
+        )
+        if question_count:
+            areas += 1
+            sections += section_count
+            questions += question_count
+    return ScopeSelectionCounts(areas, sections, questions)
+
+
+def format_scope_counts(counts: ScopeSelectionCounts) -> str:
+    return (
+        "Vybráno: "
+        f"{_czech_count(counts.areas, 'oblast', 'oblasti', 'oblastí')}, "
+        f"{_czech_count(counts.sections, 'podoblast', 'podoblasti', 'podoblastí')}, "
+        f"{_czech_count(counts.questions, 'kontrolní otázka', 'kontrolní otázky', 'kontrolních otázek')}"
+    )
+
+
+def _czech_count(count: int, one: str, few: str, many: str) -> str:
+    if count == 1:
+        word = one
+    elif 2 <= count <= 4:
+        word = few
+    else:
+        word = many
+    return f"{count} {word}"
+
+
+def _count_section_nodes(nodes, area_id: str, scope: InspectionScope) -> tuple[int, int]:
+    sections = 0
+    questions = 0
+    for node in nodes:
+        if scope.includes_section(area_id, node.node_id):
+            active = [
+                item
+                for item in (getattr(node, "section", None) or {}).get("kontrolni_body") or []
+                if isinstance(item, dict) and item.get("aktivni", True)
+            ]
+            if active:
+                sections += 1
+                questions += len(active)
+        child_sections, child_questions = _count_section_nodes(node.children, area_id, scope)
+        sections += child_sections
+        questions += child_questions
+    return sections, questions
 
 
 def _active_questions(section: dict) -> list[dict]:

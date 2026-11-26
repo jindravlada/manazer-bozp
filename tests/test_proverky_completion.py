@@ -101,8 +101,18 @@ class ProverkyCompletionTestCase(unittest.TestCase):
         return finding.id
 
     def _open_dialog(self, inspection):
+        from moduly.proverky.sluzby.inspection_methodology_snapshot_service import (
+            inspection_methodology_snapshot_service,
+        )
+        from moduly.proverky.sluzby.inspection_scope_service import inspection_scope_service
         from moduly.proverky.ui.bozp_inspection_dialog import BozpInspectionDialog
 
+        if (
+            inspection is not None
+            and getattr(inspection, "id", None)
+            and not inspection_methodology_snapshot_service.has_snapshot(inspection.id)
+        ):
+            inspection_scope_service.prepare(inspection.id)
         return BozpInspectionDialog(inspection=inspection)
 
     def test_dialog_last_tab_is_zaver(self) -> None:

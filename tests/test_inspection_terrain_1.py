@@ -279,6 +279,11 @@ class InspectionTerrain1TestCase(unittest.TestCase):
             dialog.terrain_widget.checklist_btn.text(),
             TERRAIN_CHECKLIST_BUTTON_LABEL,
         )
+        self.assertFalse(dialog.terrain_widget.checklist_btn.isEnabled())
+        from moduly.proverky.sluzby.inspection_scope_service import inspection_scope_service
+
+        self.assertTrue(inspection_scope_service.prepare(inspection.id))
+        dialog.set_inspection_id(inspection.id)
         self.assertTrue(dialog.terrain_widget.checklist_btn.isEnabled())
         labels = [dialog.tabs.tabText(i) for i in range(dialog.tabs.count())]
         self.assertIn(TAB_TEREN, labels)

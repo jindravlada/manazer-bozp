@@ -48,8 +48,13 @@ with patch.object(Path, "home", return_value=_TMP):
         KNOWLEDGE_NODE_SECTION,
         proverky_knowledge_service,
     )
-    from moduly.proverky.ui.bozp_inspection_areas_widget import SCOPE_EXCLUDED_TEXT
-    from moduly.proverky.ui.bozp_inspection_dialog import BozpInspectionDialog
+from moduly.proverky.constants import (
+    INSPECTION_NOT_PREPARED_TAB_MESSAGE,
+    INSPECTION_PLAN_HINT,
+    INSPECTION_PLAN_LOCKED_HINT,
+    TAB_PLAN_PROVERKY,
+)
+from moduly.proverky.ui.bozp_inspection_dialog import BozpInspectionDialog
 
 
 def _question_ids(areas: list[dict]) -> list[str]:
@@ -161,38 +166,40 @@ class ProverkyScopeSelectionTestCase(unittest.TestCase):
         catalog_before = catalog_path.read_bytes()
 
         dialog = BozpInspectionDialog(inspection=planned)
-        self.assertFalse(dialog.areas_widget.scope_hint.isHidden())
-        self.assertIn("otázky se nevybírají", dialog.areas_widget.scope_hint.text().casefold())
-        area_item = dialog.areas_widget.knowledge_tree.topLevelItem(0)
+        self.assertEqual(dialog.tabs.tabText(0), "Spis")
+        self.assertEqual(dialog.tabs.tabText(1), TAB_PLAN_PROVERKY)
+        self.assertEqual(dialog.tabs.tabText(2), "Komise")
+        self.assertFalse(dialog.spis_widget.prepare_button.isHidden())
+        self.assertEqual(dialog.plan_widget.hint_label.text(), INSPECTION_PLAN_HINT)
+        self.assertGreater(dialog.plan_widget.counts.questions, 0)
+        self.assertIn("otázky se nevybírají", dialog.plan_widget.hint_label.text().casefold())
+        area_item = dialog.plan_widget.knowledge_tree.topLevelItem(0)
         self.assertTrue(area_item.flags() & Qt.ItemFlag.ItemIsUserCheckable)
         self.assertEqual(area_item.checkState(0), Qt.CheckState.Checked)
+        self.assertFalse(dialog.areas_widget.knowledge_tree._scope_mode)
+        self.assertEqual(dialog.areas_widget.knowledge_tree.topLevelItemCount(), 0)
+        self.assertEqual(
+            dialog.areas_widget.area_description_label.text(),
+            INSPECTION_NOT_PREPARED_TAB_MESSAGE,
+        )
+        self.assertFalse(dialog.terrain_widget.checklist_btn.isEnabled())
         types = set()
 
         def walk(item) -> None:
-            node = dialog.areas_widget.knowledge_tree.node_for_item(item)
+            node = dialog.plan_widget.knowledge_tree.node_for_item(item)
             types.add(node.node_type)
             for index in range(item.childCount()):
                 walk(item.child(index))
 
-        for index in range(dialog.areas_widget.knowledge_tree.topLevelItemCount()):
-            walk(dialog.areas_widget.knowledge_tree.topLevelItem(index))
+        for index in range(dialog.plan_widget.knowledge_tree.topLevelItemCount()):
+            walk(dialog.plan_widget.knowledge_tree.topLevelItem(index))
         self.assertEqual(types, {KNOWLEDGE_NODE_AREA, KNOWLEDGE_NODE_SECTION})
 
-        dialog.areas_widget.knowledge_tree.select_node(area_node.area_id, section_node.node_id)
+        full_questions = dialog.plan_widget.counts.questions
         area_item.setCheckState(0, Qt.CheckState.Unchecked)
-        self.assertEqual(dialog.areas_widget.area_description_label.text(), SCOPE_EXCLUDED_TEXT)
-        self.assertEqual(
-            dialog.terrain_widget.knowledge_tree.topLevelItem(0).checkState(0),
-            Qt.CheckState.Unchecked,
-        )
-        self.assertNotIn(
-            question["id"],
-            {
-                point.control_point_id
-                for point in inspection_verification_service.list_control_points(planned.id)
-                if point.area_id == area_node.area_id
-            },
-        )
+        self.assertLess(dialog.plan_widget.counts.questions, full_questions)
+        self.assertEqual(dialog.areas_widget.knowledge_tree.topLevelItemCount(), 0)
+        self.assertFalse(inspection_methodology_snapshot_service.has_snapshot(planned.id))
         self.assertIn(
             question["id"],
             {
@@ -206,31 +213,27 @@ class ProverkyScopeSelectionTestCase(unittest.TestCase):
             inspection=bozp_inspection_service.get_by_id(planned.id)
         )
         self.assertEqual(
-            reopened.areas_widget.knowledge_tree.topLevelItem(0).checkState(0),
+            reopened.plan_widget.knowledge_tree.topLevelItem(0).checkState(0),
             Qt.CheckState.Unchecked,
         )
-        section_item = reopened.areas_widget.knowledge_tree.topLevelItem(0).child(0)
+        section_item = reopened.plan_widget.knowledge_tree.topLevelItem(0).child(0)
         section_item.setCheckState(0, Qt.CheckState.Checked)
         self.assertEqual(
-            reopened.areas_widget.knowledge_tree.topLevelItem(0).checkState(0),
+            reopened.plan_widget.knowledge_tree.topLevelItem(0).checkState(0),
             Qt.CheckState.PartiallyChecked,
         )
-        visible = {
-            point.control_point_id
-            for point in inspection_verification_service.list_control_points(planned.id)
-            if point.area_id == area_node.area_id and point.section_id == section_node.node_id
-        }
-        self.assertIn(question["id"], visible)
-        hidden = {
-            point.section_id
-            for point in inspection_verification_service.list_control_points(planned.id)
-            if point.area_id == area_node.area_id and point.section_id != section_node.node_id
-        }
-        self.assertEqual(hidden, set())
+        self.assertGreater(reopened.plan_widget.counts.questions, 0)
+        self.assertFalse(inspection_methodology_snapshot_service.has_snapshot(planned.id))
+
+        with patch.object(BozpInspectionDialog, "_confirm_prepare", return_value=False):
+            reopened.spis_widget.prepare_button.click()
+        self.assertFalse(inspection_methodology_snapshot_service.has_snapshot(planned.id))
+        self.assertTrue(reopened.plan_widget.knowledge_tree._scope_mode)
 
         self.assertEqual(catalog_path.read_bytes(), catalog_before)
-        bozp_inspection_service.update_inspection(planned.id, started_at=date(2026, 5, 1))
-        self.assertTrue(inspection_scope_service_lock(planned.id))
+        with patch.object(BozpInspectionDialog, "_confirm_prepare", return_value=True):
+            reopened.spis_widget.prepare_button.click()
+        self.assertTrue(inspection_methodology_snapshot_service.has_snapshot(planned.id))
         self._rename_question(catalog_path, area_node.area_id, section_node.node_id, question["id"])
         frozen = inspection_verification_service.list_control_points(planned.id)
         frozen_question = next(
@@ -263,8 +266,15 @@ class ProverkyScopeSelectionTestCase(unittest.TestCase):
             inspection_scope_service_save_rejected(planned.id)
         )
         locked = BozpInspectionDialog(inspection=bozp_inspection_service.get_by_id(planned.id))
-        self.assertTrue(locked.areas_widget.scope_hint.isHidden())
+        self.assertTrue(locked.spis_widget.prepare_button.isHidden())
+        self.assertFalse(locked.spis_widget.prepared_label.isHidden())
+        self.assertEqual(locked.plan_widget.hint_label.text(), INSPECTION_PLAN_LOCKED_HINT)
+        self.assertFalse(locked.plan_widget.knowledge_tree._scope_mode)
         self.assertFalse(locked.areas_widget.knowledge_tree._scope_mode)
+        self.assertNotEqual(
+            locked.areas_widget.area_description_label.text(),
+            INSPECTION_NOT_PREPARED_TAB_MESSAGE,
+        )
         locked_sections = set()
 
         def collect(item) -> None:
@@ -288,6 +298,40 @@ class ProverkyScopeSelectionTestCase(unittest.TestCase):
             finished_before,
         )
 
+    def test_prepare_rejects_empty_scope_and_keeps_plan_editable(self) -> None:
+        planned = bozp_inspection_service.create_inspection(title="Prázdný plán")
+        dialog = BozpInspectionDialog(inspection=planned)
+        tree = dialog.plan_widget.knowledge_tree
+        for index in range(tree.topLevelItemCount()):
+            tree.topLevelItem(index).setCheckState(0, Qt.CheckState.Unchecked)
+        self.assertEqual(dialog.plan_widget.counts.questions, 0)
+        with patch("moduly.proverky.ui.bozp_inspection_dialog.QMessageBox.warning") as warning:
+            dialog.spis_widget.prepare_button.click()
+        warning.assert_called_once()
+        self.assertFalse(inspection_methodology_snapshot_service.has_snapshot(planned.id))
+        self.assertTrue(dialog.plan_widget.knowledge_tree._scope_mode)
+        self.assertEqual(dialog.areas_widget.knowledge_tree.topLevelItemCount(), 0)
+
+    def test_started_inspection_locks_scope_without_overwriting_snapshot(self) -> None:
+        started = bozp_inspection_service.create_inspection(
+            title="Rozpracovaná",
+            started_at=date(2026, 6, 1),
+        )
+        dialog = BozpInspectionDialog(inspection=started)
+        self.assertTrue(inspection_methodology_snapshot_service.has_snapshot(started.id))
+        self.assertFalse(dialog.plan_widget.knowledge_tree._scope_mode)
+        self.assertGreater(dialog.areas_widget.knowledge_tree.topLevelItemCount(), 0)
+        payload = inspection_methodology_snapshot_service.repository.get_for_inspection(
+            started.id
+        ).payload_json
+        self.assertFalse(inspection_scope_service_prepare(started.id))
+        self.assertEqual(
+            inspection_methodology_snapshot_service.repository.get_for_inspection(
+                started.id
+            ).payload_json,
+            payload,
+        )
+
     def _rename_question(self, path: Path, area_id: str, section_id: str, question_id: str) -> None:
         payload = json.loads(path.read_text(encoding="utf-8"))
 
@@ -301,6 +345,12 @@ class ProverkyScopeSelectionTestCase(unittest.TestCase):
 
         walk(payload.get("sekce") or [])
         path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def inspection_scope_service_prepare(inspection_id: int) -> bool:
+    from moduly.proverky.sluzby.inspection_scope_service import inspection_scope_service
+
+    return inspection_scope_service.prepare(inspection_id)
 
 
 def inspection_scope_service_lock(inspection_id: int) -> bool:
