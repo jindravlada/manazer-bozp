@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QCloseEvent
@@ -10,6 +11,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QFileDialog,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -55,7 +57,12 @@ from moduly.proverky.sluzby.proverky_methodology_questions_export import (
     build_proverky_methodology_questions_document_from_editor,
 )
 from moduly.proverky.ui.bozp_knowledge_tree_widget import BozpKnowledgeTreeWidget
+from moduly.proverky.sluzby.proverky_question_import_service import (
+    apply_question_import,
+    preview_question_import,
+)
 from moduly.proverky.ui.proverky_knowledge_area_panel import ProverkyKnowledgeAreaPanel
+from moduly.proverky.ui.proverky_question_import_dialog import ProverkyQuestionImportDialog
 from moduly.proverky.ui.proverky_knowledge_section_edit_dialog import (
     ProverkyKnowledgeSectionEditDialog,
 )
@@ -126,8 +133,14 @@ class ProverkyKnowledgeEditorDialog(QDialog):
         self._move_down_btn.clicked.connect(lambda: self._move_current(1))
         order_row.addWidget(self._move_up_btn)
         order_row.addWidget(self._move_down_btn)
+        import_row = QHBoxLayout()
+        self._import_btn = QPushButton("Import otázek")
+        self._import_btn.clicked.connect(self._import_questions)
+        import_row.addWidget(self._import_btn)
+        import_row.addStretch(1)
         tree_layout.addLayout(structure_row)
         tree_layout.addLayout(order_row)
+        tree_layout.addLayout(import_row)
         tree_layout.addWidget(self.knowledge_tree, 1)
         tree_panel.setMinimumWidth(AREA_PANEL_LEFT_WIDTH)
         tree_panel.setMaximumWidth(340)
@@ -479,6 +492,41 @@ class ProverkyKnowledgeEditorDialog(QDialog):
         if not self._has_unsaved_changes():
             return True
         return self._save_all_pending()
+
+    def _import_questions(self) -> None:
+        if not self._prepare_structure_change():
+            return
+        path, _selected = QFileDialog.getOpenFileName(
+            self,
+            "Import otázek",
+            "",
+            "CSV nebo JSON (*.csv *.json);;CSV (*.csv);;JSON (*.json)",
+        )
+        if not path:
+            return
+        try:
+            text = Path(path).read_text(encoding="utf-8-sig")
+        except OSError:
+            QMessageBox.warning(self, self.windowTitle(), "Soubor s otázkami nejde načíst.")
+            return
+        preview = preview_question_import(text, Path(path).suffix)
+        dialog = ProverkyQuestionImportDialog(preview, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted or not preview.can_import:
+            return
+        imported, errors = apply_question_import(preview, create_missing=True)
+        if errors or imported < 1:
+            QMessageBox.warning(
+                self,
+                self.windowTitle(),
+                "\n".join(errors) or "Import neproběhl.",
+            )
+            return
+        self._reload_current_tree()
+        QMessageBox.information(
+            self,
+            self.windowTitle(),
+            f"Importováno nových otázek: {imported}. Existující otázky zůstaly beze změny.",
+        )
 
     def _create_area(self) -> None:
         if not self._prepare_structure_change():

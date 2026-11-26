@@ -941,6 +941,42 @@ class ProverkyKnowledgeService:
             return False
         return True
 
+    def commit_catalog_batch(
+        self,
+        *,
+        updated_documents: list[tuple[InspectionAreaDefinition, dict]],
+        new_files: list[tuple[Path, dict]],
+        areas_index: dict | None,
+    ) -> bool:
+        """Zapíše dávku katalogu. Při chybě vrátí soubory do původního stavu."""
+        index_path = self._areas_catalog_path()
+        index_backup = index_path.read_bytes() if areas_index is not None else None
+        created: list[Path] = []
+        backups: list[tuple[Path, bytes]] = []
+        try:
+            for path, payload in new_files:
+                if path.exists() or not self._write_json_atomic(path, payload):
+                    raise OSError
+                created.append(path)
+            for area, knowledge in updated_documents:
+                path = self.resolve_knowledge_path(area.soubor_znalosti)
+                if path is None or not path.is_file():
+                    raise OSError
+                backups.append((path, path.read_bytes()))
+                if not self._write_json_atomic(path, knowledge):
+                    raise OSError
+            if areas_index is not None and not self._write_json_atomic(index_path, areas_index):
+                raise OSError
+        except OSError:
+            for path, content in backups:
+                path.write_bytes(content)
+            if index_backup is not None:
+                index_path.write_bytes(index_backup)
+            for path in created:
+                path.unlink(missing_ok=True)
+            return False
+        return True
+
     def generate_item_id(self, nazev: str, existing_ids: set[str]) -> str:
         base = self._slugify(nazev) or "polozka"
         candidate = base
