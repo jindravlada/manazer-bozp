@@ -70,8 +70,13 @@ class _HomeMixin(unittest.TestCase):
         cls._home.start()
         importlib.reload(storage_module)
         storage_module.storage_service.ensure_structure()
+        importlib.reload(attachment_module)
         importlib.reload(session_module)
         session_module.reconfigure_database_engine(force=True)
+        global storage_service, attachment_service, AttachmentService
+        storage_service = storage_module.storage_service
+        attachment_service = attachment_module.attachment_service
+        AttachmentService = attachment_module.AttachmentService
 
     @classmethod
     def tearDownClass(cls) -> None:

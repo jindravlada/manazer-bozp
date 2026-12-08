@@ -15,7 +15,9 @@ from core.services.storage_service import (
     ensure_private_workspace_root,
 )
 
-_TEST_ROOT = Path(__file__).resolve().parents[1] / ".test-tmp" / "sec-hardening-data-4"
+from tests.writable_temp import writable_test_directory
+
+_TEST_ROOT = writable_test_directory("sec-hardening-data-4")
 
 
 def _mode(path: Path) -> int:

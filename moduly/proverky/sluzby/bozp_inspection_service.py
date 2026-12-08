@@ -17,6 +17,7 @@ from core.shared.sluzby.finding_service import finding_service
 from core.shared.sluzby.control_result_service import control_result_service
 from moduly.proverky.constants import (
     DEFAULT_INSPECTION_TYPE,
+    INSPECTION_EXPECTED_END_BEFORE_START_MESSAGE,
     INSPECTION_INVALID_DATE_ORDER_MESSAGE,
     INSPECTION_SPIS_STATUSES,
     INSPECTION_STATUS_DOKONCENO,
@@ -106,6 +107,7 @@ class BozpInspectionService:
             "inspection_date": inspection.inspection_date,
             "started_at": inspection.started_at,
             "finished_at": inspection.finished_at,
+            "expected_end_date": inspection.expected_end_date,
             "inspection_type": inspection.inspection_type,
             "workplace_id": inspection.workplace_id,
             "workplace_name": inspection.workplace_name,
@@ -298,7 +300,9 @@ class BozpInspectionService:
 
         started_at = data.get("started_at")
         finished_at = data.get("finished_at")
+        expected_end_date = data.get("expected_end_date")
         self.validate_date_order(started_at, finished_at)
+        self.validate_expected_end(started_at, expected_end_date)
         status = self.derive_status(started_at, finished_at)
         if status not in INSPECTION_SPIS_STATUSES:
             raise ValueError(f"Neplatný stav prověrky: {status}")
@@ -309,6 +313,7 @@ class BozpInspectionService:
             "inspection_date": data.get("inspection_date"),
             "started_at": started_at,
             "finished_at": finished_at,
+            "expected_end_date": expected_end_date,
             "status": status,
             "inspection_type": inspection_type,
             "workplace_id": data.get("workplace_id"),
@@ -330,6 +335,16 @@ class BozpInspectionService:
             return
         if finished_at < started_at:
             raise ValueError(INSPECTION_INVALID_DATE_ORDER_MESSAGE)
+
+    @staticmethod
+    def validate_expected_end(
+        started_at: date | None,
+        expected_end_date: date | None,
+    ) -> None:
+        if started_at is None or expected_end_date is None:
+            return
+        if expected_end_date < started_at:
+            raise ValueError(INSPECTION_EXPECTED_END_BEFORE_START_MESSAGE)
 
     def allocate_number_for_year(self, year: int) -> str:
         """Další volné číslo `{pořadí}/{rok}` podle maxima v daném roce."""

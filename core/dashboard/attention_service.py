@@ -46,8 +46,14 @@ from core.dashboard.state_supervision_attention import (
 )
 from core.shared.task_source_display import task_source_short_labels
 from core.shared.working_days import first_working_day
-from moduly.agenda.constants import ITEM_TYPE_AUDIT_PLAN, PRIORITY_CRITICAL, TYPE_LABEL_PLAN
+from moduly.agenda.constants import (
+    ITEM_TYPE_AUDIT_PLAN,
+    ITEM_TYPE_INSPECTION_PLAN,
+    PRIORITY_CRITICAL,
+    TYPE_LABEL_PLAN,
+)
 from moduly.audity.constants import AUDIT_STATUS_PLANOVANO
+from moduly.proverky.constants import INSPECTION_STATUS_PLANOVANO
 from moduly.audity.sluzby.audit_service import audit_service
 from moduly.proverky.sluzby.bozp_inspection_service import bozp_inspection_service
 from moduly.rocni_plan.constants import (
@@ -182,6 +188,7 @@ def _is_planned_audit_record(audit) -> bool:
 
 
 def _attention_item_is_planned_audit(item: AttentionItem) -> bool:
+    """Nezahájený plán auditu i prověrky. Do souhrnu Po termínu nepatří."""
     return bool((item.open_metadata or {}).get("planned"))
 
 
@@ -256,6 +263,97 @@ def planned_audit_reminder_items(*, today: date | None = None) -> list[Attention
     return reminders
 
 
+def planned_inspection_display_name(inspection) -> str:
+    """Název plánu z pracoviště. Číslo spisu je jen náhrada, když pracoviště chybí."""
+    place = (getattr(inspection, "workplace_name", None) or "").strip()
+    if place:
+        return f"Prověrka {place}"
+    number = (getattr(inspection, "number", None) or "").strip()
+    if not number:
+        year = getattr(inspection, "year", None) or date.today().year
+        number = f"{int(inspection.id)}/{int(year)}"
+    return f"Prověrka č. {number}"
+
+
+def _is_planned_inspection_record(inspection) -> bool:
+    return (
+        getattr(inspection, "inspection_date", None) is not None
+        and getattr(inspection, "started_at", None) is None
+        and getattr(inspection, "finished_at", None) is None
+    )
+
+
+def planned_inspection_attention_items() -> list[AttentionItem]:
+    """Plánované prověrky přímo ze spisu. Bez úkolu, události i bez zápisu do databáze.
+
+    Interní typ zůstává inspection, aby stávající navigace otevřela spis.
+    Viditelný typ je Plán. Příznak planned vynechá položku ze souhrnu Po termínu.
+    """
+    items: list[AttentionItem] = []
+    for inspection in bozp_inspection_service.get_all():
+        if not _is_planned_inspection_record(inspection):
+            continue
+        due = inspection.inspection_date
+        title = planned_inspection_display_name(inspection)
+        source_id = int(inspection.id)
+        items.append(
+            AttentionItem(
+                item_type=ITEM_TYPE_INSPECTION,
+                source_type=ITEM_TYPE_INSPECTION,
+                source_id=source_id,
+                title=title,
+                date=due,
+                subtitle=SOURCE_LABEL_INSPECTION,
+                status=INSPECTION_STATUS_PLANOVANO,
+                priority="",
+                open_metadata={
+                    "source_type": ITEM_TYPE_INSPECTION,
+                    "source_id": source_id,
+                    "planned": True,
+                },
+                sort_key=build_sort_key(
+                    due,
+                    item_type=ITEM_TYPE_INSPECTION_PLAN,
+                    title=title,
+                    source_id=source_id,
+                ),
+                type_label_override=TYPE_LABEL_PLAN,
+            )
+        )
+    return items
+
+
+def planned_inspection_reminder_items(*, today: date | None = None) -> list[AttentionItem]:
+    """Prošlá nezahájená plánovaná prověrka. Jen pro Připomínky, ne pro Nadcházející."""
+    today = today or date.today()
+    reminders: list[AttentionItem] = []
+    for item in planned_inspection_attention_items():
+        due = item.due_date
+        if due is None or due >= today:
+            continue
+        title = f"Nezahájená plánovaná prověrka – {item.title}"
+        reminders.append(
+            AttentionItem(
+                item_type=ITEM_TYPE_INSPECTION,
+                source_type=ITEM_TYPE_INSPECTION,
+                source_id=item.source_id,
+                title=title,
+                date=due,
+                subtitle=SOURCE_LABEL_INSPECTION,
+                status=item.status,
+                priority="",
+                open_metadata=dict(item.open_metadata or {}),
+                sort_key=build_sort_key(
+                    due,
+                    item_type=ITEM_TYPE_INSPECTION_PLAN,
+                    title=title,
+                    source_id=item.source_id,
+                ),
+            )
+        )
+    return reminders
+
+
 def audit_title(audit) -> str:
     place = (audit.workplace_name or "").strip()
     if place:
@@ -316,7 +414,7 @@ def inspection_title(inspection) -> str:
 def _from_inspections(_today: date) -> list[AttentionItem]:
     items: list[AttentionItem] = []
     for inspection in bozp_inspection_service.get_all():
-        due_date = inspection.started_at
+        due_date = inspection.expected_end_date or inspection.started_at
         if due_date is None:
             continue
         if inspection.finished_at is not None:
@@ -1071,7 +1169,8 @@ def get_attention_items(*, today: date | None = None) -> list[AttentionItem]:
     """Vrátí položky pro Nadcházející včetně upozornění na měsíc Ročního plánu.
 
     Automaticky vypočítané periodické termíny sem nepatří. Skutečné úkoly
-    a události ano. Plánovaný audit sem patří, jeho prošlá připomínka ne.
+    a události ano. Plánovaný audit a plánovaná prověrka sem patří,
+    jejich prošlá připomínka ne.
     Externí Neshody/PKZ sem nepatří — jen dny programu auditu
     a úkoly Agendy. Připomínky findings berou get_external_finding_reminder_items.
     """
@@ -1093,6 +1192,7 @@ def get_attention_items(*, today: date | None = None) -> list[AttentionItem]:
         + _from_accident_signed_records(today)
         + _from_accident_updated_record_distribution(today)
         + planned_audit_attention_items()
+        + planned_inspection_attention_items()
     )
     items.sort(key=default_attention_sort_key)
     return items

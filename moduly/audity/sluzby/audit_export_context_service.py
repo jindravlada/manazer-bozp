@@ -19,13 +19,14 @@ from core.export.odt_engine import OdtParagraph, OdtRichContent
 from core.shared.constants import (
     CONTROL_RESULT_NEKONTROLOVANO,
     CONTROL_RESULT_NELZE_POSOUDIT,
+    CONTROL_RESULT_NEVZTAHUJE_SE,
     CONTROL_RESULT_NEVYHOVUJE,
     CONTROL_RESULT_VYHOVUJE,
     CONTROL_RESULT_VYHOVUJE_S_DOPORUCENIM,
     ENTITY_AUDITY,
     FINDING_TYPE_PRILEZITOST,
 )
-from core.shared.control_result_display import control_result_label, protocol_evaluation_results
+from core.shared.control_result_display import control_result_label
 from core.shared.finding_display import finding_status_label, finding_type_label
 from core.shared.section_summary import uses_section_summary_notes_mode
 from core.shared.sluzby.control_activity_statistics_service import (
@@ -37,10 +38,19 @@ from core.shared.sluzby.control_report_attention import (
     map_task_titles_by_finding_id,
 )
 from core.shared.sluzby.control_report_findings_summary import (
+    AUDIT_FINDING_OVERVIEW_LABELS,
+    count_recorded_recommendations,
     format_audit_evidence_sentence,
+    format_finding_areas_sentence,
     format_findings_overview_lines,
+    format_recorded_recommendations_sentence,
 )
-from core.shared.sluzby.control_report_language import FINDINGS_OVERVIEW_EMPTY_SENTENCE
+from core.shared.sluzby.control_report_language import (
+    FINDINGS_OVERVIEW_EMPTY_SENTENCE,
+    OVERALL_NOT_ASSESSABLE_SENTENCE,
+    compose_overall_assessment,
+    format_overall_outcome_sentence,
+)
 from core.shared.sluzby.control_report_overview import (
     format_result_overview_rating_lines,
 )
@@ -68,6 +78,9 @@ from moduly.audity.constants import (
     EXTRAORDINARY_EXPORT_SECTION_TITLE,
     PLANNED_MONTH_NAMES,
     PLANNED_MONTH_NOT_SET_LABEL,
+    PROCESS_TERM_CRITERION,
+    PROCESS_TERM_PROCESS,
+    PROCESS_TERM_QUESTION,
 )
 from moduly.audity.modely.audit import Audit
 from moduly.audity.repository.audit_program_repository import AuditProgramRepository
@@ -172,14 +185,16 @@ _ASSERTION_RESULT_EMOJI = {
     CONTROL_RESULT_NEVYHOVUJE: "🔴",
     CONTROL_RESULT_NELZE_POSOUDIT: "⚪",
     CONTROL_RESULT_NEKONTROLOVANO: "○",
+    CONTROL_RESULT_NEVZTAHUJE_SE: "–",
 }
 
 _ASSERTION_RESULT_WORDS = {
     CONTROL_RESULT_VYHOVUJE: "Vyhovuje",
     CONTROL_RESULT_VYHOVUJE_S_DOPORUCENIM: "Vyhovuje s doporučením",
     CONTROL_RESULT_NEVYHOVUJE: "Nevyhovuje",
-    CONTROL_RESULT_NELZE_POSOUDIT: "Není relevantní",
+    CONTROL_RESULT_NELZE_POSOUDIT: "Nelze posoudit",
     CONTROL_RESULT_NEKONTROLOVANO: "Nekontrolováno",
+    CONTROL_RESULT_NEVZTAHUJE_SE: "Nevztahuje se",
 }
 
 
@@ -760,6 +775,7 @@ class AuditExportContext:
         partial = 0
         fail = 0
         na = 0
+        not_applicable = 0
         for row in results:
             if row.result == CONTROL_RESULT_NEKONTROLOVANO:
                 continue
@@ -772,13 +788,16 @@ class AuditExportContext:
                 fail += 1
             elif row.result == CONTROL_RESULT_NELZE_POSOUDIT:
                 na += 1
+            elif row.result == CONTROL_RESULT_NEVZTAHUJE_SE:
+                not_applicable += 1
         return "\n".join(
             [
                 f"Celkem auditních tvrzení: {total}",
-                f"🟢 Splněno: {ok}",
-                f"🟡 Částečně splněno: {partial}",
-                f"🔴 Nesplněno: {fail}",
-                f"⚪ Není relevantní: {na}",
+                f"🟢 Vyhovuje: {ok}",
+                f"🟡 Vyhovuje s doporučením: {partial}",
+                f"🔴 Nevyhovuje: {fail}",
+                f"⚪ Nelze posoudit: {na}",
+                f"Nevztahuje se: {not_applicable}",
             ]
         )
 
@@ -799,33 +818,36 @@ class AuditExportContext:
             return "🔴 Nevyhovující"
         if stats.ratings_vyhovuje_s_doporucenim:
             return "🟡 Vyhovuje s výhradami"
+        if stats.not_assessable():
+            return "Nelze hodnotit"
         return "🟢 Vyhovující"
 
     def overall_assessment_text(self) -> str:
         stats = self._activity_statistics()
-        if stats.ratings_nevyhovuje:
-            first_sentence = "Systém řízení vykazuje neshody vyžadující nápravu."
-        elif stats.ratings_vyhovuje_s_doporucenim:
-            first_sentence = "Systém řízení je funkční s doporučeními ke zlepšení."
-        else:
-            first_sentence = "Systém řízení plní požadavky bez závažných výhrad."
-
-        second_sentence = format_audit_evidence_sentence(
-            self._export_findings(),
-            AUDIT_FINDING_REPORT_TYPE_ORDER,
+        outcome = format_overall_outcome_sentence(
+            domain="audit",
+            ratings_nevyhovuje=stats.ratings_nevyhovuje,
+            ratings_vyhovuje=stats.ratings_vyhovuje,
+            ratings_vyhovuje_s_doporucenim=stats.ratings_vyhovuje_s_doporucenim,
+            ratings_nehodnoceno=stats.ratings_nehodnoceno,
+            ratings_nelze_posoudit=stats.ratings_netyka_se,
+            not_assessable=stats.not_assessable(),
         )
-        second_sentence += " "
-
-        if stats.ratings_nevyhovuje >= 3:
-            second_sentence += "Bylo prokázáno systémové selhání v některých oblastech."
-        else:
-            second_sentence += "Audit neprokázal systémové selhání."
-        task_sentence = format_linked_tasks_assessment_sentence(
-            self._linked_tasks_summary()
+        if outcome == OVERALL_NOT_ASSESSABLE_SENTENCE:
+            return outcome
+        findings = self._export_findings()
+        return compose_overall_assessment(
+            outcome,
+            format_audit_evidence_sentence(
+                findings,
+                AUDIT_FINDING_REPORT_TYPE_ORDER,
+            ),
+            format_finding_areas_sentence(findings),
+            format_recorded_recommendations_sentence(
+                count_recorded_recommendations(findings)
+            ),
+            format_linked_tasks_assessment_sentence(self._linked_tasks_summary()),
         )
-        if task_sentence:
-            second_sentence = f"{second_sentence} {task_sentence}"
-        return f"{first_sentence}\n{second_sentence}"
 
     def strengths_text(self) -> str:
         """Zpětná kompatibilita — plain text se ✔; prázdné → prázdný řetězec."""
@@ -887,7 +909,7 @@ class AuditExportContext:
             f"Auditovaný systém: {self.audited_system_label()}",
             f"Plánované datum: {_fmt_date(self.audit.audit_date) or '—'}",
             f"Počet auditních tvrzení: {stats.control_points_checked}",
-            f"Počet neshod: {stats.ratings_nevyhovuje}",
+            f"Počet nevyhovujících auditních tvrzení: {stats.ratings_nevyhovuje}",
             f"Počet doporučení: {stats.ratings_vyhovuje_s_doporucenim}",
             "",
             "Stručné doporučení auditora:",
@@ -907,6 +929,7 @@ class AuditExportContext:
             format_findings_overview_lines(
                 self._export_findings(),
                 AUDIT_FINDING_REPORT_TYPE_ORDER,
+                AUDIT_FINDING_OVERVIEW_LABELS,
             )
         )
         lines.extend(
@@ -938,51 +961,84 @@ class AuditExportContext:
             blocks.append(union_block)
         return "\n\n".join(blocks)
 
-    def evaluation_lines(self) -> list[str]:
-        results = control_result_service.get_for_entity(ENTITY_AUDITY, self.audit_id)
-        if not results:
-            return []
+    def _control_result_by_point_id(self) -> dict[str, str]:
+        cached = getattr(self, "_control_result_by_point_id_cache", None)
+        if cached is not None:
+            return cached
+        mapping: dict[str, str] = {}
+        for row in self._control_point_results():
+            point_id = _text(getattr(row, "source_control_point_id", ""))
+            if point_id and point_id not in mapping:
+                mapping[point_id] = str(getattr(row, "result", "") or "")
+        object.__setattr__(self, "_control_result_by_point_id_cache", mapping)
+        return mapping
 
-        included_results = protocol_evaluation_results()
+    def _finding_result_label(self, finding) -> str:
+        """Barevný výsledek navázaného tvrzení. Bez vazby prázdný."""
+        point_id = _text(getattr(finding, "source_control_point_id", ""))
+        if not point_id:
+            return ""
+        result = self._control_result_by_point_id().get(point_id, "")
+        if not result:
+            return ""
+        return control_result_label(result)
+
+    def _recorded_finding_blocks(self, *, include_follow_up: bool) -> list[str]:
+        """Evidovaná zjištění. Druh je výhradně finding_type, ne výsledek tvrzení."""
+        findings = self._export_findings()
+        if not findings:
+            return []
         lines: list[str] = []
-        for index, row in enumerate(
-            sorted(
-                (
-                    item
-                    for item in results
-                    if item.result in included_results
-                ),
-                key=lambda item: (
-                    item.source_area_label,
-                    item.source_section_label,
-                    item.source_control_point_label,
-                    item.id,
-                ),
-            ),
-            start=1,
-        ):
+        for index, finding in enumerate(findings, start=1):
             fields = [
-                ("Proces", row.source_area_label),
-                ("Kritérium", row.source_section_label),
-                ("Tvrzení", row.source_control_point_label),
+                (PROCESS_TERM_PROCESS, finding.source_area_label),
+                (PROCESS_TERM_CRITERION, finding.source_section_label),
+                (PROCESS_TERM_QUESTION, finding.source_control_point_label),
+                ("Výsledek auditního tvrzení", self._finding_result_label(finding)),
+                ("Popis", finding.description),
             ]
-            if not self._uses_section_summary_notes():
-                fields.append(("Poznámka", row.note))
+            if include_follow_up:
+                fields.extend(
+                    [
+                        ("Doporučení", finding.recommended_action),
+                        ("Termín", _fmt_date(finding.due_date)),
+                        ("Odpovědná osoba", finding.responsible_person_name),
+                        (
+                            "Stav",
+                            finding_status_label(finding.status)
+                            if _text(finding.status)
+                            else "",
+                        ),
+                    ]
+                )
             lines.append(
                 _format_labeled_block(
                     index,
-                    control_result_label(row.result),
+                    finding_type_label(finding.finding_type),
                     fields,
                 )
             )
         return lines
 
-    def evaluation_text(self) -> str:
-        lines = self.evaluation_lines()
+    def findings_overview_lines(self) -> list[str]:
+        """Podrobný přehled evidovaných zjištění.
+
+        Protokol uvádí klasifikaci a popis. Podrobná zpráva v téže kapitole
+        uvádí i doporučení, termín, odpovědnou osobu a stav.
+        """
+        return self._recorded_finding_blocks(
+            include_follow_up=bool(self.config.detailed_assertions_appendix),
+        )
+
+    def findings_overview_text(self) -> str:
+        lines = self.findings_overview_lines()
         return _join_blocks(lines) if lines else FINDINGS_OVERVIEW_EMPTY_SENTENCE
 
+    def evaluation_text(self) -> str:
+        return self.findings_overview_text()
+
     def significant_findings_text(self) -> str:
-        return self.evaluation_text()
+        return self.findings_overview_text()
 
     def _control_point_results(self):
         cached = getattr(self, "_control_point_results_cache", None)
@@ -1047,28 +1103,7 @@ class AuditExportContext:
         return items
 
     def findings_lines(self) -> list[str]:
-        findings = self._export_findings()
-        if not findings:
-            return []
-
-        lines: list[str] = []
-        for index, finding in enumerate(findings, start=1):
-            lines.append(
-                _format_labeled_block(
-                    index,
-                    finding_type_label(finding.finding_type),
-                    [
-                        ("Proces", finding.source_area_label),
-                        ("Kritérium", finding.source_section_label),
-                        ("Popis", finding.description),
-                        ("Doporučení", finding.recommended_action),
-                        ("Termín", _fmt_date(finding.due_date)),
-                        ("Odpovědná osoba", finding.responsible_person_name),
-                        ("Stav", finding_status_label(finding.status)),
-                    ],
-                )
-            )
-        return lines
+        return self._recorded_finding_blocks(include_follow_up=True)
 
     def findings_text(self) -> str:
         lines = self.findings_lines()
@@ -1119,7 +1154,9 @@ class AuditExportContext:
 
         evaluation_parts: list[str] = []
         if stats.ratings_nevyhovuje:
-            evaluation_parts.append(f"{stats.ratings_nevyhovuje} neshod")
+            evaluation_parts.append(
+                f"{stats.ratings_nevyhovuje} nevyhovujících auditních tvrzení"
+            )
         if stats.ratings_vyhovuje_s_doporucenim:
             evaluation_parts.append(
                 f"{stats.ratings_vyhovuje_s_doporucenim} oblastí s doporučením"
@@ -1134,7 +1171,7 @@ class AuditExportContext:
         else:
             sentence = (
                 "Na základě provedeného interního auditu nebyly zjištěny "
-                "neshody ani doporučení k nápravě."
+                "nevyhovující auditní tvrzení ani doporučení k nápravě."
             )
 
         if summary["findings_open"] > 0 or summary["tasks_active"] > 0:
@@ -1245,7 +1282,7 @@ class AuditExportContext:
             )
             paragraphs.append(
                 OdtParagraph.text(
-                    f"Proces/kategorie: {process_label} · Typ ověření: {type_label} · "
+                    f"Řídicí proces/kategorie: {process_label} · Typ ověření: {type_label} · "
                     f"Závažnost: {severity}"
                 )
             )

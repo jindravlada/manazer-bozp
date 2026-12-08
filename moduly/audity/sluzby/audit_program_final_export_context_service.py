@@ -459,7 +459,7 @@ class AuditProgramFinalExportContextService:
             f"Aktuální program: {current_period}\n\n"
             f"Průměrná vyspělost:\n"
             f"{previous_emoji} {previous_label} → {current_emoji} {current_label}\n\n"
-            f"Počet systémových neshod:\n"
+            f"Počet nevyhovujících auditních tvrzení:\n"
             f"{previous_nevyhovuje} → {current_nevyhovuje}\n\n"
             f"Opakované problémy:\n"
             f"{repeated_trend}"

@@ -17,6 +17,7 @@ from unittest.mock import patch
 from sqlalchemy import text
 
 from tests.temp_dir_helpers import create_tracked_temp_dir
+from tests.writable_temp import writable_test_directory
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -158,8 +159,7 @@ def _pdf_plain_text(odt_path: Path) -> str:
     pdftotext = shutil.which("pdftotext")
     if not soffice or not pdftotext:
         raise AssertionError("LibreOffice nebo pdftotext není k dispozici.")
-    work = Path.home() / "manazer-bozp-export-test"
-    work.mkdir(parents=True, exist_ok=True)
+    work = writable_test_directory("manazer-bozp-export-test")
     try:
         source = work / odt_path.name
         shutil.copy2(odt_path, source)

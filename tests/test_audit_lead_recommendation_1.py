@@ -13,6 +13,8 @@ from datetime import date, datetime
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.migration_storage import MigrationStorageRedirect
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
@@ -96,22 +98,16 @@ _MIG_HOME_PATCHER.stop()
 
 class AuditLeadRecommendation1MigrationTestCase(unittest.TestCase):
     def setUp(self) -> None:
-        self._home = patch.object(Path, "home", return_value=_MIG_HOME)
-        self._home.start()
-        importlib.reload(storage_module)
-        storage_module.storage_service.ensure_structure()
-
-        self.db_path = storage_module.storage_service.database_path
-        self.ws = storage_module.storage_service.base
+        self._storage = MigrationStorageRedirect(_MIG_HOME).open()
+        self.addCleanup(self._storage.restore)
+        self.db_path = self._storage.database_path
+        self.ws = self._storage.base
         state_path = self.ws / "konfigurace" / "migration_state.json"
         if state_path.exists():
             state_path.unlink()
         for backup in (self.ws / "zalohy").glob(f"{BACKUP_NAME_PREFIX}*"):
             backup.unlink()
         _seed_pre_lead_rec_db(self.db_path)
-
-    def tearDown(self) -> None:
-        self._home.stop()
 
     def test_01_backup_before_ddl(self) -> None:
         result = prepare_audit_lead_recommendation_1_schema(
@@ -376,7 +372,8 @@ class AuditLeadRecommendation1TestCase(unittest.TestCase):
         audit = self._create_audit()
         self._set_result(audit.id, control_point_id="n1", result=CONTROL_RESULT_NEVYHOVUJE)
         text = generate_lead_auditor_recommendation(audit.id)
-        self.assertIn("1 neshod", text)
+        self.assertIn("1 nevyhovujících auditních tvrzení", text)
+        self.assertNotIn("neshod", text.casefold())
         self.assertIn("BOZP", text)
         self.assertIn("QMS", text)
 

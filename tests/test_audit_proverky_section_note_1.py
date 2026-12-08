@@ -12,6 +12,8 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.migration_storage import MigrationStorageRedirect
+
 from PySide6.QtWidgets import QApplication
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -155,24 +157,16 @@ _MIG_HOME_PATCHER.stop()
 
 class AuditProverkySectionNoteMigrationTestCase(unittest.TestCase):
     def setUp(self) -> None:
-        self._home = patch.object(Path, "home", return_value=_MIG_HOME)
-        self._home.start()
-        importlib.reload(storage_module)
-        storage_module.storage_service.ensure_structure()
-        importlib.reload(session_module)
-        session_module.reconfigure_database_engine(force=True)
-
-        self.db_path = storage_module.storage_service.database_path
-        self.ws = storage_module.storage_service.base
+        self._storage = MigrationStorageRedirect(_MIG_HOME).open()
+        self.addCleanup(self._storage.restore)
+        self.db_path = self._storage.database_path
+        self.ws = self._storage.base
         state_path = self.ws / "konfigurace" / "migration_state.json"
         if state_path.exists():
             state_path.unlink()
         for backup in (self.ws / "zalohy").glob(f"{BACKUP_NAME_PREFIX}*"):
             backup.unlink()
         _seed_pre_section_note_db(self.db_path)
-
-    def tearDown(self) -> None:
-        self._home.stop()
 
     def test_01_backup_before_ddl(self) -> None:
         result = prepare_audit_proverky_section_note_schema(

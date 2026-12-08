@@ -62,7 +62,14 @@ from core.widgets.editor_dialog_controller import (
     configure_editor_save_button,
     confirm_unsaved_editor_close,
 )
-from moduly.vysetrovani_mu.sluzby.mu_investigation_service import mu_investigation_service
+from moduly.vysetrovani_mu.sluzby.mu_investigation_service import (
+    InvestigationStatusError,
+    mu_investigation_service,
+)
+from moduly.vysetrovani_mu.sluzby.mu_report_service import (
+    mu_report_service,
+    report_action_label,
+)
 from moduly.vysetrovani_mu.ui.mu_zajisteni_dukazu_widget import MuZajisteniDukazuWidget
 from moduly.vysetrovani_mu.sluzby.mu_source_context import (
     resolve_mu_event_origin,
@@ -168,7 +175,6 @@ class MuInvestigationDialog(QDialog):
                     investigation.source_id,
                 )
             )
-            self.status_combo.setCurrentText(investigation.status or DEFAULT_MU_STATUS)
             self.lead_thp_worker_selector.set_person_id(investigation.lead_thp_worker_id)
             self.short_description_edit.setPlainText(investigation.short_description or "")
             self.zaver_widget.set_conclusion(investigation.conclusion or "")
@@ -194,6 +200,12 @@ class MuInvestigationDialog(QDialog):
         self._update_source_panel()
         self._sync_kontrola_souladu_event_character()
         self._previous_event_character = self.event_character_combo.currentText()
+        self.zaver_widget.close_button.clicked.connect(self._close_investigation)
+        self.zaver_widget.reopen_button.clicked.connect(self._reopen_investigation)
+        stored_status = (
+            investigation.status if investigation is not None else DEFAULT_MU_STATUS
+        )
+        self._set_status_choices(stored_status)
         self._capture_baseline()
 
     @property
@@ -208,7 +220,10 @@ class MuInvestigationDialog(QDialog):
 
         self.check_spis_btn = QPushButton("Kontrola spisu")
         self.check_spis_btn.clicked.connect(self._open_investigation_check)
+        self.report_btn = QPushButton(report_action_label(DEFAULT_MU_STATUS))
+        self.report_btn.clicked.connect(self.generate_final_report)
         footer.addWidget(self.check_spis_btn)
+        footer.addWidget(self.report_btn)
         footer.addStretch(1)
 
         self._save_btn = QPushButton()
@@ -225,6 +240,7 @@ class MuInvestigationDialog(QDialog):
 
         for button in (
             self.check_spis_btn,
+            self.report_btn,
             self._save_btn,
             self._save_close_btn,
             self._close_btn,
@@ -341,6 +357,216 @@ class MuInvestigationDialog(QDialog):
             "Vyšetřování obsahuje otevřená zjištění.",
         )
 
+    def _set_status_choices(self, status: str) -> None:
+        status = (status or DEFAULT_MU_STATUS).strip()
+        closed = status == MU_STATUS_DOKONCENO
+        self.status_combo.blockSignals(True)
+        self.status_combo.clear()
+        if closed:
+            self.status_combo.addItem(MU_STATUS_DOKONCENO)
+            self.status_combo.setEnabled(False)
+        else:
+            self.status_combo.addItems([MU_STATUS_PROBIHA, MU_STATUS_ODLOZENO])
+            if status not in (MU_STATUS_PROBIHA, MU_STATUS_ODLOZENO):
+                status = MU_STATUS_PROBIHA
+            self.status_combo.setCurrentText(status)
+            self.status_combo.setEnabled(True)
+        self.status_combo.blockSignals(False)
+        self._sync_closure_buttons()
+        self._sync_report_button()
+
+    def _sync_closure_buttons(self) -> None:
+        closed = self.status_combo.currentText() == MU_STATUS_DOKONCENO
+        self.zaver_widget.close_button.setVisible(not closed)
+        self.zaver_widget.reopen_button.setVisible(closed)
+
+    def _sync_report_button(self) -> None:
+        self.report_btn.setText(self._report_window_title())
+
+    def _close_investigation(self) -> None:
+        if self._reject_invalid_times():
+            return
+        data = self.get_data()
+        missing = mu_investigation_service.closure_missing(data)
+        if missing:
+            self._show_notice("\n".join(missing))
+            return
+        if not self._confirm_action(self._closure_confirmation_text(data)):
+            return
+
+        investigation_id = self.investigation.id if self.investigation is not None else None
+        try:
+            saved = mu_investigation_service.close_investigation(investigation_id, **data)
+        except InvestigationStatusError as exc:
+            self._show_notice(str(exc))
+            return
+        except Exception as exc:
+                self._show_notice(
+                    "Spis je uzavřen, ale odvozené údaje se nepodařilo znovu uložit.\n\n"
+                    + str(exc)
+                )
+                return
+
+        self.investigation = mu_investigation_service.get_by_id(saved.id) or saved
+        self._apply_saved_investigation()
+        self._set_status_choices(MU_STATUS_DOKONCENO)
+        self._was_saved = True
+        follow_up = self.get_data()
+        if self._without_status(follow_up) != self._without_status(data):
+            try:
+                updated = mu_investigation_service.update_investigation(
+                    self.investigation.id,
+                    **follow_up,
+                )
+            except Exception as exc:
+                self._show_notice(
+                    "Spis je uzavřen, ale odvozené údaje se nepodařilo znovu uložit.\n\n"
+                    + str(exc)
+                )
+                return
+            if updated is not None:
+                self.investigation = mu_investigation_service.get_by_id(updated.id) or updated
+        self._capture_baseline()
+
+    def _reopen_investigation(self) -> None:
+        if self.investigation is None or not self.investigation.id:
+            return
+        if not self._confirm_action(
+            "Opravdu chcete znovu otevřít vyšetřování?\n\n"
+            "Stav spisu se změní na Probíhá. Údaje o uzavření a již vytvořené "
+            "dokumenty zůstanou zachovány. Při dalším uzavření bude potřeba "
+            "údaje znovu potvrdit."
+        ):
+            return
+        dirty_before = self._is_dirty()
+        try:
+            saved = mu_investigation_service.reopen_investigation(self.investigation.id)
+        except InvestigationStatusError as exc:
+            self._show_notice(str(exc))
+            return
+        except Exception as exc:
+            self._show_notice("Vyšetřování se nepodařilo znovu otevřít.\n\n" + str(exc))
+            return
+        self.investigation = mu_investigation_service.get_by_id(saved.id) or saved
+        self._set_status_choices(MU_STATUS_PROBIHA)
+        self._was_saved = True
+        if not dirty_before:
+            self._capture_baseline()
+
+    def _closure_warnings(self) -> list[str]:
+        warnings: list[str] = []
+        investigation_id = self.investigation.id if self.investigation is not None else None
+        if investigation_id is not None and finding_service.has_unresolved(
+            ENTITY_MU_INVESTIGATION,
+            investigation_id,
+        ):
+            warnings.append("Vyšetřování obsahuje otevřená zjištění.")
+        unfinished = self._unfinished_measures(investigation_id)
+        if unfinished:
+            warnings.append(f"Nesplněná opatření: {len(unfinished)}.")
+        try:
+            from moduly.vysetrovani_mu.sluzby.mu_investigation_check import (
+                CHECK_SEVERITY_ERROR,
+                CHECK_SEVERITY_WARNING,
+                run_investigation_checks,
+            )
+
+            issues = [
+                result
+                for result in run_investigation_checks(self.build_check_snapshot())
+                if result.severity in {CHECK_SEVERITY_ERROR, CHECK_SEVERITY_WARNING}
+            ]
+        except Exception:
+            issues = []
+        if issues:
+            titles = "; ".join(result.title for result in issues[:6] if result.title)
+            warnings.append(f"Metodické nedostatky: {titles}.")
+        return warnings
+
+    def _unfinished_measures(self, investigation_id: int | None) -> list:
+        if investigation_id is None:
+            return []
+        from moduly.ukoly.constants import TASK_TYPE_INVESTIGATION_ACTION
+        from moduly.ukoly.sluzby.task_service import task_service
+
+        tasks = []
+        seen: set[int] = set()
+
+        def add(task) -> None:
+            if task is None or getattr(task, "id", None) in seen:
+                return
+            if (getattr(task, "task_type", "") or "") == TASK_TYPE_INVESTIGATION_ACTION:
+                return
+            if str(getattr(task, "source_check_code", "") or "").strip():
+                return
+            if bool(getattr(task, "canceled", False)):
+                return
+            if str(getattr(task, "status", "") or "").strip() == "Zrušeno":
+                return
+            if bool(getattr(task, "completed", False)):
+                return
+            seen.add(int(task.id))
+            tasks.append(task)
+
+        for task in task_service.list_by_source(ENTITY_MU_INVESTIGATION, investigation_id):
+            add(task)
+        for finding in finding_service.get_for_entity(ENTITY_MU_INVESTIGATION, investigation_id):
+            task_id = getattr(finding, "task_id", None)
+            if task_id:
+                add(task_service.get_task_by_id(int(task_id)))
+        return tasks
+
+    def _closure_confirmation_text(self, data: dict) -> str:
+        payload = mu_investigation_service._closure_payload(data.get("zaver_json"))
+        lines = [
+            "Opravdu chcete uzavřít vyšetřování?",
+            "",
+            "Stav spisu se změní na Dokončeno.",
+            f"Datum uzavření: {payload.get('uzavreni_datum') or ''}",
+            f"Uzavřel: {payload.get('uzavreni_vedouci') or ''}",
+            "Závěrečné shrnutí je součástí ukládaného spisu.",
+        ]
+        warnings = self._closure_warnings()
+        if warnings:
+            lines.extend(["", "Upozornění:"])
+            lines.extend(f"• {item}" for item in warnings)
+            lines.extend(["", "Tato upozornění uzavření nebrání."])
+        return "\n".join(lines)
+
+    def _confirm_action(self, text: str) -> bool:
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle(self.windowTitle())
+        box.setText(text)
+        box.setStandardButtons(
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        )
+        box.setDefaultButton(QMessageBox.StandardButton.No)
+        yes_button = box.button(QMessageBox.StandardButton.Yes)
+        no_button = box.button(QMessageBox.StandardButton.No)
+        if yes_button is not None:
+            yes_button.setText("Ano")
+        if no_button is not None:
+            no_button.setText("Ne")
+        return _exec_message_box(box) == QMessageBox.StandardButton.Yes
+
+    def _show_notice(self, text: str) -> None:
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle(self.windowTitle())
+        box.setText(text)
+        box.setStandardButtons(QMessageBox.StandardButton.Ok)
+        ok_button = box.button(QMessageBox.StandardButton.Ok)
+        if ok_button is not None:
+            ok_button.setText("OK")
+        _exec_message_box(box)
+
+    @staticmethod
+    def _without_status(data: dict) -> dict:
+        payload = dict(data)
+        payload.pop("status", None)
+        return payload
+
     def _apply_saved_investigation(self) -> None:
         if self.investigation is None:
             return
@@ -445,6 +671,46 @@ class MuInvestigationDialog(QDialog):
         elif self.tabs.widget(index) is self.prilohy_widget:
             self._refresh_prilohy()
 
+    def generate_final_report(self) -> None:
+        if self.investigation is None or self._is_dirty():
+            if not self._confirm_save_before_report():
+                return
+            if not self._persist():
+                return
+        if self.investigation is None or not self.investigation.id:
+            return
+        try:
+            mu_report_service.open_for_investigation(self.investigation.id)
+        except Exception as exc:
+            QMessageBox.warning(
+                self,
+                self._report_window_title(),
+                f"Zprávu se nepodařilo sestavit.\n\n{exc}",
+            )
+            return
+        self._refresh_prilohy()
+
+    def _report_window_title(self) -> str:
+        return report_action_label(self.status_combo.currentText())
+
+    def _confirm_save_before_report(self) -> bool:
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle(self._report_window_title())
+        box.setText("Před sestavením zprávy je třeba uložit spis.")
+        box.setInformativeText("Uložit změny a zprávu sestavit?")
+        box.setStandardButtons(
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        )
+        box.setDefaultButton(QMessageBox.StandardButton.No)
+        yes_button = box.button(QMessageBox.StandardButton.Yes)
+        no_button = box.button(QMessageBox.StandardButton.No)
+        if yes_button is not None:
+            yes_button.setText("Ano")
+        if no_button is not None:
+            no_button.setText("Ne")
+        return _exec_message_box(box) == QMessageBox.StandardButton.Yes
+
     def _refresh_prilohy(self) -> None:
         investigation_id = self.investigation.id if self.investigation is not None else None
         self.prilohy_widget.refresh(
@@ -528,7 +794,6 @@ class MuInvestigationDialog(QDialog):
         self.status_combo = QComboBox()
         self.status_combo.addItems([
             MU_STATUS_PROBIHA,
-            MU_STATUS_DOKONCENO,
             MU_STATUS_ODLOZENO,
         ])
         self.status_combo.setCurrentText(DEFAULT_MU_STATUS)

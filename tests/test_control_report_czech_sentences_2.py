@@ -179,10 +179,10 @@ class ControlReportCzechSentences2TestCase(unittest.TestCase):
         ).overall_assessment_text()
         self.assertIn(INSPECTION_EMPTY_FOUND_SENTENCE, text)
         self.assertIn(
-            "Prověrka BOZP prokázala nedostatky vyžadující nápravu",
+            "Prověrkou BOZP byly zjištěny nedostatky vyžadující nápravu",
             text,
         )
-        self.assertIn("Prověrka neprokázala systémové selhání.", text)
+        self.assertNotIn("systémové selhání", text)
         self.assertNotIn("Během prověrky", text)
         self.assertNotIn("neshoda", text.casefold())
         _assert_forbidden_absent(self, text)
@@ -204,7 +204,7 @@ class ControlReportCzechSentences2TestCase(unittest.TestCase):
             "Prověrka BOZP potvrdila obecně vyhovující stav s doporučeními",
             text,
         )
-        self.assertIn("Prověrka neprokázala systémové selhání.", text)
+        self.assertNotIn("systémové selhání", text)
         _assert_forbidden_absent(self, text)
 
     def test_inspection_only_five_opportunities(self) -> None:
@@ -284,10 +284,10 @@ class ControlReportCzechSentences2TestCase(unittest.TestCase):
         ).overall_assessment_text()
         self.assertIn(INSPECTION_EMPTY_FOUND_SENTENCE, text)
         self.assertIn(
-            "Prověrka BOZP prokázala nedostatky vyžadující nápravu",
+            "Prověrkou BOZP byly zjištěny nedostatky vyžadující nápravu",
             text,
         )
-        self.assertIn("Prověrka neprokázala systémové selhání.", text)
+        self.assertNotIn("systémové selhání", text)
         _assert_forbidden_absent(self, text)
 
     def test_inspection_combination_two_and_one(self) -> None:
@@ -326,7 +326,7 @@ class ControlReportCzechSentences2TestCase(unittest.TestCase):
         ).overall_assessment_text()
         self.assertIn(INSPECTION_EMPTY_FOUND_SENTENCE, text)
         self.assertNotIn("bylo zjištěno 0", text)
-        self.assertIn("Prověrka neprokázala systémové selhání.", text)
+        self.assertNotIn("systémové selhání", text)
 
     def test_inspection_system_failure_sentence_unchanged(self) -> None:
         inspection = self._create_inspection()
@@ -341,10 +341,7 @@ class ControlReportCzechSentences2TestCase(unittest.TestCase):
             inspection
         ).overall_assessment_text()
         self.assertIn(INSPECTION_EMPTY_FOUND_SENTENCE, text)
-        self.assertIn(
-            "Bylo prokázáno systémové selhání v některých oblastech.",
-            text,
-        )
+        self.assertNotIn("systémové selhání", text)
         _assert_forbidden_absent(self, text)
 
     def test_audit_only_one_nonconformity(self) -> None:
@@ -358,8 +355,12 @@ class ControlReportCzechSentences2TestCase(unittest.TestCase):
         )
         text = audit_export_context_service.build(audit).overall_assessment_text()
         self.assertIn(AUDIT_EMPTY_FOUND_SENTENCE, text)
-        self.assertIn("Systém řízení vykazuje neshody vyžadující nápravu.", text)
-        self.assertIn("Audit neprokázal systémové selhání.", text)
+        self.assertIn(
+            "V průběhu auditu byly zjištěny nedostatky v systému řízení vyžadující nápravu.",
+            text,
+        )
+        self.assertNotIn("neshod", text.casefold())
+        self.assertNotIn("systémové selhání", text)
         self.assertNotIn("závada", text.casefold())
         _assert_forbidden_absent(self, text)
 
@@ -374,10 +375,7 @@ class ControlReportCzechSentences2TestCase(unittest.TestCase):
         )
         text = audit_export_context_service.build(audit).overall_assessment_text()
         self.assertIn(AUDIT_EMPTY_FOUND_SENTENCE, text)
-        self.assertIn(
-            "Bylo prokázáno systémové selhání v některých oblastech.",
-            text,
-        )
+        self.assertNotIn("systémové selhání", text)
         _assert_forbidden_absent(self, text)
 
     def test_audit_only_five_opportunities_in_odt(self) -> None:
@@ -419,7 +417,7 @@ class ControlReportCzechSentences2TestCase(unittest.TestCase):
         )
         text = audit_export_context_service.build(audit).overall_assessment_text()
         self.assertIn(AUDIT_EMPTY_FOUND_SENTENCE, text)
-        self.assertIn("Audit neprokázal systémové selhání.", text)
+        self.assertNotIn("systémové selhání", text)
         _assert_forbidden_absent(self, text)
 
     def test_audit_both_zero_keeps_empty_wording(self) -> None:
@@ -427,7 +425,7 @@ class ControlReportCzechSentences2TestCase(unittest.TestCase):
         text = audit_export_context_service.build(audit).overall_assessment_text()
         self.assertIn(AUDIT_EMPTY_FOUND_SENTENCE, text)
         self.assertNotIn("bylo zjištěno 0", text)
-        self.assertIn("Audit neprokázal systémové selhání.", text)
+        self.assertNotIn("systémové selhání", text)
 
 
 if __name__ == "__main__":

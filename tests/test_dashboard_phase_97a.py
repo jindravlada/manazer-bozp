@@ -28,7 +28,11 @@ with patch.object(Path, "home", return_value=_TMP):
 
     initialize_database()
 
-    from core.dashboard.attention_service import get_attention_items
+    from core.dashboard.attention_service import (
+        count_overdue_attention_items,
+        get_attention_items,
+    )
+    from moduly.agenda.constants import TYPE_LABEL_PLAN
     from core.dashboard.widget_calendar_placeholder import CalendarPlaceholderWidget
     from core.dashboard.widget_recent_activity import RecentActivityWidget
     from core.dashboard.widget_upcoming_tasks import (
@@ -88,15 +92,20 @@ class DashboardPhase97aTestCase(unittest.TestCase):
         )
         self.assertEqual(match.due_date, started)
 
-    def test_audit_without_start_date_is_not_in_attention(self) -> None:
+    def test_audit_without_start_date_is_one_plan(self) -> None:
         planned = date.today() + timedelta(days=8)
+        before = count_overdue_attention_items()
         audit = audit_service.create_audit(
             workplace_name="Plánovaný",
             audit_date=planned,
         )
-        self.assertFalse(
-            any(item.entity_id == audit.id for item in get_attention_items())
-        )
+        matches = [
+            item for item in get_attention_items() if item.entity_id == audit.id
+        ]
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0].type_label, TYPE_LABEL_PLAN)
+        self.assertEqual(matches[0].due_date, planned)
+        self.assertEqual(count_overdue_attention_items(), before)
 
     def test_inspection_uses_start_date_after_started(self) -> None:
         planned = date.today() + timedelta(days=12)

@@ -55,11 +55,13 @@ class BozpInspectionSpisWidget(QWidget):
 
         self.inspection_date_edit = NullableDateEdit()
         self.started_at_edit = NullableDateEdit()
+        self.expected_end_date_edit = NullableDateEdit()
 
         terms_group = QGroupBox("Termíny")
         terms_form = QFormLayout(terms_group)
-        terms_form.addRow("Datum prověrky:", self.inspection_date_edit)
-        terms_form.addRow("Zahájení:", self.started_at_edit)
+        terms_form.addRow("Plánované datum:", self.inspection_date_edit)
+        terms_form.addRow("Datum zahájení:", self.started_at_edit)
+        terms_form.addRow("Předpokládané datum ukončení:", self.expected_end_date_edit)
         layout.addWidget(terms_group)
 
         self.type_combo = QComboBox()
@@ -124,6 +126,9 @@ class BozpInspectionSpisWidget(QWidget):
         self.type_combo.setCurrentText(DEFAULT_INSPECTION_TYPE)
         self._populate_year_combo()
         self.planned_month_combo.setCurrentIndex(0)
+        self.inspection_date_edit.clear_date()
+        self.started_at_edit.clear_date()
+        self.expected_end_date_edit.clear_date()
         self._set_unsaved_history_placeholder()
 
     def _set_unsaved_history_placeholder(self) -> None:
@@ -190,6 +195,14 @@ class BozpInspectionSpisWidget(QWidget):
         started_at = getattr(inspection, "started_at", None)
         if started_at is not None:
             self.started_at_edit.set_date_value(started_at)
+        else:
+            self.started_at_edit.clear_date()
+
+        expected_end_date = getattr(inspection, "expected_end_date", None)
+        if expected_end_date is not None:
+            self.expected_end_date_edit.set_date_value(expected_end_date)
+        else:
+            self.expected_end_date_edit.clear_date()
 
         workplace_id = getattr(inspection, "workplace_id", None)
         workplace_name = getattr(inspection, "workplace_name", None)
@@ -207,6 +220,7 @@ class BozpInspectionSpisWidget(QWidget):
             "planned_month": self.planned_month_combo.currentData(),
             "inspection_date": self.inspection_date_edit.get_date(),
             "started_at": self.started_at_edit.get_date(),
+            "expected_end_date": self.expected_end_date_edit.get_date(),
             "inspection_type": self.type_combo.currentText(),
             "workplace_id": self.workplace_selector.current_workplace_id(),
         }

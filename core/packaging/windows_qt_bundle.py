@@ -142,6 +142,7 @@ def pyinstaller_arguments(entries: list[tuple[Path, str]]) -> list[str]:
         "--add-data", f"core{separator}core",
         "--add-data", f"ciselniky{separator}ciselniky",
         "--add-data", f"zdroje{separator}zdroje",
+        "--collect-all", "tzdata",
     ]
     for source, destination in entries:
         arguments.extend(("--add-binary", f"{source}{separator}{destination}"))

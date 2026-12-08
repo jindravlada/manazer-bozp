@@ -31,9 +31,9 @@ with patch.object(Path, "home", return_value=_TMP):
     initialize_database()
 
     from moduly.vysetrovani_mu.constants import (
-        MU_STATUS_DOKONCENO,
         MU_STATUS_FILTER_DOKONCENO,
         MU_STATUS_FILTER_PROBIHA,
+        MU_STATUS_ODLOZENO,
     )
     from moduly.vysetrovani_mu.sluzby.mu_investigation_service import (
         mu_investigation_service,
@@ -112,6 +112,7 @@ class MuEditorSave1TestCase(unittest.TestCase):
                 labels,
                 [
                     "Kontrola spisu",
+                    "Zpráva o průběhu",
                     EDITOR_SAVE_LABEL,
                     _SAVE_CLOSE_LABEL,
                     EDITOR_CLOSE_LABEL,
@@ -258,14 +259,14 @@ class MuEditorSave1TestCase(unittest.TestCase):
         investigation = self._create()
         dialog = self._open(investigation)
         dialog.title_edit.setText("Zavřeno uložením")
-        dialog.status_combo.setCurrentText(MU_STATUS_DOKONCENO)
+        dialog.status_combo.setCurrentText(MU_STATUS_ODLOZENO)
         shown = self._run(dialog._save_close_btn.click)
         self.assertEqual(shown, [])
         self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
         stored = mu_investigation_service.get_by_id(investigation.id)
         assert stored is not None
         self.assertEqual(stored.title, "Zavřeno uložením")
-        self.assertEqual(stored.status, MU_STATUS_DOKONCENO)
+        self.assertEqual(stored.status, MU_STATUS_ODLOZENO)
         dialog.deleteLater()
 
     def test_close_without_changes_skips_prompt(self) -> None:
@@ -486,8 +487,11 @@ class MuEditorSave1TestCase(unittest.TestCase):
         self.assertEqual(stored.title, "Ze stránky")
 
         def complete(dialog: MuInvestigationDialog) -> int:
-            dialog.status_combo.setCurrentText(MU_STATUS_DOKONCENO)
-            dialog._save_and_close()
+            dialog.zaver_widget.uzavreni_datum_edit.set_date_value(date(2026, 12, 2))
+            dialog.zaver_widget._set_vedouci_selector_text("Vedoucí šetření")
+            dialog.zaver_widget.set_conclusion("Shrnutí uzavření.")
+            with patch(_INFO, return_value=int(QMessageBox.StandardButton.Yes)):
+                dialog.zaver_widget.close_button.click()
             return int(dialog.result())
 
         with patch(

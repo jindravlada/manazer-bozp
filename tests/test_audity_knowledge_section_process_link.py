@@ -9,7 +9,6 @@ from unittest.mock import patch
 from PySide6.QtCore import Qt
 
 _TMP = Path(tempfile.mkdtemp())
-_HOME_PATCHER = patch.object(Path, "home", return_value=_TMP)
 
 
 def _bootstrap() -> None:
@@ -19,15 +18,16 @@ def _bootstrap() -> None:
     import moduly.audity.sluzby.audit_knowledge_editor_service as editor_module
     import moduly.audity.sluzby.audit_knowledge_service as knowledge_module
 
-    importlib.reload(storage_module)
-    storage_module.storage_service.ensure_structure()
-    importlib.reload(editable_catalog_module)
-    importlib.reload(session_module)
-    from core.database.database_initializer import initialize_database
+    with patch.object(Path, "home", return_value=_TMP):
+        importlib.reload(storage_module)
+        storage_module.storage_service.ensure_structure()
+        importlib.reload(editable_catalog_module)
+        importlib.reload(session_module)
+        from core.database.database_initializer import initialize_database
 
-    initialize_database()
-    importlib.reload(knowledge_module)
-    importlib.reload(editor_module)
+        initialize_database()
+        importlib.reload(knowledge_module)
+        importlib.reload(editor_module)
 
 
 _bootstrap()

@@ -4,14 +4,19 @@ from PySide6.QtWidgets import (
     QPushButton,
     QComboBox,
     QLabel,
-    QHBoxLayout,
     QVBoxLayout,
     QWidget,
 )
 
 from core.widgets.filter_bar import FilterBar
 from core.widgets.table_utils import configure_table_columns
+from moduly.audity.ui.wrapping_toolbar import WrappingToolbar, follow_visible_width
 from moduly.ukoly.sluzby.task_service import task_service
+from moduly.ukoly.ui.task_delete_action import (
+    DELETE_OUTCOME_DELETED,
+    DELETE_OUTCOME_MISSING,
+    confirm_delete_task,
+)
 from moduly.ukoly.ui.task_dialog import TaskDialog
 from moduly.ukoly.ui.task_table import TaskTable
 
@@ -22,13 +27,17 @@ class UkolyPage(QWidget):
 
         layout = QVBoxLayout(self)
 
-        toolbar = QHBoxLayout()
+        self._toolbar = WrappingToolbar()
+        toolbar = self._toolbar
 
         self.new_btn = QPushButton("Nové opatření")
         self.edit_btn = QPushButton("Upravit")
         self.completed_btn = QPushButton("Splněno")
         self.reopen_btn = QPushButton("Vrátit do aktivních")
         self.cancel_btn = QPushButton("Zrušit / netrvá")
+        self.delete_btn = QPushButton("Smazat")
+        self.delete_btn.setEnabled(False)
+        self._dashboard_refresh_callback = None
 
         self.status_filter = QComboBox()
         self.status_filter.addItems(["Aktivní", "Ukončené", "Vše"])
@@ -36,21 +45,22 @@ class UkolyPage(QWidget):
 
         legend = QLabel("Řádky: červená = po termínu, žlutá = čeká na kontrolu, zelená = ukončeno, šedá = zrušeno")
 
-        toolbar.addWidget(self.new_btn)
-        toolbar.addWidget(self.edit_btn)
-        toolbar.addWidget(self.completed_btn)
-        toolbar.addWidget(self.reopen_btn)
-        toolbar.addWidget(self.cancel_btn)
-        toolbar.addStretch()
-        toolbar.addWidget(QLabel("Zobrazit:"))
-        toolbar.addWidget(self.status_filter)
+        toolbar.add_widget(self.new_btn)
+        toolbar.add_widget(self.edit_btn)
+        toolbar.add_widget(self.completed_btn)
+        toolbar.add_widget(self.reopen_btn)
+        toolbar.add_widget(self.cancel_btn)
+        toolbar.add_widget(self.delete_btn)
+        toolbar.add_stretch()
+        toolbar.add_widget(QLabel("Zobrazit:"))
+        toolbar.add_widget(self.status_filter)
 
         self.table = TaskTable()
         configure_table_columns(self.table, "tasks")
 
         self.text_filter = FilterBar(self.table)
 
-        layout.addLayout(toolbar)
+        layout.addWidget(toolbar)
         layout.addWidget(self.text_filter)
         layout.addWidget(legend)
         layout.addWidget(self.table)
@@ -60,12 +70,20 @@ class UkolyPage(QWidget):
         self.completed_btn.clicked.connect(self.mark_completed)
         self.reopen_btn.clicked.connect(self.reopen_selected_task)
         self.cancel_btn.clicked.connect(self.cancel_selected_task)
+        self.delete_btn.clicked.connect(self.delete_selected_task)
         self.table.doubleClicked.connect(self.edit_selected_task)
+        self.table.selectionModel().selectionChanged.connect(
+            lambda *_args: self._sync_delete_button()
+        )
 
         self.refresh()
 
+    def set_dashboard_refresh_callback(self, callback) -> None:
+        self._dashboard_refresh_callback = callback
+
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
+        follow_visible_width(self._toolbar, self)
         self.table.clear_selection()
 
     def hideEvent(self, event: QHideEvent) -> None:
@@ -79,6 +97,7 @@ class UkolyPage(QWidget):
         self.table.load_tasks(tasks)
         configure_table_columns(self.table, "tasks")
         self.table.clear_selection()
+        self._sync_delete_button()
         self.text_filter.update_count()
 
     def _filter_tasks(self, tasks):
@@ -177,3 +196,20 @@ class UkolyPage(QWidget):
         if answer == QMessageBox.Yes:
             task_service.cancel_task(task_id)
             self.refresh()
+
+    def delete_selected_task(self) -> None:
+        task_id = self._selected_task_id()
+        if task_id is None:
+            return
+
+        outcome = confirm_delete_task(self, task_id)
+        if outcome in {DELETE_OUTCOME_DELETED, DELETE_OUTCOME_MISSING}:
+            self.refresh()
+            self._refresh_related()
+
+    def _sync_delete_button(self) -> None:
+        self.delete_btn.setEnabled(self._selected_task_id() is not None)
+
+    def _refresh_related(self) -> None:
+        if callable(self._dashboard_refresh_callback):
+            self._dashboard_refresh_callback()

@@ -11,10 +11,10 @@ from moduly.vysetrovani_mu.constants import (
     ISHIKAWA_LEVEL_BEZPROSTREDNI,
     ISHIKAWA_LEVEL_SYSTEMOVA,
     ISHIKAWA_LEVEL_ZAKLADNI,
-    ISHIKAWA_STATUS_VYVRACENO,
     MU_STATUS_DOKONCENO,
     SOURCE_TYPE_ACCIDENT,
 )
+from moduly.vysetrovani_mu.sluzby.mu_cause_overview import cause_overview
 from moduly.vysetrovani_mu.modely.mu_investigation import MuInvestigation
 from moduly.vysetrovani_mu.sluzby.mu_chronologie_events import build_system_chronologie_events
 from moduly.vysetrovani_mu.sluzby.mu_investigation_service import mu_investigation_service
@@ -274,6 +274,7 @@ class AccidentExportContext:
 
         ishikawa_data = _parse_json(mu.ishikawa_json)
         causes = ishikawa_data.get("causes", []) if isinstance(ishikawa_data, dict) else []
+        overview = cause_overview(causes)
 
         return {
             **{key: value for key, value in soulad.items() if key.startswith("soulad_")},
@@ -287,28 +288,15 @@ class AccidentExportContext:
                 zaver.get("vysledek_hlavni_zjisteni"),
                 self.findings_summary(),
             ),
-            "analyza_bezprostredni_pricina": self._ishikawa_level_text(causes, ISHIKAWA_LEVEL_BEZPROSTREDNI),
+            "analyza_bezprostredni_pricina": overview.confirmed_text(ISHIKAWA_LEVEL_BEZPROSTREDNI),
             "analyza_korenova_pricina": _first_nonempty(
                 zaver.get("vysledek_hlavni_priciny"),
-                self._ishikawa_level_text(causes, ISHIKAWA_LEVEL_ZAKLADNI),
+                overview.confirmed_text(ISHIKAWA_LEVEL_ZAKLADNI),
             ),
-            "analyza_proc_5": self._ishikawa_level_text(causes, ISHIKAWA_LEVEL_SYSTEMOVA),
+            "analyza_proc_5": overview.confirmed_text(ISHIKAWA_LEVEL_SYSTEMOVA),
+            "mu_nepotvrzene_hypotezy": "\n".join(overview.status_aside_lines()),
             "analyza_poznamka_bozp": soulad.get("soulad_poznamky", ""),
         }
-
-    def _ishikawa_level_text(self, causes: list, level: str) -> str:
-        lines = []
-        for cause in causes:
-            if not isinstance(cause, dict):
-                continue
-            if _text(cause.get("cause_level")) != level:
-                continue
-            if _text(cause.get("status")) == ISHIKAWA_STATUS_VYVRACENO:
-                continue
-            description = _text(cause.get("description"))
-            if description:
-                lines.append(description)
-        return "\n".join(lines)
 
     @staticmethod
     def _parse_date_value(value) -> date | None:

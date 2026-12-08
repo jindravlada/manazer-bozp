@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import tempfile
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -38,6 +39,10 @@ from core.backup.workspace_roots import (
 
 class BackupPackageVerificationError(ValueError):
     """Balíček neprošel kontrolou úplnosti / integrity."""
+
+
+# Chyby čtení poškozeného ZIP. Nejsou to všechny výjimky Pythonu.
+ARCHIVE_READ_ERRORS = (zipfile.BadZipFile, zlib.error, EOFError)
 
 
 @dataclass(frozen=True)
@@ -76,6 +81,7 @@ class BackupIntegrityReport:
     database_quick_check: str | None = None
     database_size: int | None = None
     database_empty: bool | None = None
+    archive_error: BaseException | None = None
 
     @property
     def ok(self) -> bool:
@@ -227,6 +233,7 @@ def inspect_backup_integrity(
     db_quick: str | None = None
     db_size: int | None = None
     db_empty: bool | None = None
+    archive_error: BaseException | None = None
 
     if not path.is_file():
         issues.append(_error("file_missing", f"Soubor neexistuje: {path}"))
@@ -263,7 +270,8 @@ def inspect_backup_integrity(
             try:
                 raw_meta = zf.read(METADATA_FILENAME)
                 meta_data = json.loads(raw_meta.decode("utf-8"))
-            except zipfile.BadZipFile as exc:
+            except ARCHIVE_READ_ERRORS as exc:
+                archive_error = exc
                 issues.append(
                     _error("bad_zip", f"Poškozený ZIP při čtení metadata: {exc}")
                 )
@@ -271,6 +279,7 @@ def inspect_backup_integrity(
                     status=INTEGRITY_INVALID,
                     issues=issues,
                     package_path=str(path),
+                    archive_error=archive_error,
                 )
             except (UnicodeDecodeError, json.JSONDecodeError, KeyError) as exc:
                 issues.append(
@@ -451,19 +460,13 @@ def inspect_backup_integrity(
 
                 try:
                     data = zf.read(archive_path)
-                except zipfile.BadZipFile as exc:
+                except ARCHIVE_READ_ERRORS as exc:
+                    if archive_error is None:
+                        archive_error = exc
                     issues.append(
                         _error(
                             "bad_zip",
                             f"Poškozený ZIP při čtení {archive_path}: {exc}",
-                        )
-                    )
-                    continue
-                except Exception as exc:  # noqa: BLE001
-                    issues.append(
-                        _error(
-                            "unreadable_file",
-                            f"Soubor nelze přečíst z archivu: {archive_path} ({exc}).",
                         )
                     )
                     continue
@@ -519,7 +522,9 @@ def inspect_backup_integrity(
                     metadata=metadata,
                     issues=issues,
                 )
-    except zipfile.BadZipFile as exc:
+    except ARCHIVE_READ_ERRORS as exc:
+        if archive_error is None:
+            archive_error = exc
         issues.append(_error("bad_zip", f"Poškozený nebo nečitelný ZIP: {exc}"))
 
     return BackupIntegrityReport(
@@ -532,6 +537,7 @@ def inspect_backup_integrity(
         database_quick_check=db_quick,
         database_size=db_size,
         database_empty=db_empty,
+        archive_error=archive_error,
     )
 
 
@@ -551,6 +557,8 @@ def assert_backup_integrity(
     )
     if report.status == INTEGRITY_INVALID:
         messages = "; ".join(i.message for i in report.errors) or "Balíček je neplatný."
+        if report.archive_error is not None:
+            raise BackupPackageVerificationError(messages) from report.archive_error
         raise BackupPackageVerificationError(messages)
     if not allow_warnings and report.status == INTEGRITY_VALID_WITH_WARNINGS:
         messages = "; ".join(i.message for i in report.warnings) or "Balíček má varování."

@@ -279,9 +279,11 @@ class InspectionReport2TestCase(unittest.TestCase):
         )
         path = protokol_proverky_service.generate_detailed_report_for_inspection(inspection)
         content = _odt_content(path)
-        self.assertIn("Závada", content)
+        self.assertIn("🔴 Chybí označení — Nevyhovuje", content)
+        self.assertNotIn("Závada", content)
         self.assertNotIn("neshoda", content.casefold())
         self.assertIn("Podrobný přehled zjištění", content)
+        self.assertNotIn("Detail zjištění", content)
         self.assertNotIn("Významná zjištění", content)
 
     def test_appendix_a_and_b_in_detailed_report(self) -> None:

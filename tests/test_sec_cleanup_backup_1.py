@@ -12,8 +12,9 @@ from unittest.mock import patch
 
 from core.backup.constants import BACKUP_EXTENSION
 from core.backup.package_create import InstanceBackupError
+from tests.writable_temp import writable_test_directory
 
-_TEST_ROOT = Path(__file__).resolve().parents[1] / ".test-tmp" / "sec-cleanup-backup-1"
+_TEST_ROOT = writable_test_directory("sec-cleanup-backup-1")
 _HOME = _TEST_ROOT / "home"
 
 if _TEST_ROOT.exists():

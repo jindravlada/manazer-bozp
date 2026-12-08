@@ -4,15 +4,18 @@ from datetime import date, datetime
 
 from core.shared.constants import (
     CONTROL_RESULT_NEVYHOVUJE,
+    CONTROL_RESULT_NEVZTAHUJE_SE,
     CONTROL_RESULT_VYHOVUJE,
     CONTROL_RESULT_VYHOVUJE_S_DOPORUCENIM,
     ENTITY_AUDITY,
+    NOT_ASSESSABLE_LABEL,
     FINDING_STATUS_OTEVRENE,
     FINDING_STATUS_V_PROCESU,
 )
 from core.shared.finding_display import finding_status_label, finding_type_label
 from core.shared.sluzby.control_activity_statistics_service import (
     control_activity_statistics_service,
+    ratings_not_assessable,
 )
 from core.shared.sluzby.control_result_service import control_result_service
 from core.shared.sluzby.finding_service import finding_service
@@ -105,7 +108,10 @@ _MATURITY_LEGEND_REFERENCE = (
 
 
 def _overall_rating_heading(emoji: str) -> str:
-    return f"CELKOVÉ HODNOCENÍ {emoji}"
+    mark = str(emoji or "").strip()
+    if not mark:
+        return "CELKOVÉ HODNOCENÍ"
+    return f"CELKOVÉ HODNOCENÍ {mark}"
 
 
 def _text(value) -> str:
@@ -202,6 +208,19 @@ class AuditAnnualMetrics:
     measures_total: int
     measures_open: int
     measures_closed: int
+    ratings_nevztahuje_se: int = 0
+
+    def not_assessable(self) -> bool:
+        return ratings_not_assessable(
+            self.ratings_vyhovuje,
+            self.ratings_vyhovuje_s_doporucenim,
+            self.ratings_nevyhovuje,
+            self.ratings_nevztahuje_se,
+        )
+
+    def scoring_points_count(self) -> int:
+        """Jmenovatel procenta neshod a váženého skóre. Bez „Nevztahuje se“."""
+        return self.control_points_count - self.ratings_nevztahuje_se
 
     def normalized(self) -> AuditAnnualNormalizedMetrics:
         return AuditAnnualNormalizedMetrics.from_metrics(self)
@@ -215,6 +234,7 @@ class AuditAnnualMetrics:
             f"Vyhovuje: {self.ratings_vyhovuje}",
             f"Vyhovuje s doporučením: {self.ratings_vyhovuje_s_doporucenim}",
             f"Nevyhovuje: {self.ratings_nevyhovuje}",
+            f"Nevztahuje se: {self.ratings_nevztahuje_se}",
             f"Zjištění: {self.findings_count}",
             f"Uložená opatření: {self.measures_total}",
             f"Otevřená opatření: {self.measures_open}",
@@ -280,6 +300,7 @@ class AuditAnnualSeverityMetrics:
     open_critical_overdue: int
     open_high_overdue: int
     repeated_problems_count: int
+    not_assessable: bool = False
 
     def count_for(self, severity: str) -> int:
         return int(self.counts_by_severity.get(severity, 0))
@@ -288,7 +309,10 @@ class AuditAnnualSeverityMetrics:
         normalized = metrics.normalized()
         return [
             "Ukazatele výkonnosti systému řízení:",
-            _format_ratio("Neshody", normalized.neshody_per_audit),
+            _format_ratio(
+                "Nevyhovující auditní tvrzení",
+                normalized.neshody_per_audit,
+            ),
             _format_ratio("Doporučení", normalized.doporuceni_per_audit),
             _format_ratio("Zjištění", normalized.zjisteni_per_audit),
             _format_ratio("Opatření", normalized.opatreni_per_audit),
@@ -304,8 +328,18 @@ class AuditAnnualSeverityMetrics:
                 f"{self.score_per_audit:.2f}" if self.score_per_audit is not None else "—"
             ),
             "otevrena_opatreni_po_terminu": str(self.overdue_open_measures),
-            "podil_nevyhovuje_procent": f"{self.nevyhovuje_percent:.2f}",
+            "podil_nevyhovuje_procent": self.noncompliance_share_value(),
         }
+
+    def noncompliance_share_value(self) -> str:
+        if self.not_assessable:
+            return NOT_ASSESSABLE_LABEL
+        return f"{self.nevyhovuje_percent:.2f}"
+
+    def noncompliance_share_text(self) -> str:
+        if self.not_assessable:
+            return NOT_ASSESSABLE_LABEL
+        return f"{self.nevyhovuje_percent:.2f} %"
 
 
 @dataclass(frozen=True)
@@ -341,7 +375,7 @@ class AuditProcessMaturityItem:
         trend_suffix = f"\n   Trend: {self.trend_label}" if self.trend_label else ""
         return (
             f"{self.maturity_emoji} {self.process_name}\n"
-            f"   {self.nevyhovuje_count} neshod · "
+            f"   {self.nevyhovuje_count} nevyhovujících auditních tvrzení · "
             f"{self.doporuceni_count} doporučení · "
             f"{self.open_findings_count} otevřených zjištění{trend_suffix}\n"
             f"   {self.summary}"
@@ -663,6 +697,7 @@ class AuditAnnualExportContextService:
         ratings_vyhovuje = 0
         ratings_vyhovuje_s_doporucenim = 0
         ratings_nevyhovuje = 0
+        ratings_nevztahuje_se = 0
         findings_count = 0
         measures_total = 0
         measures_open = 0
@@ -675,10 +710,13 @@ class AuditAnnualExportContextService:
                 workplaces.add(audit.workplace_name)
 
             rows = self._control_results_in_audit_scope(audit)
-            control_points_count += len(rows)
             for row in rows:
                 if row.source_area_id:
                     processes.add(str(row.source_area_id))
+                control_points_count += 1
+                if row.result == CONTROL_RESULT_NEVZTAHUJE_SE:
+                    ratings_nevztahuje_se += 1
+                    continue
                 if row.result == CONTROL_RESULT_VYHOVUJE:
                     ratings_vyhovuje += 1
                 elif row.result == CONTROL_RESULT_VYHOVUJE_S_DOPORUCENIM:
@@ -709,6 +747,7 @@ class AuditAnnualExportContextService:
             measures_total=measures_total,
             measures_open=measures_open,
             measures_closed=measures_closed,
+            ratings_nevztahuje_se=ratings_nevztahuje_se,
         )
 
     def _load_historical_series(
@@ -883,9 +922,10 @@ class AuditAnnualExportContextService:
                     seen_overdue_task_ids.add(task.id)
                     overdue_open_measures += 1
 
+        scoring_points = metrics.scoring_points_count()
         nevyhovuje_percent = (
-            metrics.ratings_nevyhovuje / metrics.control_points_count * 100
-            if metrics.control_points_count > 0
+            metrics.ratings_nevyhovuje / scoring_points * 100
+            if scoring_points > 0
             else 0.0
         )
         repeated_problems_count = sum(1 for problem in attention_problems if problem.count > 1)
@@ -899,6 +939,7 @@ class AuditAnnualExportContextService:
             open_critical_overdue=open_critical_overdue,
             open_high_overdue=open_high_overdue,
             repeated_problems_count=repeated_problems_count,
+            not_assessable=metrics.not_assessable(),
         )
 
     def _performance_input_from(
@@ -913,6 +954,7 @@ class AuditAnnualExportContextService:
         return PerformanceEvaluationInput(
             activities_count=metrics.audits_count,
             control_points_count=metrics.control_points_count,
+            scoring_points_count=metrics.scoring_points_count(),
             workplaces_covered_count=metrics.workplaces_count,
             workplaces_total_count=len(workplaces),
             noncompliance_count=metrics.ratings_nevyhovuje,
@@ -939,7 +981,7 @@ class AuditAnnualExportContextService:
         comparison: AuditAnnualYearComparison,
         history: AuditAnnualHistoricalSeries,
     ) -> PerformanceRatingResult:
-        return performance_evaluation_methodology_service.determine_rating(
+        result = performance_evaluation_methodology_service.determine_rating(
             self._performance_input_from(
                 metrics=metrics,
                 severity=severity,
@@ -948,6 +990,13 @@ class AuditAnnualExportContextService:
             ),
             domain=EVALUATION_DOMAIN_AUDIT_MANAGEMENT,
         )
+        if metrics.not_assessable() and result.level == RATING_GREEN:
+            return PerformanceRatingResult(
+                level="nelze_hodnotit",
+                emoji="",
+                headline=NOT_ASSESSABLE_LABEL,
+            )
+        return result
 
     def _performance_signals(
         self,
@@ -1007,7 +1056,8 @@ class AuditAnnualExportContextService:
             and current_normalized.neshody_per_audit < previous_normalized.neshody_per_audit
         ):
             return (
-                "Přestože meziročně došlo ke snížení počtu neshod na jeden audit "
+                "Přestože meziročně došlo ke snížení počtu nevyhovujících "
+                "auditních tvrzení na jeden audit "
                 f"z {previous_normalized.neshody_per_audit:.2f} "
                 f"na {current_normalized.neshody_per_audit:.2f}"
             )
@@ -1313,7 +1363,7 @@ class AuditAnnualExportContextService:
             f"Výkonnost systému řízení v roce {metrics.year} je hodnocena jako "
             f"{rating.headline.split('–', 1)[-1].strip().rstrip('.') if '–' in rating.headline else rating.headline}.\n"
             f"Průměrná vyspělost řídicích procesů: {process_maturity.average_maturity_text()}.\n"
-            f"Podíl nevyhovujících auditních tvrzení: {severity.nevyhovuje_percent:.2f} %.\n"
+            f"Podíl nevyhovujících auditních tvrzení: {severity.noncompliance_share_text()}.\n"
             f"Váhové skóre zjištění: {severity.weighted_score} "
             f"({_format_ratio('Váhové skóre', severity.score_per_audit).replace('Váhové skóre: ', '')})."
         )
@@ -1390,11 +1440,19 @@ class AuditAnnualExportContextService:
         current_normalized = metrics.normalized()
         lines = [
             f"Audity: {previous_metrics.audits_count} → {metrics.audits_count}",
-            _format_ratio("Neshody", previous_normalized.neshody_per_audit).replace(
-                "Neshody:", f"Neshody {previous_year}:"
+            _format_ratio(
+                "Nevyhovující auditní tvrzení",
+                previous_normalized.neshody_per_audit,
+            ).replace(
+                "Nevyhovující auditní tvrzení:",
+                f"Nevyhovující auditní tvrzení {previous_year}:",
             ),
-            _format_ratio("Neshody", current_normalized.neshody_per_audit).replace(
-                "Neshody:", f"Neshody {year}:"
+            _format_ratio(
+                "Nevyhovující auditní tvrzení",
+                current_normalized.neshody_per_audit,
+            ).replace(
+                "Nevyhovující auditní tvrzení:",
+                f"Nevyhovující auditní tvrzení {year}:",
             ),
             f"Otevřená opatření: {previous_metrics.measures_open} → {metrics.measures_open}",
         ]
@@ -1432,9 +1490,13 @@ class AuditAnnualExportContextService:
                 and curr_norm.neshody_per_audit is not None
                 and curr_norm.neshody_per_audit < prev_norm.neshody_per_audit
             ):
-                bullets.append("• Největší zlepšení: snížení neshod na audit.")
+                bullets.append(
+                    "• Největší zlepšení: snížení nevyhovujících auditních tvrzení na audit."
+                )
             else:
-                bullets.append("• Vývoj: sledovat trend neshod a plnění opatření.")
+                bullets.append(
+                    "• Vývoj: sledovat trend nevyhovujících auditních tvrzení a plnění opatření."
+                )
         else:
             bullets.append("• Největší zlepšení: první hodnocené období – referenční báze.")
 
@@ -1464,7 +1526,7 @@ class AuditAnnualExportContextService:
     ) -> str:
         detail = (
             f"Průměrná vyspělost systému řízení: {process_maturity.average_maturity_text()}.\n"
-            f"Podíl nevyhovujících auditních tvrzení: {severity.nevyhovuje_percent:.2f} %.\n"
+            f"Podíl nevyhovujících auditních tvrzení: {severity.noncompliance_share_text()}.\n"
             f"Váhové skóre zjištění: {severity.weighted_score} "
             f"({_format_ratio('Váhové skóre', severity.score_per_audit).replace('Váhové skóre: ', '')}).\n"
             f"{DATA_REPRESENTATIVENESS_LABEL}: {methodology.reliability.label}.\n"

@@ -23,8 +23,9 @@ from core.services.photo_optimization import (
     optimize_photo_for_storage,
     write_internal_photo_bytes,
 )
+from tests.writable_temp import writable_test_directory
 
-_TEST_ROOT = Path(__file__).resolve().parents[1] / ".test-tmp" / "sec-hardening-photo-2"
+_TEST_ROOT = writable_test_directory("sec-hardening-photo-2")
 _HOME = _TEST_ROOT / "home"
 
 if _TEST_ROOT.exists():

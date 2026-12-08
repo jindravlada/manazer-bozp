@@ -4,7 +4,8 @@ import logging
 from copy import deepcopy
 import threading
 
-from PySide6.QtCore import Qt
+import shiboken6
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QApplication,
@@ -90,6 +91,16 @@ from moduly.nastaveni.sluzby.settings_service import settings_service
 
 logger = logging.getLogger(__name__)
 
+# Wrapper zůstává, dokud deleteLater nesmaže C++ objekt. Sběrač ho nesmí smazat dřív.
+_PENDING_DIALOG_RELEASE: list[QDialog] = []
+
+
+def _drop_released_dialog(dialog: QDialog) -> None:
+    try:
+        _PENDING_DIALOG_RELEASE.remove(dialog)
+    except ValueError:
+        pass
+
 
 class AudityKnowledgeEditorDialog(QDialog):
     """Editor metodiky auditora — editace metadat procesu a oblastí ověření."""
@@ -128,6 +139,7 @@ class AudityKnowledgeEditorDialog(QDialog):
         self._save_result: AuditMethodSaveResult | None = None
         self._save_failed_message: str | None = None
         self._allow_close_after_save = False
+        self._release_scheduled = False
         self._reload_failed_after_save = False
         self._save_runner.succeeded.connect(self._on_save_succeeded)
         self._save_runner.failed.connect(self._on_save_failed)
@@ -741,6 +753,7 @@ class AudityKnowledgeEditorDialog(QDialog):
                 self.accept()
             else:
                 super().reject()
+                self._schedule_release()
 
     def _on_save_succeeded(self, result: object) -> None:
         self._save_outcome = "succeeded"
@@ -794,6 +807,7 @@ class AudityKnowledgeEditorDialog(QDialog):
                 self.accept()
             else:
                 super().reject()
+                self._schedule_release()
             return
 
         progress = self._save_progress
@@ -929,6 +943,40 @@ class AudityKnowledgeEditorDialog(QDialog):
     def _request_close(self) -> None:
         if self._confirm_close():
             super().reject()
+            self._schedule_release()
+
+    def _schedule_release(self) -> None:
+        """Jedno deleteLater ve vlákně GUI, až po návratu z aktuální smyčky."""
+        if self._release_scheduled:
+            return
+        if self._save_runner.is_running():
+            return
+        if self._save_busy and not self._allow_close_after_save:
+            return
+        self._release_scheduled = True
+        if self not in _PENDING_DIALOG_RELEASE:
+            _PENDING_DIALOG_RELEASE.append(self)
+        QTimer.singleShot(0, self._defer_release)
+
+    def _defer_release(self) -> None:
+        if self._save_runner.is_running() or (
+            self._save_busy and not self._allow_close_after_save
+        ):
+            self._release_scheduled = False
+            _drop_released_dialog(self)
+            return
+        if not shiboken6.isValid(self):
+            _drop_released_dialog(self)
+            return
+
+        def _release_after_destruction(
+            *_args: object,
+            dialog: QDialog = self,
+        ) -> None:
+            QTimer.singleShot(0, lambda dialog=dialog: _drop_released_dialog(dialog))
+
+        self.destroyed.connect(_release_after_destruction)
+        self.deleteLater()
 
     def _confirm_close(self) -> bool:
         if self._save_busy:
@@ -952,28 +1000,33 @@ class AudityKnowledgeEditorDialog(QDialog):
     def closeEvent(self, event: QCloseEvent) -> None:
         if self._allow_close_after_save:
             event.accept()
+            self._schedule_release()
             return
         if self._save_busy:
             event.ignore()
             return
         if self._confirm_close():
             event.accept()
+            self._schedule_release()
         else:
             event.ignore()
 
     def reject(self) -> None:
         if self._allow_close_after_save:
             super().reject()
+            self._schedule_release()
             return
         if self._save_busy:
             return
         if self._confirm_close():
             super().reject()
+            self._schedule_release()
 
     def accept(self) -> None:
         if self._save_busy and not self._allow_close_after_save:
             return
         super().accept()
+        self._schedule_release()
 
     def _apply_initial_context(
         self,

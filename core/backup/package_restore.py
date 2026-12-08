@@ -38,6 +38,7 @@ from core.backup.constants import (
 from core.backup.package_create import DATABASE_ARCHIVE_NAME
 from core.backup.package_extract import SafeExtractError, safe_extract_zip_member
 from core.backup.package_integrity import (
+    ARCHIVE_READ_ERRORS,
     BackupIntegrityReport,
     BackupPackageVerificationError,
     inspect_backup_integrity,
@@ -704,7 +705,7 @@ def restore_instance_backup(
                         raise InstanceRestoreError(
                             RESTORE_ERR_WRITE_ERROR, msg, phase="extract"
                         ) from exc
-        except zipfile.BadZipFile as exc:
+        except ARCHIVE_READ_ERRORS as exc:
             raise InstanceRestoreError(
                 RESTORE_ERR_BAD_ARCHIVE, f"Poškozený archiv: {exc}", phase="extract"
             ) from exc

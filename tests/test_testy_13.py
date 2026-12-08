@@ -347,20 +347,18 @@ class ExamRetrainingDashboardTests(_ExamData, unittest.TestCase):
         self.assertEqual(widget.valid_card.value_label.text(), "2")
         self.assertEqual(widget.expired_card.value_label.text(), "3")
         self.assertEqual(widget.unfinished_card.value_label.text(), "5")
-        self.assertTrue(widget._day_timer.isSingleShot())
+        self.assertFalse(hasattr(widget, "_day_timer"))
         widget.deleteLater()
 
-    def test_midnight_timer_runs_only_while_panel_is_shown(self) -> None:
+    def test_panel_has_no_separate_midnight_timer(self) -> None:
         widget = ExamRetrainingWidget()
         widget.today_override = TODAY
-        self.assertFalse(widget._day_timer.isActive())
+        self.assertFalse(hasattr(widget, "_day_timer"))
         widget.show()
         QApplication.processEvents()
-        self.assertTrue(widget._day_timer.isSingleShot())
-        self.assertGreaterEqual(widget._day_timer.interval(), 1000)
         widget.hide()
         QApplication.processEvents()
-        self.assertFalse(widget._day_timer.isActive())
+        self.assertFalse(hasattr(widget, "_day_timer"))
         widget.deleteLater()
 
     def test_disabled_module_hides_panel_without_loading_summary(self) -> None:

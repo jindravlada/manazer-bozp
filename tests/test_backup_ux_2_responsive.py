@@ -235,39 +235,42 @@ class BackupUx2ResponsiveTestCase(unittest.TestCase):
             return _fake_restore_result()
 
         def inspect_dialog() -> None:
-            if not entered.wait(timeout=2):
-                proceed.set()
+            if captured.get("done"):
                 return
             dialog = self.service._restore_progress_dialog
-            self.assertIsNotNone(dialog)
-            assert dialog is not None
-            QApplication.sendPostedEvents()
-            self._app.processEvents()
-            captured["visible"] = dialog.isVisible()
-            captured["title"] = dialog.windowTitle()
-            captured["modal"] = dialog.isModal()
-            captured["modality"] = dialog.windowModality()
-            captured["phase"] = dialog._phase_label.text()
-            captured["bar_max"] = dialog._progress_bar.maximum()
-            captured["cancel_visible"] = dialog._cancel_btn.isVisible()
-            event = QCloseEvent()
-            dialog.closeEvent(event)
-            captured["close_accepted"] = event.isAccepted()
-            captured["still_visible"] = dialog.isVisible()
-            dialog.reject()
-            captured["after_escape"] = dialog.isVisible()
-            proceed.set()
+            if dialog is None or not entered.is_set():
+                return
+            captured["done"] = True
+            try:
+                QApplication.sendPostedEvents()
+                self._app.processEvents()
+                captured["visible"] = dialog.isVisible()
+                captured["title"] = dialog.windowTitle()
+                captured["modal"] = dialog.isModal()
+                captured["modality"] = dialog.windowModality()
+                captured["phase"] = dialog._phase_label.text()
+                captured["bar_max"] = dialog._progress_bar.maximum()
+                captured["cancel_visible"] = dialog._cancel_btn.isVisible()
+                event = QCloseEvent()
+                dialog.closeEvent(event)
+                captured["close_accepted"] = event.isAccepted()
+                captured["still_visible"] = dialog.isVisible()
+                dialog.reject()
+                captured["after_escape"] = dialog.isVisible()
+            finally:
+                proceed.set()
 
         timer = QTimer(self.parent)
-        timer.setSingleShot(True)
+        timer.setInterval(15)
         timer.timeout.connect(inspect_dialog)
-        timer.start(30)
+        timer.start()
         try:
             ok = self._run_restore(
                 create_side_effect=fake_create,
                 restore_side_effect=fake_restore,
             )
         finally:
+            timer.stop()
             proceed.set()
 
         self.assertTrue(ok)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import html
 import json
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, QObject, QTimer, Signal, Slot
@@ -131,6 +131,7 @@ class NovinkyTab(QWidget):
         self._thread: QThread | None = None
         self._worker: _Kontrola | None = None
         self._plan_aktivni = False
+        self._dalsi_kontrola = None
         self._cas = None
         self._opakovani = 0
         self._ohlasit = True
@@ -212,9 +213,26 @@ class NovinkyTab(QWidget):
         self._cas = now or nyni
         self._tik()
 
+    def zkontroluj_splatnost(self) -> None:
+        """Lehká kontrola po probuzení. Bez sítě, dokud termín nenastal."""
+        if not self._plan_aktivni:
+            return
+        if self._thread is not None and self._thread.isRunning():
+            return
+        if not (
+            self.auto_check.isChecked()
+            and automaticka_kontrola_povolena(self._uloziste)
+        ):
+            return
+        deadline = self._dalsi_kontrola
+        if deadline is None or self._cas() < deadline:
+            return
+        self._tik()
+
     def zkontrolovat(self, *, ohlasit: bool = True) -> None:
         if self._thread is not None and self._thread.isRunning():
             return
+        self._dalsi_kontrola = None
         self._ohlasit = ohlasit
         self.check_btn.setEnabled(False)
         if ohlasit:
@@ -241,8 +259,17 @@ class NovinkyTab(QWidget):
         self._zastav()
         super().closeEvent(event)
 
+    def _odloz_kontrolu(self, sekund: int) -> None:
+        if sekund > 0:
+            self._dalsi_kontrola = self._cas() + timedelta(seconds=sekund)
+            self._timer.start(sekund * 1000)
+        else:
+            self._dalsi_kontrola = None
+            self._timer.stop()
+
     def _zastav(self) -> None:
         self._plan_aktivni = False
+        self._dalsi_kontrola = None
         self._timer.stop()
         prestan_sledovat(self._automatika_z_venku)
         thread = self._thread
@@ -262,7 +289,7 @@ class NovinkyTab(QWidget):
         if povoleno:
             self._tik()
         else:
-            self._timer.stop()
+            self._odloz_kontrolu(0)
 
     def _automatika_z_venku(self, povoleno: bool) -> None:
         if self.auto_check.isChecked() == povoleno:
@@ -275,13 +302,13 @@ class NovinkyTab(QWidget):
         if povoleno:
             self._tik()
         else:
-            self._timer.stop()
+            self._odloz_kontrolu(0)
 
     def _tik(self) -> None:
         if not self._plan_aktivni:
             return
         if self._thread is not None and self._thread.isRunning():
-            self._timer.start(30_000)
+            self._odloz_kontrolu(30)
             return
         povoleno = self.auto_check.isChecked() and automaticka_kontrola_povolena(self._uloziste)
         tydny = set(nacti(self._uloziste).tydny)
@@ -289,10 +316,7 @@ class NovinkyTab(QWidget):
         if rozhodnuti.kontrolovat:
             self.zkontrolovat(ohlasit=False)
             return
-        if rozhodnuti.cekat_sekund > 0:
-            self._timer.start(rozhodnuti.cekat_sekund * 1000)
-        else:
-            self._timer.stop()
+        self._odloz_kontrolu(rozhodnuti.cekat_sekund)
 
     def _naplanuj_po_kontrole(self, vysledek) -> None:
         if not self._plan_aktivni:
@@ -314,9 +338,9 @@ class NovinkyTab(QWidget):
             opakovani=krok,
         )
         if cekat > 0 and povoleno:
-            self._timer.start(cekat * 1000)
+            self._odloz_kontrolu(cekat)
         else:
-            self._timer.stop()
+            self._odloz_kontrolu(0)
 
     @Slot(object)
     def _dokonceno(self, vysledek) -> None:

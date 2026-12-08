@@ -145,6 +145,7 @@ class ZaverecnaZpravaService:
         ])
 
         dalsi_zjisteni = self._join_nonempty([
+            data.get("mu_nepotvrzene_hypotezy"),
             data.get("analyza_prvotni_pricina"),
             data.get("analyza_poznamka_bozp"),
             data.get("ohledani_popis_mista"),

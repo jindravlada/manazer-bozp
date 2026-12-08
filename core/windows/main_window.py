@@ -1,8 +1,9 @@
 from datetime import date
 
-from PySide6.QtCore import QSize, QStringListModel, Qt
+from PySide6.QtCore import QEvent, QSize, QStringListModel, Qt, QTimer
 from PySide6.QtGui import QCloseEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QApplication,
     QCompleter,
     QDialog,
     QFrame,
@@ -16,6 +17,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QStackedWidget,
     QStatusBar,
+    QTableWidget,
     QToolBar,
     QVBoxLayout,
     QWidget,
@@ -32,6 +34,48 @@ from core.windows.about_dialog import AboutDialog
 from core.search import global_search_service
 from core.search.global_search_result import GlobalSearchResult
 from core.search.ui.global_search_dialog import GlobalSearchDialog
+
+
+def _capture_table_selection(page) -> list[tuple]:
+    """Zapamatuje vybrané řádky podle textu prvního sloupce a řazení."""
+    captured = []
+    if page is None:
+        return captured
+    for table in page.findChildren(QTableWidget):
+        header = table.horizontalHeader()
+        selected = []
+        for index in table.selectionModel().selectedRows():
+            item = table.item(index.row(), 0)
+            if item is not None and item.text():
+                selected.append(item.text())
+        captured.append(
+            (
+                table,
+                tuple(selected),
+                header.sortIndicatorSection(),
+                header.sortIndicatorOrder(),
+            )
+        )
+    return captured
+
+
+def _restore_table_selection(captured: list[tuple]) -> None:
+    for table, selected, section, order in captured:
+        header = table.horizontalHeader()
+        if (
+            table.isSortingEnabled()
+            and section >= 0
+            and header.sortIndicatorSection() != section
+        ):
+            table.sortItems(section, order)
+        if not selected:
+            continue
+        wanted = set(selected)
+        table.clearSelection()
+        for row in range(table.rowCount()):
+            item = table.item(row, 0)
+            if item is not None and item.text() in wanted:
+                table.selectRow(row)
 
 
 class MainWindow(QMainWindow):
@@ -141,14 +185,108 @@ class MainWindow(QMainWindow):
         spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         toolbar.addWidget(spacer)
 
-        toolbar.addWidget(QLabel(self._format_today_cs()))
+        self._today_provider = date.today
+        self._date_label = QLabel(self._format_today_cs())
+        toolbar.addWidget(self._date_label)
+        self._seen_date = self._observed_today()
+        self._date_refresh_pending = False
+        self._date_refreshing = False
+        self._today_provider = date.today
+        self._date_timer = QTimer(self)
+        self._date_timer.setTimerType(Qt.TimerType.CoarseTimer)
+        self._date_timer.setInterval(60_000)
+        self._date_timer.timeout.connect(self._pulse_local_date)
+        self._date_timer.start()
+        application = QApplication.instance()
+        if application is not None:
+            application.applicationStateChanged.connect(self._on_application_state)
+            application.focusChanged.connect(self._on_focus_for_pending_date)
 
         self.addToolBar(toolbar)
 
-    def _format_today_cs(self) -> str:
+    def _format_today_cs(self, today: date | None = None) -> str:
         days = ["Pondělí", "Úterý", "Středa", "Čtvrtek", "Pátek", "Sobota", "Neděle"]
-        today = date.today()
-        return f"{days[today.weekday()]} {today.strftime('%d.%m.%Y')}"
+        current = today or self._observed_today()
+        return f"{days[current.weekday()]} {current.strftime('%d.%m.%Y')}"
+
+    def _observed_today(self) -> date:
+        return self._today_provider()
+
+    def _on_application_state(self, state) -> None:
+        if state == Qt.ApplicationState.ApplicationActive:
+            self._pulse_local_date()
+
+    def _on_focus_for_pending_date(self, _old, _new) -> None:
+        if self._date_refresh_pending:
+            self._pulse_local_date()
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if (
+            event.type() == QEvent.Type.ActivationChange
+            and self.isActiveWindow()
+        ):
+            self._pulse_local_date()
+
+    def _pulse_local_date(self) -> None:
+        """Stejné datum nic nepřekresluje. Novinky se kontrolují jen při splatnosti."""
+        if self._date_refreshing:
+            return
+        current = self._observed_today()
+        if current != self._seen_date:
+            self._seen_date = current
+            self._date_label.setText(self._format_today_cs(current))
+            self._date_refresh_pending = True
+        self._pulse_news_due()
+        if not self._date_refresh_pending or not self._date_refresh_is_safe():
+            return
+        self._date_refreshing = True
+        self._date_refresh_pending = False
+        try:
+            self._refresh_visible_module_for_new_date()
+        finally:
+            self._date_refreshing = False
+
+    def _pulse_news_due(self) -> None:
+        page = self._page_widgets.get("agenda")
+        tab = getattr(page, "novinky_tab", None)
+        check = getattr(tab, "zkontroluj_splatnost", None)
+        if callable(check):
+            check()
+
+    def _date_refresh_is_safe(self) -> bool:
+        if self._electronic_exam_locked:
+            return False
+        application = QApplication.instance()
+        if application is not None and application.activeModalWidget() is not None:
+            return False
+        from core.widgets.long_operation_runner import LongOperationRunner
+
+        for widget in QApplication.topLevelWidgets():
+            if isinstance(widget, QDialog) and widget.isVisible() and widget is not self:
+                return False
+            for runner in widget.findChildren(LongOperationRunner):
+                if runner.is_running():
+                    return False
+        for page in self._page_widgets.values():
+            for name in (
+                "has_unsaved_changes",
+                "employer_has_unsaved_changes",
+                "is_dirty",
+            ):
+                probe = getattr(page, name, None)
+                if callable(probe) and probe():
+                    return False
+        return True
+
+    def _refresh_visible_module_for_new_date(self) -> None:
+        page = self.current_page_widget()
+        refresh = getattr(page, "refresh", None)
+        if not callable(refresh):
+            return
+        captured = _capture_table_selection(page)
+        refresh()
+        _restore_table_selection(captured)
 
     def _load_modules(self):
         for module in self.module_manager.get_modules():
@@ -212,6 +350,13 @@ class MainWindow(QMainWindow):
             from moduly.agenda.ui.agenda_page import AgendaPage
 
             page = AgendaPage(open_attention_callback=self._open_attention_item)
+            page.set_dashboard_refresh_callback(self._refresh_dashboard_and_agenda)
+            return page
+
+        if module.key == "ukoly":
+            from moduly.ukoly.ui.ukoly_page import UkolyPage
+
+            page = UkolyPage()
             page.set_dashboard_refresh_callback(self._refresh_dashboard_and_agenda)
             return page
 
@@ -413,6 +558,8 @@ class MainWindow(QMainWindow):
             self._workspace_stack.setCurrentWidget(self._exam_cover)
         else:
             self._workspace_stack.setCurrentWidget(self._workspace)
+            if self._date_refresh_pending:
+                self._pulse_local_date()
 
     def restore_after_written_exam(self, exam_id: int) -> None:
         """Po předání počítače vrátí Manažer na záložku Zkoušky."""

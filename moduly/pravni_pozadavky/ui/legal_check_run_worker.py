@@ -1,8 +1,9 @@
 """Vlákno automatické kontroly změn.
 
-Životní cyklus odpovídá ``LongOperationRunner``: výsledek workeru jde do GUI
-výhradně přes ``Qt.QueuedConnection``, widgety sahá jen dialog v GUI vlákně
-a ``deleteLater`` workeru i ``QThread`` proběhne až po zpracování finálního stavu.
+Výsledek workeru jde do GUI výhradně přes ``Qt.QueuedConnection``. Widgety sahá
+jen dialog v GUI vlákně. Worker se maže ve svém vlákně, vlákno a shutdown
+jedním ``deleteLater`` ve vlákně GUI. Python wrapper zůstane, dokud C++ objekt
+skutečně nezanikne.
 
 ``LongOperationRunner`` se nepoužívá přímo. Kontrola změn má jiné signály průběhu
 a stav ``CHECK_RUN_ERROR`` musí zůstat výsledkem ``finished``, ne ``failed``.
@@ -14,7 +15,19 @@ import logging
 import threading
 from datetime import date
 
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, QThread, Signal, Slot
+import shiboken6
+from PySide6.QtCore import (
+    QCoreApplication,
+    QEvent,
+    QEventLoop,
+    QMetaObject,
+    QObject,
+    Qt,
+    QThread,
+    QTimer,
+    Signal,
+    Slot,
+)
 
 from core.services.application_log import ensure_application_file_logging
 from moduly.pravni_pozadavky.constants import (
@@ -27,11 +40,104 @@ from moduly.pravni_pozadavky.sluzby.legal_check_run_service import legal_check_r
 logger = logging.getLogger(__name__)
 
 _ACTIVE_RUNNERS: set[LegalCheckRunThreadRunner] = set()
+# Wrapper držíme jen přes deleteLater. Sběrač ho nesmí smazat dřív.
+_RETAINED: list[QObject] = []
+_quit_hook_apps: set[int] = set()
+_draining_quit = False
 
 
 def active_legal_check_runner_count() -> int:
     """Počet runnerů, jejichž vlákno ještě nedokončilo cleanup."""
     return len(_ACTIVE_RUNNERS)
+
+
+def retained_legal_check_wrapper_count() -> int:
+    """Počet wrapperů čekajících na dokončení deleteLater."""
+    _reap_invalid_wrappers()
+    return len(_RETAINED)
+
+
+def _retain(obj: QObject) -> None:
+    if obj not in _RETAINED:
+        _RETAINED.append(obj)
+
+
+def _release_retained(obj: QObject) -> None:
+    try:
+        _RETAINED.remove(obj)
+    except ValueError:
+        return
+
+
+def _reap_invalid_wrappers() -> None:
+    _RETAINED[:] = [obj for obj in _RETAINED if shiboken6.isValid(obj)]
+
+
+def _hold_until_destroyed(obj: QObject) -> None:
+    """Jedno podržení wrapperu. Uvolnění je až po destruktoru, ve vlákně GUI."""
+    if not shiboken6.isValid(obj) or obj in _RETAINED:
+        return
+    _retain(obj)
+
+    def _drop_later(*_args: object, target: QObject = obj) -> None:
+        QTimer.singleShot(0, lambda target=target: _release_retained(target))
+
+    obj.destroyed.connect(_drop_later)
+
+
+def _ensure_quit_hook() -> None:
+    application = QCoreApplication.instance()
+    if application is None:
+        return
+    key = id(application)
+    if key in _quit_hook_apps:
+        return
+    application.aboutToQuit.connect(_drain_runners_on_quit)
+    _quit_hook_apps.add(key)
+
+
+def _drain_runners_on_quit() -> None:
+    """Zruší běžící kontrolu a počká na úklid. Vlákno se neukončuje násilně."""
+    global _draining_quit
+    if _draining_quit:
+        return
+    _draining_quit = True
+    try:
+        for runner in list(_ACTIVE_RUNNERS):
+            if not shiboken6.isValid(runner):
+                _ACTIVE_RUNNERS.discard(runner)
+                continue
+            if not runner._outcome_emitted:
+                runner.request_cancel()
+        if not _ACTIVE_RUNNERS and not _any_tracked_thread_running():
+            return
+        loop = QEventLoop()
+        timer = QTimer()
+        timer.setInterval(15)
+
+        def _check() -> None:
+            if not _ACTIVE_RUNNERS and not _any_tracked_thread_running():
+                loop.quit()
+
+        timer.timeout.connect(_check)
+        timer.start()
+        _check()
+        if _ACTIVE_RUNNERS or _any_tracked_thread_running():
+            loop.exec()
+        timer.stop()
+    finally:
+        _draining_quit = False
+
+
+def _any_tracked_thread_running() -> bool:
+    running = False
+    for runner in list(_ACTIVE_RUNNERS):
+        if not shiboken6.isValid(runner):
+            _ACTIVE_RUNNERS.discard(runner)
+            continue
+        if runner.is_thread_running():
+            running = True
+    return running
 
 
 class LegalCheckRunWorker(QObject):
@@ -47,41 +153,55 @@ class LegalCheckRunWorker(QObject):
         period_from: date,
         period_to: date,
         cancel_event: threading.Event,
+        request_shutdown,
     ) -> None:
         super().__init__()
         self._period_from = period_from
         self._period_to = period_to
         self._cancel_event = cancel_event
+        self._request_shutdown = request_shutdown
 
     def run(self) -> None:
+        emitted = False
         try:
-            result = legal_check_run_service.run_automatic_check(
-                period_from=self._period_from,
-                period_to=self._period_to,
-                on_status=self.status.emit,
-                on_progress=self.progress.emit,
-                is_cancelled=self._is_cancelled,
-            )
-        except ValueError as exc:
-            self._log_failure(exc)
-            self.failed.emit(str(exc))
-            return
-        except Exception as exc:
-            self._log_failure(exc)
-            self.failed.emit(str(exc))
-            return
+            try:
+                result = legal_check_run_service.run_automatic_check(
+                    period_from=self._period_from,
+                    period_to=self._period_to,
+                    on_status=self.status.emit,
+                    on_progress=self.progress.emit,
+                    is_cancelled=self._is_cancelled,
+                )
+            except ValueError as exc:
+                self._log_failure(exc)
+                self.failed.emit(str(exc))
+                emitted = True
+                return
+            except Exception as exc:
+                self._log_failure(exc)
+                self.failed.emit(str(exc))
+                emitted = True
+                return
 
-        if result.run.status == CHECK_RUN_CANCELLED:
-            self.cancelled.emit()
-            return
-        if result.run.status == CHECK_RUN_COMPLETED:
-            self.finished.emit(result)
-            return
-        if result.run.status == CHECK_RUN_ERROR:
-            self.finished.emit(result)
-            return
+            if result.run.status == CHECK_RUN_CANCELLED:
+                self.cancelled.emit()
+                emitted = True
+                return
+            if result.run.status == CHECK_RUN_COMPLETED:
+                self.finished.emit(result)
+                emitted = True
+                return
+            if result.run.status == CHECK_RUN_ERROR:
+                self.finished.emit(result)
+                emitted = True
+                return
 
-        self.failed.emit("Kontrola změn skončila v neočekávaném stavu.")
+            self.failed.emit("Kontrola změn skončila v neočekávaném stavu.")
+            emitted = True
+        finally:
+            # BaseException se nesmí spolknout. Úklid se jen zařadí a výjimka jde dál.
+            if not emitted:
+                self._request_shutdown()
 
     def request_cancel(self) -> None:
         self._cancel_event.set()
@@ -115,7 +235,8 @@ class _WorkerThreadShutdown(QObject):
         self._started = True
         worker = self._worker
         self._worker = None
-        if worker is not None:
+        if worker is not None and shiboken6.isValid(worker):
+            _retain(worker)
             worker.deleteLater()
             QCoreApplication.sendPostedEvents(
                 worker,
@@ -156,6 +277,7 @@ class LegalCheckRunThreadRunner(QObject):
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
+        _ensure_quit_hook()
         self._cancel_event = threading.Event()
         self._outcome_emitted = False
         self._deletion_scheduled = False
@@ -168,6 +290,7 @@ class LegalCheckRunThreadRunner(QObject):
             period_from=period_from,
             period_to=period_to,
             cancel_event=self._cancel_event,
+            request_shutdown=self._queue_shutdown,
         )
         self._shutdown = _WorkerThreadShutdown(self._worker)
         self._worker.moveToThread(self._thread)
@@ -185,7 +308,22 @@ class LegalCheckRunThreadRunner(QObject):
 
     def is_thread_running(self) -> bool:
         thread = self._thread
-        return thread is not None and thread.isRunning()
+        return (
+            thread is not None
+            and shiboken6.isValid(thread)
+            and thread.isRunning()
+        )
+
+    def _queue_shutdown(self) -> None:
+        shutdown = self._shutdown
+        if shutdown is not None and shiboken6.isValid(shutdown):
+            QMetaObject.invokeMethod(
+                shutdown,
+                "shutdown",
+                Qt.ConnectionType.QueuedConnection,
+            )
+            return
+        self._quit_thread()
 
     def start(self) -> None:
         if self._started:
@@ -310,12 +448,17 @@ class LegalCheckRunThreadRunner(QObject):
         if sender is not None and sender is not self._thread:
             return
         self._cleanup_finished = True
-        self._worker = None
+        thread = self._thread
         shutdown = self._shutdown
+        self._worker = None
         self._shutdown = None
         self._thread = None
         _ACTIVE_RUNNERS.discard(self)
-        if shutdown is not None:
+        _reap_invalid_wrappers()
+        if thread is not None and shiboken6.isValid(thread):
+            _hold_until_destroyed(thread)
+        if shutdown is not None and shiboken6.isValid(shutdown):
+            _hold_until_destroyed(shutdown)
             shutdown.deleteLater()
         self.cleanup_finished.emit()
 

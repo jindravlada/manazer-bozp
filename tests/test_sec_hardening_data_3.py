@@ -17,8 +17,9 @@ from moduly.audity.sluzby.protokol_audit_service import (
     _diag_is_enabled,
     protokol_audit_service,
 )
+from tests.writable_temp import writable_test_directory
 
-_TEST_ROOT = Path(__file__).resolve().parents[1] / ".test-tmp" / "sec-hardening-data-3"
+_TEST_ROOT = writable_test_directory("sec-hardening-data-3")
 
 
 class SecHardeningData3TestCase(unittest.TestCase):

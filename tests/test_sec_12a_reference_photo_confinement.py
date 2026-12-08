@@ -23,8 +23,9 @@ from moduly.proverky.sluzby.proverky_knowledge_service import proverky_knowledge
 from moduly.proverky.sluzby.proverky_reference_photo_service import (
     proverky_reference_photo_service,
 )
+from tests.writable_temp import writable_test_directory
 
-_TEST_ROOT = Path(__file__).resolve().parents[1] / ".test-tmp"
+_TEST_ROOT = writable_test_directory("sec12a")
 
 
 class Sec12aReferencePhotoConfinementTestCase(unittest.TestCase):

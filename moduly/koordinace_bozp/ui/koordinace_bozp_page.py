@@ -29,11 +29,9 @@ from moduly.koordinace_bozp.constants import (
     STATUS_FILTER_ALL,
     STATUS_FILTERS,
     STATUS_FILTER_LABELS,
-    VALIDITY_FILTER_ALL,
-    VALIDITY_FILTER_EXPIRED,
-    VALIDITY_FILTER_EXPIRING,
+    VALIDITY_FILTER_ACTIVE,
+    VALIDITY_FILTERS,
     VALIDITY_FILTER_LABELS,
-    VALIDITY_FILTER_VALID,
 )
 from moduly.koordinace_bozp.sluzby.bozp_coordination_service import (
     bozp_coordination_service,
@@ -95,12 +93,7 @@ class KoordinaceBozpPage(QWidget):
 
         toolbar.addWidget(QLabel("Platnost:"))
         self.validity_filter = QComboBox()
-        for filter_id in (
-            VALIDITY_FILTER_ALL,
-            VALIDITY_FILTER_VALID,
-            VALIDITY_FILTER_EXPIRING,
-            VALIDITY_FILTER_EXPIRED,
-        ):
+        for filter_id in VALIDITY_FILTERS:
             self.validity_filter.addItem(VALIDITY_FILTER_LABELS[filter_id], filter_id)
         toolbar.addWidget(self.validity_filter)
 
@@ -157,7 +150,7 @@ class KoordinaceBozpPage(QWidget):
         super().hideEvent(event)
 
     def current_validity_filter(self) -> str:
-        return self.validity_filter.currentData() or VALIDITY_FILTER_ALL
+        return self.validity_filter.currentData() or VALIDITY_FILTER_ACTIVE
 
     def current_pbp_filter(self) -> str:
         return self.pbp_filter.currentData() or PBP_FILTER_ALL

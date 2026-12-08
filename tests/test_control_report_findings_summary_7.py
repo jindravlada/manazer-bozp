@@ -243,7 +243,7 @@ class ControlReportFindingsSummary7TestCase(unittest.TestCase):
         )
         ctx = bozp_inspection_export_context_service.build(inspection)
         self.assertIn(
-            "Evidence prověrky obsahuje 1 zjištění, z toho 1 závadu.",
+            "V průběhu prověrky byla zjištěna jedna závada.",
             ctx.overall_assessment_text(),
         )
         overview = ctx.results_overview_text()
@@ -264,7 +264,7 @@ class ControlReportFindingsSummary7TestCase(unittest.TestCase):
             inspection
         ).overall_assessment_text()
         self.assertIn(
-            "Evidence prověrky obsahuje 3 zjištění, z toho 3 nedostatky.",
+            "V průběhu prověrky byly zaznamenány tři nedostatky.",
             text,
         )
 
@@ -279,7 +279,7 @@ class ControlReportFindingsSummary7TestCase(unittest.TestCase):
             )
         ctx = bozp_inspection_export_context_service.build(inspection)
         self.assertIn(
-            "Evidence prověrky obsahuje 5 zjištění, z toho 5 příležitostí ke zlepšení.",
+            "V průběhu prověrky bylo zaznamenáno pět příležitostí ke zlepšení.",
             ctx.overall_assessment_text(),
         )
         overview = ctx.results_overview_text()
@@ -308,8 +308,8 @@ class ControlReportFindingsSummary7TestCase(unittest.TestCase):
         ctx = bozp_inspection_export_context_service.build(inspection)
         sentence = ctx.overall_assessment_text()
         self.assertIn(
-            "Evidence prověrky obsahuje 7 zjištění, z toho 1 závadu, "
-            "1 nedostatek a 5 příležitostí ke zlepšení.",
+            "V průběhu prověrky byla zaznamenána jedna závada, "
+            "jeden nedostatek a pět příležitostí ke zlepšení.",
             sentence,
         )
         overview = ctx.results_overview_text()
@@ -337,7 +337,7 @@ class ControlReportFindingsSummary7TestCase(unittest.TestCase):
         )
         ctx = bozp_inspection_export_context_service.build(inspection)
         self.assertIn(
-            "Evidence prověrky obsahuje 2 zjištění, z toho 2 závady.",
+            "V průběhu prověrky byly zjištěny dvě závady.",
             ctx.overall_assessment_text(),
         )
         self.assertIn("Zjištění celkem: 2", ctx.results_overview_text())
@@ -353,7 +353,7 @@ class ControlReportFindingsSummary7TestCase(unittest.TestCase):
         self.assertIn("Zjištění celkem: 2", overview)
         self.assertIn("Závady: 1", overview)
         self.assertIn("Ostatní zjištění: 1", overview)
-        self.assertIn("1 ostatní zjištění", ctx.overall_assessment_text())
+        self.assertIn("jedno ostatní zjištění", ctx.overall_assessment_text())
         self._assert_overview_total_matches_parts(overview)
 
     def test_recommended_result_without_finding_does_not_count(self) -> None:
@@ -379,7 +379,7 @@ class ControlReportFindingsSummary7TestCase(unittest.TestCase):
         )
         ctx = bozp_inspection_export_context_service.build(inspection)
         self.assertIn(
-            "Evidence prověrky obsahuje 1 zjištění, z toho 1 příležitost ke zlepšení.",
+            "V průběhu prověrky byla zaznamenána jedna příležitost ke zlepšení.",
             ctx.overall_assessment_text(),
         )
         self.assertIn("Zjištění celkem: 1", ctx.results_overview_text())
@@ -402,7 +402,7 @@ class ControlReportFindingsSummary7TestCase(unittest.TestCase):
             assessment = context.overall_assessment_text()
             overview = context.results_overview_text()
             context.attention_areas_text()
-        self.assertIn("5 příležitostí ke zlepšení", assessment)
+        self.assertIn("pět příležitostí ke zlepšení", assessment)
         self.assertIn("Zjištění celkem: 5", overview)
 
     def test_inspection_protocol_and_detailed_same_data(self) -> None:
@@ -432,7 +432,7 @@ class ControlReportFindingsSummary7TestCase(unittest.TestCase):
                 inspection
             )
         )
-        sentence = "Evidence prověrky obsahuje 1 zjištění, z toho 1 závadu."
+        sentence = "V průběhu prověrky byla zjištěna jedna závada."
         for content in (protocol, detailed):
             self.assertIn(sentence, content)
             overview = _overview_section(content)
@@ -454,7 +454,7 @@ class ControlReportFindingsSummary7TestCase(unittest.TestCase):
         )
         one = audit_export_context_service.build(audit).overall_assessment_text()
         self.assertIn(
-            "Evidence auditu obsahuje 1 zjištění, z toho 1 neshodu.",
+            "V průběhu auditu byla zaznamenána jedna neshoda.",
             one,
         )
         for index in range(2):
@@ -466,7 +466,7 @@ class ControlReportFindingsSummary7TestCase(unittest.TestCase):
             )
         few = audit_export_context_service.build(audit).overall_assessment_text()
         self.assertIn(
-            "Evidence auditu obsahuje 3 zjištění, z toho 3 neshody.",
+            "V průběhu auditu byly zaznamenány tři neshody.",
             few,
         )
         for index in range(2):
@@ -478,7 +478,7 @@ class ControlReportFindingsSummary7TestCase(unittest.TestCase):
             )
         many = audit_export_context_service.build(audit).overall_assessment_text()
         self.assertIn(
-            "Evidence auditu obsahuje 5 zjištění, z toho 5 neshod.",
+            "V průběhu auditu bylo zaznamenáno pět neshod.",
             many,
         )
 
@@ -493,7 +493,7 @@ class ControlReportFindingsSummary7TestCase(unittest.TestCase):
             )
         pkz_ctx = audit_export_context_service.build(audit)
         self.assertIn(
-            "Evidence auditu obsahuje 5 zjištění, z toho 5 příležitostí ke zlepšení.",
+            "V průběhu auditu bylo zaznamenáno pět příležitostí ke zlepšování.",
             pkz_ctx.overall_assessment_text(),
         )
         self._add_finding(
@@ -511,15 +511,15 @@ class ControlReportFindingsSummary7TestCase(unittest.TestCase):
         mixed = audit_export_context_service.build(audit)
         sentence = mixed.overall_assessment_text()
         self.assertIn(
-            "Evidence auditu obsahuje 7 zjištění, z toho 1 neshodu, "
-            "1 pozorování a 5 příležitostí ke zlepšení.",
+            "V průběhu auditu byla zaznamenána jedna neshoda, "
+            "jedno pozorování a pět příležitostí ke zlepšování.",
             sentence,
         )
         overview = mixed.results_overview_text()
         self.assertLess(overview.find("Neshody:"), overview.find("Pozorování:"))
         self.assertLess(
             overview.find("Pozorování:"),
-            overview.find("Příležitosti ke zlepšení:"),
+            overview.find("Příležitosti ke zlepšování:"),
         )
         self._assert_overview_total_matches_parts(overview)
 
@@ -584,7 +584,7 @@ class ControlReportFindingsSummary7TestCase(unittest.TestCase):
             assessment = context.overall_assessment_text()
             overview = context.results_overview_text()
             context.attention_areas_text()
-        self.assertIn("4 neshody", assessment)
+        self.assertIn("čtyři neshody", assessment)
         self.assertIn("Zjištění celkem: 4", overview)
 
         protocol_ctx = audit_export_context_service.build(audit, AUDIT_PROTOCOL_CONFIG)
@@ -601,7 +601,7 @@ class ControlReportFindingsSummary7TestCase(unittest.TestCase):
         detailed = _odt_content(
             protokol_audit_service.generate_detailed_report_for_audit(audit)
         )
-        sentence = "Evidence auditu obsahuje 4 zjištění, z toho 4 neshody."
+        sentence = "V průběhu auditu byly zaznamenány čtyři neshody."
         for content in (protocol, detailed):
             self.assertIn(sentence, content)
 
@@ -618,8 +618,9 @@ class ControlReportFindingsSummary7TestCase(unittest.TestCase):
             inspection
         ).overall_assessment_text()
         self.assertIn(INSPECTION_EMPTY_FOUND_SENTENCE, text)
+        self.assertNotIn("systémové selhání", text)
         self.assertIn(
-            "Bylo prokázáno systémové selhání v některých oblastech.",
+            "Prověrkou BOZP byly zjištěny nedostatky vyžadující nápravu",
             text,
         )
 

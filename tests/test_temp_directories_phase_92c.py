@@ -28,8 +28,11 @@ class TempDirectoryPolicyPhase92cTestCase(unittest.TestCase):
     def test_build_old_release_uses_system_temp_and_cleans_squashfs(self) -> None:
         content = (PROJECT_ROOT / "build_old_release.sh").read_text(encoding="utf-8")
         self.assertIn("mktemp -d", content)
-        self.assertIn('rm -rf "$LINUXDEPLOY_WORKDIR" /src/squashfs-root', content)
-        self.assertNotIn('./linuxdeploy-x86_64.AppImage --appimage-extract', content)
+        self.assertIn(
+            "clean_old_release_artifacts.py \\\n      --root /src \\\n      --only squashfs-root \\\n      --temp \"$LINUXDEPLOY_WORKDIR\"",
+            content,
+        )
+        self.assertNotIn("./linuxdeploy-x86_64.AppImage --appimage-extract", content)
 
     def test_tracked_temp_dir_is_created_in_system_temp(self) -> None:
         from tests.temp_dir_helpers import create_tracked_temp_dir

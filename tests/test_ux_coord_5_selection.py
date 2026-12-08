@@ -39,8 +39,9 @@ with patch.object(Path, "home", return_value=_TMP):
     from moduly.koordinace_bozp.constants import (
         MEASURE_CATEGORY_COMMUNICATION,
         TAB_MEASURES,
+        VALIDITY_FILTER_ACTIVE,
         VALIDITY_FILTER_ALL,
-        VALIDITY_FILTER_VALID,
+        VALIDITY_FILTER_EXPIRED,
     )
     from moduly.koordinace_bozp.modely.bozp_coordination import BozpCoordination
     from moduly.koordinace_bozp.modely.coordination_attachment import (
@@ -334,12 +335,13 @@ class UxCoord5SelectionTestCase(unittest.TestCase):
 
     def test_filters_and_tab_preserved(self) -> None:
         page = KoordinaceBozpPage()
+        self.assertEqual(page.current_validity_filter(), VALIDITY_FILTER_ACTIVE)
         page.validity_filter.setCurrentIndex(
-            page.validity_filter.findData(VALIDITY_FILTER_VALID)
+            page.validity_filter.findData(VALIDITY_FILTER_EXPIRED)
         )
-        self.assertEqual(page.current_validity_filter(), VALIDITY_FILTER_VALID)
+        self.assertEqual(page.current_validity_filter(), VALIDITY_FILTER_EXPIRED)
         page.refresh()
-        self.assertEqual(page.current_validity_filter(), VALIDITY_FILTER_VALID)
+        self.assertEqual(page.current_validity_filter(), VALIDITY_FILTER_EXPIRED)
         self.assertNotEqual(page.current_validity_filter(), VALIDITY_FILTER_ALL)
 
         coordination = self._create_coordination()

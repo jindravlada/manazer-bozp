@@ -304,13 +304,14 @@ class AudityProtokolExportTestCase(unittest.TestCase):
         context = audit_export_context_service.build(audit)
         evaluation_text = context.evaluation_text()
 
-        self.assertIn("🟡 Vyhovuje s doporučením", evaluation_text)
-        self.assertIn("Doporučení tvrzení", evaluation_text)
-        self.assertIn("🔴 Nevyhovuje", evaluation_text)
-        self.assertIn("Neshoda tvrzení", evaluation_text)
-        self.assertNotIn("Vyhovuje tvrzení", evaluation_text)
-        self.assertNotIn("Zobrazit pouze výsledky", evaluation_text)
-        self.assertIn("   Proces:", evaluation_text)
+        self.assertEqual(
+            "Nejsou evidována žádná zjištění k podrobnému uvedení.",
+            evaluation_text,
+        )
+        self.assertNotIn("Doporučení tvrzení", evaluation_text)
+        self.assertNotIn("Neshoda tvrzení", evaluation_text)
+        self.assertNotIn("Závada", evaluation_text)
+        self.assertNotIn("Neshoda", evaluation_text)
 
         path = protokol_audit_service.generate_for_audit(audit)
         content = _odt_content(path)
@@ -378,8 +379,8 @@ class AudityProtokolExportTestCase(unittest.TestCase):
         tasks_text = context.tasks_text()
 
         self.assertIn("1. Neshoda", findings_text)
-        self.assertIn("   Proces: Řízení rizik", findings_text)
-        self.assertIn("   Kritérium: Dokumentace", findings_text)
+        self.assertIn("   Řídicí proces: Řízení rizik", findings_text)
+        self.assertIn("   Oblast ověření: Dokumentace", findings_text)
         self.assertIn("   Popis: Chybí dokumentace", findings_text)
         self.assertIn("   Doporučení: Doplnit dokumentaci", findings_text)
 
@@ -729,10 +730,13 @@ class AudityProtokolExportTestCase(unittest.TestCase):
 
         summary = context.appendix_assertions_summary_text()
         self.assertIn("Celkem auditních tvrzení: 3", summary)
-        self.assertIn("🟢 Splněno: 1", summary)
-        self.assertIn("🟡 Částečně splněno: 1", summary)
-        self.assertIn("🔴 Nesplněno: 0", summary)
-        self.assertIn("⚪ Není relevantní: 1", summary)
+        self.assertIn("🟢 Vyhovuje: 1", summary)
+        self.assertIn("🟡 Vyhovuje s doporučením: 1", summary)
+        self.assertIn("🔴 Nevyhovuje: 0", summary)
+        self.assertIn("⚪ Nelze posoudit: 1", summary)
+        self.assertNotIn("Splněno:", summary)
+        self.assertNotIn("Nesplněno:", summary)
+        self.assertNotIn("Není relevantní:", summary)
 
         values = context.placeholder_values()
         self.assertEqual(values["datum_zahajeni_auditu"], "10.03.2026")
@@ -754,7 +758,7 @@ class AudityProtokolExportTestCase(unittest.TestCase):
         self.assertIn("Příloha B – Auditní tvrzení", content)
         self.assertIn("🟢 Rizika jsou identifikována.", content)
         self.assertIn("Celkem auditních tvrzení: 3", content)
-        self.assertIn("🟢 Splněno: 1", content)
+        self.assertIn("🟢 Vyhovuje: 1", content)
 
     def test_a12_1_dates_and_commission_membership_rules(self) -> None:
         unfinished = self._create_audit(started_at=date(2026, 4, 1))
@@ -1147,8 +1151,8 @@ class AudityProtokolExportTestCase(unittest.TestCase):
 
         summary = context.appendix_assertions_summary_text()
         self.assertIn("Celkem auditních tvrzení: 1", summary)
-        self.assertIn("🟢 Splněno: 1", summary)
-        self.assertIn("⚪ Není relevantní: 0", summary)
+        self.assertIn("🟢 Vyhovuje: 1", summary)
+        self.assertIn("⚪ Nelze posoudit: 0", summary)
 
     def test_incomplete_warning(self) -> None:
         audit = self._create_audit()

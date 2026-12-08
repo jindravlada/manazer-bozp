@@ -7,7 +7,6 @@ from datetime import date
 from types import SimpleNamespace
 
 from core.shared.sluzby.control_report_task_deadlines import (
-    ALL_TASKS_TERMINAL_SENTENCE,
     NO_LINKED_TASKS_SENTENCE,
     format_linked_tasks_assessment_sentence,
     format_linked_tasks_overview_lines,
@@ -76,8 +75,8 @@ class ControlReportTaskDeadlinesHelperTestCase(unittest.TestCase):
         self.assertEqual(1, summary.open_count)
         self.assertEqual(due, summary.latest_due_date)
         self.assertEqual(
-            "Evidence obsahuje 1 otevřený navazující úkol. "
-            "Nejzazší evidovaný termín otevřených úkolů je 31. 10. 2026.",
+            "Je evidován jeden otevřený navazující úkol s termínem splnění "
+            "31. 10. 2026.",
             format_linked_tasks_assessment_sentence(summary),
         )
         self.assertEqual(
@@ -99,7 +98,7 @@ class ControlReportTaskDeadlinesHelperTestCase(unittest.TestCase):
             few_findings, few_map, log_missing=False
         )
         self.assertIn(
-            "3 otevřené navazující úkoly",
+            "tři otevřené navazující úkoly",
             format_linked_tasks_assessment_sentence(few_summary),
         )
 
@@ -113,7 +112,7 @@ class ControlReportTaskDeadlinesHelperTestCase(unittest.TestCase):
             many_findings, many_map, log_missing=False
         )
         self.assertIn(
-            "5 otevřených navazujících úkolů",
+            "pět otevřených navazujících úkolů",
             format_linked_tasks_assessment_sentence(many_summary),
         )
         self.assertEqual(date(2026, 11, 5), many_summary.latest_due_date)
@@ -131,8 +130,8 @@ class ControlReportTaskDeadlinesHelperTestCase(unittest.TestCase):
         self.assertEqual(1, summary.open_without_due_count)
         self.assertIsNone(summary.latest_due_date)
         self.assertEqual(
-            "Evidence obsahuje 2 otevřené navazující úkoly; "
-            "1 z nich nemá stanovený termín.",
+            "Jsou evidovány dva otevřené navazující úkoly. "
+            "U jednoho z nich není stanoven termín.",
             format_linked_tasks_assessment_sentence(summary),
         )
         self.assertEqual(
@@ -157,10 +156,11 @@ class ControlReportTaskDeadlinesHelperTestCase(unittest.TestCase):
         )
         self.assertEqual(0, summary.open_count)
         self.assertEqual(2, summary.terminal_count)
-        self.assertEqual(
-            ALL_TASKS_TERMINAL_SENTENCE,
-            format_linked_tasks_assessment_sentence(summary),
-        )
+        sentence = format_linked_tasks_assessment_sentence(summary)
+        self.assertIn("jeden ukončený navazující úkol", sentence)
+        self.assertIn("jeden zrušený navazující úkol", sentence)
+        self.assertNotIn("splněným opatřením", sentence)
+        self.assertNotIn("ukončené nebo zrušené", sentence)
         self.assertEqual(
             ["Otevřené úkoly: 0"],
             format_linked_tasks_overview_lines(summary),
@@ -214,7 +214,10 @@ class ControlReportTaskDeadlinesHelperTestCase(unittest.TestCase):
         )
         self.assertEqual(1, summary.open_without_due_count)
         self.assertIsNone(summary.latest_due_date)
-        self.assertIn("nemá stanovený termín", format_linked_tasks_assessment_sentence(summary))
+        self.assertIn(
+            "Termín tohoto úkolu není v evidenci uveden.",
+            format_linked_tasks_assessment_sentence(summary),
+        )
 
     def test_missing_link_logged_and_not_counted(self) -> None:
         findings = [_finding(7, 99)]

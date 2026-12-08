@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import os
+import sys
 import tempfile
 import threading
 import time
@@ -64,7 +65,9 @@ with patch.object(Path, "home", return_value=_TMP):
     from moduly.pravni_pozadavky.sluzby.legal_section_service import legal_section_service
     from moduly.pravni_pozadavky.ui.legal_check_progress_dialog import LegalCheckProgressDialog
     from moduly.pravni_pozadavky.ui.legal_check_run_worker import (
+        LegalCheckRunThreadRunner,
         active_legal_check_runner_count,
+        retained_legal_check_wrapper_count,
     )
     from tests.legal_opendata_check_fakes import (
         fake_in_force_tree,
@@ -492,6 +495,107 @@ class LegalCheckThreadCrash2TestCase(unittest.TestCase):
             session.execute(delete(LegalDocumentVersion))
             session.execute(delete(LegalDocument))
             session.commit()
+
+    def test_d_repeated_checks_release_wrappers_without_external_ref(self) -> None:
+        _document, version = self._create_document()
+        with self._fetch_tree(version.id):
+            for _index in range(3):
+                dialog = self._open_dialog()
+                cleanup = _SignalLog(dialog._runner.cleanup_finished)
+                code = dialog.exec()
+                cleanup.wait()
+                self.assertEqual(code, QDialog.DialogCode.Accepted)
+                self.assertEqual(dialog.status_label.text(), "Kontrola dokončena.")
+                self.assertEqual(active_legal_check_runner_count(), 0)
+                self.assertFalse(dialog._runner.is_thread_running())
+                dialog.deleteLater()
+                _wait_until(lambda: retained_legal_check_wrapper_count() == 0)
+        runs = legal_check_run_service.list_all()
+        self.assertEqual(len(runs), 3)
+        self.assertTrue(all(run.status == CHECK_RUN_COMPLETED for run in runs))
+        self.assertEqual(retained_legal_check_wrapper_count(), 0)
+
+    def test_e_base_exception_stops_thread(self) -> None:
+        class _Boom(BaseException):
+            pass
+
+        seen: list[type[BaseException]] = []
+        old_hook = sys.excepthook
+        old_unraisable = sys.unraisablehook
+
+        def _hook(etype, _value, _traceback) -> None:
+            seen.append(etype)
+
+        def _unraisable(unraisable) -> None:
+            seen.append(type(unraisable.exc_value))
+
+        sys.excepthook = _hook
+        sys.unraisablehook = _unraisable
+        try:
+            def _raise_boom(**_kwargs):
+                raise _Boom()
+
+            with patch.object(
+                legal_check_run_service,
+                "run_automatic_check",
+                side_effect=_raise_boom,
+            ):
+                runner = LegalCheckRunThreadRunner(
+                    period_from=date(2024, 1, 1),
+                    period_to=date(2024, 1, 31),
+                )
+                failed = _SignalLog(runner.failed)
+                finished = _SignalLog(runner.finished)
+                cancelled = _SignalLog(runner.cancelled)
+                runner.start()
+                _wait_until(lambda: active_legal_check_runner_count() == 0)
+                _wait_until(lambda: retained_legal_check_wrapper_count() == 0)
+        finally:
+            sys.excepthook = old_hook
+            sys.unraisablehook = old_unraisable
+
+        self.assertIn(_Boom, seen)
+        self.assertEqual(failed.count, 0)
+        self.assertEqual(finished.count, 0)
+        self.assertEqual(cancelled.count, 0)
+        self.assertFalse(runner.is_thread_running())
+        self.assertEqual(active_legal_check_runner_count(), 0)
+        self.assertEqual(retained_legal_check_wrapper_count(), 0)
+
+    def test_z_application_quit_cancels_check_and_cleans_up(self) -> None:
+        application = self.app
+        entered = threading.Event()
+
+        def run_automatic_check(**kwargs):
+            entered.set()
+            is_cancelled = kwargs["is_cancelled"]
+            while not is_cancelled():
+                threading.Event().wait(0.01)
+            run = type("Run", (), {"status": CHECK_RUN_CANCELLED})()
+            return type("Result", (), {"run": run})()
+
+        with patch.object(
+            legal_check_run_service,
+            "run_automatic_check",
+            side_effect=run_automatic_check,
+        ):
+            dialog = self._open_dialog()
+            cancelled = _SignalLog(dialog._runner.cancelled)
+            failed = _SignalLog(dialog._runner.failed)
+            finished = _SignalLog(dialog._runner.finished)
+            self.assertTrue(entered.wait(timeout=2))
+            QTimer.singleShot(0, application.quit)
+            application.exec()
+
+        self.assertEqual(cancelled.count, 1)
+        self.assertEqual(failed.count, 0)
+        self.assertEqual(finished.count, 0)
+        self.assertEqual(dialog.status_label.text(), "Kontrola byla zrušena.")
+        self.assertFalse(dialog._runner.is_thread_running())
+        self.assertEqual(active_legal_check_runner_count(), 0)
+        _wait_until(lambda: retained_legal_check_wrapper_count() == 0)
+        runs = legal_check_run_service.list_all()
+        self.assertEqual(runs, [])
 
 
 if __name__ == "__main__":

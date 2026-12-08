@@ -15,8 +15,9 @@ from core.export.odt_engine import (
     OdtParagraph,
     OdtRichContent,
 )
+from tests.writable_temp import writable_test_directory
 
-_TEST_ROOT = Path(__file__).resolve().parents[1] / ".test-tmp"
+_TEST_ROOT = writable_test_directory("sec14a")
 _CANARY_BYTES = b"SEC-14A-CANARY-BYTES-MUST-NOT-APPEAR-IN-ODT"
 _MARKER_PATH = "/cesta/k/canary.txt"
 _MARKER_TEXT = f"[[[ODT_IMAGE|{_MARKER_PATH}]]]"

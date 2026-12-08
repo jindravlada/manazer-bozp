@@ -129,3 +129,23 @@ id_rsa
 id_ed25519
 client_secret*
 *credentials*
+
+# ------------------------------------------------------
+# Lokální pracovní a generované soubory
+# Celé adresáře, ne jen vybrané přípony. Diagnostické logy
+# obsahují i rozbalené balíčky a kopie datových adresářů.
+# ------------------------------------------------------
+logs/
+uchovane-appimage/
+experiments/
+release/
+.claude/
+
+# Dockerfile pro starší Linux zapisuje build_old_release.sh při každém běhu.
+/Dockerfile.oldlinux
+
+# Pracovní číselník pro přípravu videonávodů.
+/ciselniky-formulare-pracovniho-urazu.md
+
+# Součty zveřejňovaných balíčků. Patří k vydání, ne do zdrojového commitu.
+/SHA256SUMS

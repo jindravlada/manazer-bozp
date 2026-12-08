@@ -248,8 +248,11 @@ class ControlReportFindingsHeading4TestCase(unittest.TestCase):
         for path in paths:
             content = _odt_content(path)
             section = _findings_section(content)
-            self.assertIn("Oblast", section)
-            self.assertIn("Kontrolní bod", content)
+            self.assertIn(
+                "Nejsou evidována žádná zjištění k podrobnému uvedení.",
+                section,
+            )
+            self.assertNotIn("Nedostatek", section)
             self.assertIn("Vyhovuje s doporučením", content)
 
     def test_inspection_only_defects_heading(self) -> None:
@@ -264,7 +267,13 @@ class ControlReportFindingsHeading4TestCase(unittest.TestCase):
         paths = self._inspection_outputs(inspection)
         self._assert_heading_in_outputs(paths)
         for path in paths:
-            self.assertIn("Závada", _odt_content(path))
+            content = _odt_content(path)
+            self.assertNotIn("Závada", content)
+            self.assertIn("Nevyhovuje", content)
+            self.assertIn(
+                "Nejsou evidována žádná zjištění k podrobnému uvedení.",
+                _findings_section(content),
+            )
 
     def test_inspection_mixed_results_heading(self) -> None:
         inspection = self._create_inspection()
@@ -418,12 +427,22 @@ class ControlReportFindingsHeading4TestCase(unittest.TestCase):
         outputs = self._inspection_outputs(inspection) + self._audit_outputs(audit)
         for path in outputs:
             content = _odt_content(path)
-            positions = [
-                content.find("Přehled výsledků"),
-                content.find("Oblasti vyžadující pozornost"),
-                content.find(HEADING),
-                content.find("Detail zjištění"),
-            ]
+            if path.name.startswith("PodrobnaZprava"):
+                self.assertIn(HEADING, content, msg=path.name)
+                self.assertNotIn("Detail zjištění", content, msg=path.name)
+                positions = [
+                    content.find("Přehled výsledků"),
+                    content.find("Oblasti vyžadující pozornost"),
+                    content.find(HEADING),
+                    content.find("Přijatá opatření / úkoly"),
+                ]
+            else:
+                positions = [
+                    content.find("Přehled výsledků"),
+                    content.find("Oblasti vyžadující pozornost"),
+                    content.find(HEADING),
+                    content.find("Detail zjištění"),
+                ]
             self.assertTrue(all(pos >= 0 for pos in positions), msg=path.name)
             self.assertEqual(positions, sorted(positions), msg=path.name)
 

@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
+import gc
 import os
+import sys
 import threading
 import unittest
+import weakref
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QEventLoop, QThread, QTimer
+import shiboken6
+from PySide6.QtCore import QCoreApplication, QEventLoop, QThread, QTimer
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
 from core.widgets.chunked_ui_pump import ChunkedUiPump
 from core.widgets.long_operation_dialog import LongOperationDialog
+from core.widgets import long_operation_runner as runner_module
 from core.widgets.long_operation_runner import (
     LongOperationContext,
     LongOperationRunner,
@@ -61,6 +66,38 @@ class _SignalLog:
         timer.stop()
         if not self.items:
             raise AssertionError("Očekávaný signál nedorazil.")
+
+
+def _pump_until(predicate, timeout_ms: int = 2000) -> None:
+    if predicate():
+        return
+    loop = QEventLoop()
+    timer = QTimer()
+    timer.setInterval(15)
+
+    def _check() -> None:
+        if predicate():
+            loop.quit()
+
+    timer.timeout.connect(_check)
+    timeout = QTimer()
+    timeout.setSingleShot(True)
+    timeout.timeout.connect(loop.quit)
+    timer.start()
+    timeout.start(timeout_ms)
+    loop.exec()
+    timer.stop()
+    timeout.stop()
+
+
+def _flush_deferred() -> None:
+    application = QCoreApplication.instance()
+    for _index in range(4):
+        if application is not None:
+            application.processEvents()
+        loop = QEventLoop()
+        QTimer.singleShot(0, loop.quit)
+        loop.exec()
 
 
 class LongOperationRunnerTestCase(unittest.TestCase):
@@ -269,6 +306,161 @@ class LongOperationRunnerTestCase(unittest.TestCase):
         self.assertFalse(button.isEnabled())
         finished.wait()
         self.assertTrue(button.isEnabled())
+
+    def test_gc_state_and_snapshots_are_released(self) -> None:
+        was_enabled = gc.isenabled()
+        gc.disable()
+        self.addCleanup(gc.enable)
+        refs: list[weakref.ReferenceType[object]] = []
+
+        class _Payload:
+            def __init__(self) -> None:
+                self.data = b"M" * 80_000
+
+        for _index in range(6):
+            payload = _Payload()
+            refs.append(weakref.ref(payload))
+            runner = LongOperationRunner()
+            finished = _SignalLog(runner.finished)
+            runner.start(lambda _ctx, snap: len(snap.data), payload)
+            finished.wait()
+            del payload
+            self.assertFalse(gc.isenabled())
+
+        _flush_deferred()
+        gc.collect()
+        self.assertFalse(gc.isenabled())
+        self.assertTrue(all(ref() is None for ref in refs))
+        self.assertEqual(runner_module._OPEN, [])
+        if was_enabled:
+            gc.enable()
+            self.assertTrue(gc.isenabled())
+
+    def test_parent_destruction_stops_worker_without_touching_dead_runner(self) -> None:
+        parent = QWidget()
+        runner = LongOperationRunner(parent)
+        entered = threading.Event()
+        stopped = threading.Event()
+
+        def work(ctx: LongOperationContext, _snapshot: object) -> object:
+            entered.set()
+            while not ctx.is_cancel_requested():
+                threading.Event().wait(0.01)
+            stopped.set()
+            return "done"
+
+        runner.start(work, None)
+        self.assertTrue(entered.wait(timeout=2))
+        thread = runner._thread
+        parent.deleteLater()
+        parent = None
+        _pump_until(
+            lambda: stopped.is_set()
+            and (
+                thread is None
+                or not shiboken6.isValid(thread)
+                or not thread.isRunning()
+            )
+        )
+        _flush_deferred()
+        self.assertTrue(stopped.is_set())
+        self.assertTrue(
+            thread is None or not shiboken6.isValid(thread) or not thread.isRunning()
+        )
+        self.assertEqual(runner_module._OPEN, [])
+
+    def test_base_exception_stops_thread_and_is_not_swallowed(self) -> None:
+        class _Boom(BaseException):
+            pass
+
+        seen: list[type[BaseException]] = []
+        old_hook = sys.excepthook
+        old_unraisable = sys.unraisablehook
+
+        def _hook(etype, _value, _traceback) -> None:
+            seen.append(etype)
+
+        def _unraisable(unraisable) -> None:
+            seen.append(type(unraisable.exc_value))
+
+        sys.excepthook = _hook
+        sys.unraisablehook = _unraisable
+        runner = LongOperationRunner()
+        failed = _SignalLog(runner.failed)
+        succeeded = _SignalLog(runner.succeeded)
+
+        def work(_ctx: LongOperationContext, _snapshot: object) -> object:
+            raise _Boom()
+
+        try:
+            runner.start(work, None)
+            thread = runner._thread
+            _pump_until(
+                lambda: thread is not None
+                and (not shiboken6.isValid(thread) or not thread.isRunning())
+            )
+            _flush_deferred()
+        finally:
+            sys.excepthook = old_hook
+            sys.unraisablehook = old_unraisable
+
+        self.assertIn(_Boom, seen)
+        self.assertEqual(failed.count, 0)
+        self.assertEqual(succeeded.count, 0)
+        self.assertTrue(
+            thread is None or not shiboken6.isValid(thread) or not thread.isRunning()
+        )
+        self.assertEqual(runner_module._OPEN, [])
+
+    def test_application_quit_waits_for_worker(self) -> None:
+        application = self._app
+        runner = LongOperationRunner()
+        entered = threading.Event()
+        finished = _SignalLog(runner.finished)
+        cancelled = _SignalLog(runner.cancelled)
+
+        def work(ctx: LongOperationContext, _snapshot: object) -> object:
+            entered.set()
+            while not ctx.is_cancel_requested():
+                threading.Event().wait(0.01)
+            ctx.check_cancel()
+            return "nemá doběhnout"
+
+        runner.start(work, None)
+        self.assertTrue(entered.wait(timeout=2))
+        QTimer.singleShot(0, application.quit)
+        application.exec()
+        self.assertEqual(cancelled.count, 1)
+        self.assertEqual(finished.count, 1)
+        self.assertFalse(runner.is_running())
+        self.assertIsNone(runner._thread)
+        self.assertEqual(runner_module._OPEN, [])
+
+    def test_application_quit_finishes_atomic_operation(self) -> None:
+        application = self._app
+        runner = LongOperationRunner()
+        entered = threading.Event()
+        finished = _SignalLog(runner.finished)
+        succeeded = _SignalLog(runner.succeeded)
+        cancelled = _SignalLog(runner.cancelled)
+
+        def work(ctx: LongOperationContext, _snapshot: object) -> object:
+            ctx.set_phase("Ukládám…", atomic=True)
+            entered.set()
+            threading.Event().wait(0.12)
+            if ctx.is_cancel_requested():
+                raise AssertionError("atomická fáze byla zrušena")
+            return "uloženo"
+
+        runner.start(work, None)
+        self.assertTrue(entered.wait(timeout=2))
+        QTimer.singleShot(0, application.quit)
+        application.exec()
+        self.assertEqual(succeeded.count, 1)
+        self.assertEqual(succeeded.items[0][0], "uloženo")
+        self.assertEqual(cancelled.count, 0)
+        self.assertEqual(finished.count, 1)
+        self.assertFalse(runner.is_running())
 
 
 class LongOperationDialogTestCase(unittest.TestCase):

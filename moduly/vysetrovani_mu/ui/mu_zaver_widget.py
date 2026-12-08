@@ -3,7 +3,9 @@ import json
 from PySide6.QtWidgets import (
     QFormLayout,
     QGroupBox,
+    QHBoxLayout,
     QLabel,
+    QPushButton,
     QScrollArea,
     QTextEdit,
     QVBoxLayout,
@@ -216,10 +218,23 @@ class MuZaverWidget(QWidget):
         layout.addWidget(opatreni_group)
 
         uzavreni_group = QGroupBox("Uzavření vyšetřování")
-        uzavreni_form = QFormLayout(uzavreni_group)
+        uzavreni_layout = QVBoxLayout(uzavreni_group)
+        uzavreni_form = QFormLayout()
         uzavreni_form.addRow("Datum uzavření:", self.uzavreni_datum_edit)
         uzavreni_form.addRow("Uzavřel / vedoucí šetření:", self.uzavreni_vedouci_selector)
         uzavreni_form.addRow("Poznámka k uzavření:", self.uzavreni_poznamka_edit)
+        uzavreni_layout.addLayout(uzavreni_form)
+
+        self.close_button = QPushButton("Uzavřít vyšetřování")
+        self.close_button.setObjectName("close_investigation_btn")
+        self.reopen_button = QPushButton("Znovu otevřít vyšetřování")
+        self.reopen_button.setObjectName("reopen_investigation_btn")
+        self.reopen_button.setVisible(False)
+        button_row = QHBoxLayout()
+        button_row.addWidget(self.close_button)
+        button_row.addWidget(self.reopen_button)
+        button_row.addStretch(1)
+        uzavreni_layout.addLayout(button_row)
         layout.addWidget(uzavreni_group)
 
         shrnuti_group = QGroupBox("Závěrečné shrnutí")

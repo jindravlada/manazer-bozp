@@ -1,3 +1,4 @@
+import hashlib
 from datetime import date, datetime
 
 from moduly.pravni_pozadavky.constants import VALID_CHANGE_TYPES
@@ -281,6 +282,57 @@ class LegalChangeService:
             change.note = note.strip()
         if evaluation_note is not None:
             change.evaluation_note = evaluation_note.strip()
+        return self.repository.update(change)
+
+    def offered_wording_fingerprint(self, change) -> str:
+        """Otisk nabízeného nového znění. Prázdný otisk znamená, že znění není k prohlédnutí."""
+        version_id = getattr(change, "new_legal_document_version_id", None)
+        if not isinstance(version_id, int) or version_id <= 0:
+            return ""
+        version = legal_document_version_service.get_by_id(version_id)
+        if version is None:
+            return ""
+        sections = legal_section_service.list_by_version(version_id, include_inactive=False)
+        lines = [
+            "\t".join(
+                (
+                    str(section.sort_order),
+                    section.section_type or "",
+                    section.section_number or "",
+                    section.paragraph or "",
+                    section.item_letter or "",
+                    section.title or "",
+                    section.text or "",
+                )
+            )
+            for section in sections
+        ]
+        payload = "\n".join((str(version.id), version.checksum or "", *lines))
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def wording_was_reviewed(self, change) -> bool:
+        stored = str(getattr(change, "wording_reviewed_fingerprint", "") or "").strip()
+        if not stored:
+            return False
+        return stored == self.offered_wording_fingerprint(change)
+
+    def mark_wording_reviewed(
+        self,
+        change_id: int,
+        *,
+        fingerprint: str | None = None,
+    ) -> LegalChange | None:
+        """Zapíše prohlédnutí aktuálního znění. Nemění vyhodnocení ani převzetí."""
+        change = self.repository.get_by_id(change_id)
+        if change is None:
+            return None
+        current = self.offered_wording_fingerprint(change)
+        seen = current if fingerprint is None else str(fingerprint or "").strip()
+        if not seen or seen != current:
+            return change
+        if (change.wording_reviewed_fingerprint or "") == seen:
+            return change
+        change.wording_reviewed_fingerprint = seen
         return self.repository.update(change)
 
     def mark_unevaluated(self, change_id: int) -> LegalChange | None:

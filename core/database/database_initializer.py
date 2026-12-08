@@ -1169,6 +1169,7 @@ def _ensure_bozp_inspection_columns() -> None:
         "inspection_date": "inspection_date DATE",
         "started_at": "started_at DATE",
         "finished_at": "finished_at DATE",
+        "expected_end_date": "expected_end_date DATE",
         "status": "status VARCHAR(30) DEFAULT 'Plánováno' NOT NULL",
         "inspection_type": "inspection_type VARCHAR(30) DEFAULT 'Řádná' NOT NULL",
         "workplace_id": "workplace_id INTEGER",
@@ -4897,6 +4898,8 @@ def _ensure_legal_change_columns() -> None:
         _add_column("legal_changes", "new_legal_document_version_id INTEGER")
     if "evaluation_note" not in columns:
         _add_column("legal_changes", 'evaluation_note TEXT DEFAULT ""')
+    if "wording_reviewed_fingerprint" not in columns:
+        _add_column("legal_changes", 'wording_reviewed_fingerprint TEXT DEFAULT ""')
 
 
 LEGAL_DOCUMENT_VERSION_SOURCE_ELI_UNIQUE_INDEX = (

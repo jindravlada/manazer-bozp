@@ -84,6 +84,7 @@ class TabZapisovatelZamestnavatel(QWidget):
         dozor_layout.addWidget(self.vrchni_dozor_oip)
         dozor_layout.addWidget(self.vrchni_dozor_obu)
         dozor_layout.addStretch()
+        self.set_vrchni_dozor("OIP")
 
         self.dalsi_zamestnavatel_typ = QComboBox()
         self._set_situace_options()
@@ -249,9 +250,13 @@ class TabZapisovatelZamestnavatel(QWidget):
         return ""
 
     def set_vrchni_dozor(self, value: str):
-        value = value or ""
+        value = (value or "").strip()
+        # Výhradní skupina nedovolí odškrtnout poslední volbu. Při prázdné
+        # uložené hodnotě se proto výlučnost na okamžik vypne.
+        self.vrchni_dozor_group.setExclusive(False)
         self.vrchni_dozor_oip.setChecked(value == "OIP")
         self.vrchni_dozor_obu.setChecked(value == "OBÚ")
+        self.vrchni_dozor_group.setExclusive(True)
 
     def get_data(self) -> dict:
         self.load_employer_from_settings()

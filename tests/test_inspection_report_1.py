@@ -41,6 +41,10 @@ with patch.object(Path, "home", return_value=_TMP):
         FINDING_STATUS_OTEVRENE,
         FINDING_TYPE_ZJISTENI,
     )
+    from core.shared.sluzby.control_report_language import (
+        INSPECTION_EMPTY_FOUND_SENTENCE,
+        INSPECTION_NONCOMPLIANT_POINTS_SENTENCE,
+    )
     from core.shared.sluzby.control_result_service import (
         ControlPointContext,
         control_result_service,
@@ -309,9 +313,14 @@ class InspectionReport1TestCase(unittest.TestCase):
         )
         context = bozp_inspection_export_context_service.build(inspection)
         text = context.overall_assessment_text()
-        self.assertIn("nedostatky", text.casefold())
-        self.assertNotIn("neshoda", text.casefold())
-        self.assertNotIn("neshody", text.casefold())
+        self.assertIn(INSPECTION_NONCOMPLIANT_POINTS_SENTENCE, text)
+        self.assertIn(INSPECTION_EMPTY_FOUND_SENTENCE, text)
+        findings_sentence = text.split("\n", 1)[1]
+        self.assertEqual(findings_sentence, INSPECTION_EMPTY_FOUND_SENTENCE)
+        self.assertNotIn("závada", findings_sentence.casefold())
+        self.assertNotIn("nedostatek", findings_sentence.casefold())
+        self.assertNotIn("neshoda", findings_sentence.casefold())
+        self.assertNotIn("neshody", findings_sentence.casefold())
 
         path = protokol_proverky_service.generate_for_inspection(inspection)
         content = _odt_content(path)

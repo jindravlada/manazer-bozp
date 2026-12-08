@@ -31,6 +31,7 @@ from core.dashboard.attention_service import (
     get_yearly_plan_month_reminder_items,
     kniha_urazu_reminder_items,
     planned_audit_reminder_items,
+    planned_inspection_reminder_items,
 )
 from core.dashboard.task_links import configure_task_label, task_id_from_link, task_link
 from core.dashboard.widget_base import DashboardPanel
@@ -527,7 +528,9 @@ class TodayWidget(DashboardPanel):
             kniha_urazu_reminder_items(attention_items, today=today),
             today,
         )
-        plan_reminders = planned_audit_reminder_items(today=today)
+        plan_reminders = list(planned_audit_reminder_items(today=today)) + list(
+            planned_inspection_reminder_items(today=today)
+        )
         self._linked_attention = (
             list(month_burning)
             + list(month_due)

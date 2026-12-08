@@ -9,6 +9,7 @@ from core.shared.constants import (
     CONTROL_RESULT_LABELS,
     CONTROL_RESULT_NEKONTROLOVANO,
     CONTROL_RESULT_NELZE_POSOUDIT,
+    CONTROL_RESULT_NEVZTAHUJE_SE,
     CONTROL_RESULT_NEVYHOVUJE,
     CONTROL_RESULT_VYHOVUJE,
     CONTROL_RESULT_VYHOVUJE_S_DOPORUCENIM,
@@ -17,6 +18,7 @@ from core.shared.constants import (
     ENTITY_PROVERKY,
     FINDING_STATUS_OTEVRENE,
     FINDING_STATUS_V_PROCESU,
+    NOT_ASSESSABLE_LABEL,
     VALID_CONTROL_RESULTS,
 )
 from core.shared.control_result_display import CONTROL_RESULT_OPTIONS
@@ -101,11 +103,12 @@ PROCESS_INDEX_AUDIT_SCORE_POINTS: dict[str, int] = {
     CONTROL_RESULT_NEVYHOVUJE: 0,
 }
 
-# Stavy mimo průměr: Nehodnoceno + Nelze posoudit (není bodové hodnocení).
+# Stavy mimo průměr: Nehodnoceno, Nelze posoudit a Nevztahuje se.
 PROCESS_INDEX_AUDIT_SCORE_EXCLUDED: frozenset[str] = frozenset(
     {
         CONTROL_RESULT_NEKONTROLOVANO,
         CONTROL_RESULT_NELZE_POSOUDIT,
+        CONTROL_RESULT_NEVZTAHUJE_SE,
     }
 )
 
@@ -120,6 +123,7 @@ PROCESS_INDEX_INSPECTION_SCORE_EXCLUDED: frozenset[str] = frozenset(
     {
         CONTROL_RESULT_NEKONTROLOVANO,
         CONTROL_RESULT_NELZE_POSOUDIT,
+        CONTROL_RESULT_NEVZTAHUJE_SE,
     }
 )
 
@@ -895,10 +899,18 @@ class LegalRequirementProcessStatusService:
             )
 
         if countable_total <= 0:
+            has_not_applicable = any(
+                item.result_code == CONTROL_RESULT_NEVZTAHUJE_SE and item.count > 0
+                for item in result_counts
+            )
             return _detail(
                 score=None,
                 countable_count=0,
-                calculation_summary=no_countable_summary,
+                calculation_summary=(
+                    f"{NOT_ASSESSABLE_LABEL}."
+                    if has_not_applicable
+                    else no_countable_summary
+                ),
             )
 
         raw_score = points_sum / countable_total

@@ -18,6 +18,7 @@ from core.dashboard.attention_item import ITEM_TYPE_PERIODIC
 from core.dashboard.widget_base import DashboardPanel
 from moduly.agenda.constants import (
     ITEM_TYPE_AUDIT_PLAN,
+    ITEM_TYPE_INSPECTION_PLAN,
     ITEM_TYPE_MEETING,
     ITEM_TYPE_TASK,
     ROW_STATE_CANCELED,
@@ -94,13 +95,20 @@ class TaskCalendarWidget(QCalendarWidget):
                 font-size: {_DAY_FONT_POINT_SIZE}px;
             }}
         """)
-        self._apply_formats()
+        self._marked_today: QDate | None = None
+        self.refresh_today_mark()
         self._ensure_tooltip_hook()
 
-    def _apply_formats(self):
+    def refresh_today_mark(self) -> None:
+        today = QDate.currentDate()
+        if self._marked_today == today:
+            return
+        if self._marked_today is not None:
+            self.setDateTextFormat(self._marked_today, QTextCharFormat())
+        self._marked_today = today
         today_format = QTextCharFormat()
         today_format.setBackground(QColor("#eef6ff"))
-        self.setDateTextFormat(QDate.currentDate(), today_format)
+        self.setDateTextFormat(today, today_format)
 
     def set_task_dates(self, task_dates):
         self._task_dates = task_dates or {}
@@ -310,7 +318,7 @@ def _tooltip_block(item: AgendaItem) -> str:
         TYPE_LABEL_MEETING if item.item_type == ITEM_TYPE_MEETING else TYPE_LABEL_TASK
     )
     title = item.tooltip_title
-    if item.item_type == ITEM_TYPE_AUDIT_PLAN:
+    if item.item_type in {ITEM_TYPE_AUDIT_PLAN, ITEM_TYPE_INSPECTION_PLAN}:
         return f"• {type_label} – {title}"
     if item.item_type == ITEM_TYPE_MEETING and item.event_at is not None:
         time_line = _format_time_range(item.event_at, item.ends_at)
@@ -385,6 +393,7 @@ class CalendarPlaceholderWidget(DashboardPanel):
         self.refresh()
 
     def refresh(self):
+        self.calendar.refresh_today_mark()
         self._base_dates, self._base_events = build_calendar_day_data()
         self._calendar_ready = True
         self._apply_visible_month()

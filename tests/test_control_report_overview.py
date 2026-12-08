@@ -10,6 +10,7 @@ from core.shared.sluzby.control_activity_statistics_service import (
 from core.shared.sluzby.control_report_overview import (
     format_result_overview_rating_lines,
     rating_category_sum,
+    scoring_points_count,
     warn_if_checked_points_mismatch,
 )
 
@@ -60,6 +61,7 @@ class ControlReportOverviewTestCase(unittest.TestCase):
                 "Vyhovuje s doporučením: 5",
                 "Nevyhovuje: 0",
                 "Nelze posoudit: 97",
+                "Nevztahuje se: 0",
             ],
             lines,
         )
@@ -130,7 +132,44 @@ class ControlReportOverviewTestCase(unittest.TestCase):
         self.assertIn("vyhovuje_s_doporucenim=5", joined)
         self.assertIn("nevyhovuje=0", joined)
         self.assertIn("nelze_posoudit=97", joined)
+        self.assertIn("nevztahuje_se=0", joined)
         self.assertIn("soucet_kategorii=485", joined)
+
+    def test_nevztahuje_se_is_in_total_and_outside_score_base(self) -> None:
+        stats = _stats(
+            control_points_checked=26,
+            ratings_vyhovuje=19,
+            ratings_vyhovuje_s_doporucenim=1,
+            ratings_nevyhovuje=2,
+            ratings_netyka_se=0,
+            ratings_nehodnoceno=3,
+            ratings_nevztahuje_se=4,
+        )
+        self.assertEqual(26, rating_category_sum(stats))
+        self.assertEqual(22, scoring_points_count(stats))
+        self.assertEqual(stats.control_points_checked, rating_category_sum(stats))
+        self.assertNotEqual(stats.control_points_checked, scoring_points_count(stats))
+        self.assertFalse(warn_if_checked_points_mismatch(stats))
+
+        lines = format_result_overview_rating_lines(
+            stats,
+            scope_label="Kontrolovaných oblastí",
+            scope_count=stats.areas_checked,
+            points_label="Kontrolních bodů",
+        )
+        self.assertEqual(
+            [
+                "Kontrolovaných oblastí: 1",
+                "Kontrolních bodů: 26",
+                "Vyhovuje: 19",
+                "Vyhovuje s doporučením: 1",
+                "Nevyhovuje: 2",
+                "Nelze posoudit: 0",
+                "Nevztahuje se: 4",
+            ],
+            lines,
+        )
+        self.assertNotIn("Nehodnoceno", "\n".join(lines))
 
 
 if __name__ == "__main__":

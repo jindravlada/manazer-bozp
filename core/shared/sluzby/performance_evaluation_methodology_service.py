@@ -142,6 +142,7 @@ class PerformanceEvaluationInput:
     repeated_problems_count: int
     overdue_measures_count: int
     comparison_summary: str = ""
+    scoring_points_count: int | None = None
 
 
 @dataclass(frozen=True)
@@ -695,7 +696,12 @@ class PerformanceEvaluationMethodologyService:
     ) -> PerformanceEvaluationSimulationInput:
         return PerformanceEvaluationSimulationInput(
             activities_count=max(0, evaluation_input.activities_count),
-            control_points_count=max(0, evaluation_input.control_points_count),
+            control_points_count=max(
+                0,
+                evaluation_input.scoring_points_count
+                if evaluation_input.scoring_points_count is not None
+                else evaluation_input.control_points_count,
+            ),
             noncompliance_count=max(0, evaluation_input.noncompliance_count),
             overdue_measures_count=max(0, evaluation_input.overdue_measures_count),
             critical_findings_count=max(0, evaluation_input.critical_findings_count),

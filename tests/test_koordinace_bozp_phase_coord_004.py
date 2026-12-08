@@ -40,9 +40,13 @@ with patch.object(Path, "home", return_value=_TMP):
     from core.widgets.typed_table_sort import TYPED_SORT_ROLE
     from moduly.koordinace_bozp.constants import (
         COL_VALIDITY,
+        VALIDITY_FILTER_ACTIVE,
+        VALIDITY_FILTER_ALL,
         VALIDITY_FILTER_EXPIRED,
         VALIDITY_FILTER_EXPIRING,
+        VALIDITY_FILTER_LABELS,
         VALIDITY_FILTER_VALID,
+        VALIDITY_FILTERS,
         VALIDITY_STATE_COLORS,
         VALIDITY_STATE_EXPIRED,
         VALIDITY_STATE_EXPIRING,
@@ -169,7 +173,7 @@ class KoordinaceBozpPhaseCoord004TestCase(unittest.TestCase):
         )
         self.assertEqual(
             coordination_validity_label(valid_to_expired, today=today),
-            "Po platnosti",
+            "Ukončená",
         )
 
         # Hranice: přesně valid_to - 30 dnů je ještě Platná.
@@ -220,6 +224,24 @@ class KoordinaceBozpPhaseCoord004TestCase(unittest.TestCase):
         self.assertEqual([row.id for row in valid_rows], [valid_item.id])
         self.assertEqual([row.id for row in expiring_rows], [expiring_item.id])
         self.assertEqual([row.id for row in expired_rows], [expired_item.id])
+        active_rows = bozp_coordination_service.get_all(
+            include_inactive=True,
+            validity_filter=VALIDITY_FILTER_ACTIVE,
+            today=today,
+        )
+        all_rows = bozp_coordination_service.get_all(
+            include_inactive=True,
+            validity_filter=VALIDITY_FILTER_ALL,
+            today=today,
+        )
+        self.assertEqual(
+            {row.id for row in active_rows},
+            {valid_item.id, expiring_item.id},
+        )
+        self.assertEqual(
+            {row.id for row in all_rows},
+            {valid_item.id, expiring_item.id, expired_item.id},
+        )
 
     def test_sort_by_validity(self) -> None:
         today = date(2026, 7, 19)
@@ -246,7 +268,7 @@ class KoordinaceBozpPhaseCoord004TestCase(unittest.TestCase):
         labels = [table.item(row, COL_VALIDITY).text() for row in range(table.rowCount())]
         self.assertEqual(labels[0], "Platná")
         self.assertTrue(labels[1].startswith("Končí "))
-        self.assertEqual(labels[2], "Po platnosti")
+        self.assertEqual(labels[2], "Ukončená")
 
         orders = [
             table.item(row, COL_VALIDITY).data(TYPED_SORT_ROLE).payload[0]
@@ -277,6 +299,11 @@ class KoordinaceBozpPhaseCoord004TestCase(unittest.TestCase):
             valid_to=today + timedelta(days=5),
         )
         page = KoordinaceBozpPage()
+        self.assertEqual(
+            [page.validity_filter.itemText(index) for index in range(page.validity_filter.count())],
+            [VALIDITY_FILTER_LABELS[filter_id] for filter_id in VALIDITY_FILTERS],
+        )
+        self.assertEqual(page.current_validity_filter(), VALIDITY_FILTER_ACTIVE)
         page.validity_filter.setCurrentIndex(
             page.validity_filter.findData(VALIDITY_FILTER_EXPIRING)
         )

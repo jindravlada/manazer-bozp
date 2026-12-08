@@ -9,6 +9,7 @@ from pathlib import Path
 from core.backup.constants import METADATA_FILENAME
 from core.backup.metadata import BackupMetadata, BackupMetadataError
 from core.backup.package_integrity import (
+    ARCHIVE_READ_ERRORS,
     BackupPackageVerificationError,
     assert_backup_integrity,
     inspect_backup_integrity,
@@ -29,7 +30,7 @@ def read_backup_metadata_from_package(package_path: str | Path) -> BackupMetadat
                 raise BackupPackageVerificationError(
                     f"V balíčku chybí {METADATA_FILENAME}."
                 ) from exc
-    except zipfile.BadZipFile as exc:
+    except ARCHIVE_READ_ERRORS as exc:
         raise BackupPackageVerificationError(f"Poškozený ZIP/mbbackup: {exc}") from exc
 
     try:

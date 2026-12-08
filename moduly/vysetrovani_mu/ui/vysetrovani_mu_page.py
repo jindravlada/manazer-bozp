@@ -27,6 +27,10 @@ from moduly.vysetrovani_mu.constants import (
     YEAR_FILTER_VSE,
 )
 from moduly.vysetrovani_mu.sluzby.mu_investigation_service import mu_investigation_service
+from moduly.vysetrovani_mu.sluzby.mu_report_service import (
+    mu_report_service,
+    report_action_label,
+)
 from moduly.vysetrovani_mu.ui.mu_investigation_dialog import MuInvestigationDialog
 from moduly.vysetrovani_mu.ui.mu_investigation_table import MuInvestigationTable
 from moduly.vysetrovani_mu.ui.mu_sedmero_dialog import MuSedmeroDialog
@@ -43,9 +47,10 @@ class VysetrovaniMuPage(QWidget):
         self.new_btn = QPushButton("Nové vyšetřování")
         self.edit_btn = QPushButton("Upravit")
         self.delete_btn = QPushButton("Smazat")
+        self.report_btn = QPushButton(report_action_label(""))
         self.sedmero_btn = QPushButton("Sedmero")
 
-        self._selection_action_buttons = (self.edit_btn, self.delete_btn)
+        self._selection_action_buttons = (self.edit_btn, self.delete_btn, self.report_btn)
         for button in self._selection_action_buttons:
             button.setEnabled(False)
 
@@ -64,6 +69,7 @@ class VysetrovaniMuPage(QWidget):
         toolbar.addWidget(self.new_btn)
         toolbar.addWidget(self.edit_btn)
         toolbar.addWidget(self.delete_btn)
+        toolbar.addWidget(self.report_btn)
         toolbar.addWidget(self.sedmero_btn)
         toolbar.addStretch()
         toolbar.addWidget(QLabel("Stav:"))
@@ -82,6 +88,7 @@ class VysetrovaniMuPage(QWidget):
         self.new_btn.clicked.connect(self.new_investigation)
         self.edit_btn.clicked.connect(self.edit_selected_investigation)
         self.delete_btn.clicked.connect(self.delete_selected_investigation)
+        self.report_btn.clicked.connect(self.generate_final_report)
         self.sedmero_btn.clicked.connect(self.show_sedmero)
         self.table.doubleClicked.connect(self.edit_selected_investigation)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -109,6 +116,12 @@ class VysetrovaniMuPage(QWidget):
         enabled = self._selected_row_count() == 1
         for button in self._selection_action_buttons:
             button.setEnabled(enabled)
+        status = ""
+        if enabled:
+            investigation = mu_investigation_service.get_by_id(self._selected_investigation_id())
+            if investigation is not None:
+                status = investigation.status or ""
+        self.report_btn.setText(report_action_label(status))
 
     def _show_table_context_menu(self, position) -> None:
         index = self.table.indexAt(position)
@@ -124,6 +137,7 @@ class VysetrovaniMuPage(QWidget):
         for label, slot in (
             (self.edit_btn.text(), self.edit_selected_investigation),
             (self.delete_btn.text(), self.delete_selected_investigation),
+            (self.report_btn.text(), self.generate_final_report),
         ):
             action = menu.addAction(label, slot)
             action.setEnabled(enabled)
@@ -180,6 +194,19 @@ class VysetrovaniMuPage(QWidget):
             return None
 
         return int(item.text())
+
+    def generate_final_report(self) -> None:
+        investigation_id = self._selected_investigation_id()
+        if investigation_id is None:
+            return
+        try:
+            mu_report_service.open_for_investigation(investigation_id)
+        except Exception as exc:
+            QMessageBox.warning(
+                self,
+                self.report_btn.text(),
+                f"Zprávu se nepodařilo sestavit.\n\n{exc}",
+            )
 
     def show_sedmero(self):
         MuSedmeroDialog(self).exec()

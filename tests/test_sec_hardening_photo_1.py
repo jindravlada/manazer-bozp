@@ -13,8 +13,9 @@ from PIL import Image
 from PySide6.QtWidgets import QApplication, QDialog
 
 from core.services.photo_optimization import HAZARD_IDENTIFICATION_PHOTO_MAX_BYTES
+from tests.writable_temp import writable_test_directory
 
-_TEST_ROOT = Path(__file__).resolve().parents[1] / ".test-tmp" / "sec-hardening-photo-1a"
+_TEST_ROOT = writable_test_directory("sec-hardening-photo-1a")
 _HOME = _TEST_ROOT / "home"
 
 if _TEST_ROOT.exists():

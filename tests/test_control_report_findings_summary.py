@@ -46,18 +46,18 @@ class ControlReportFindingsSummaryHelperTestCase(unittest.TestCase):
             format_audit_evidence_sentence([], AUDIT_FINDING_REPORT_TYPE_ORDER),
         )
         self.assertEqual(
-            "Evidence prověrky neobsahuje žádná zjištění.",
+            "V průběhu prověrky nebyla zaznamenána žádná zjištění.",
             INSPECTION_EMPTY_FOUND_SENTENCE,
         )
         self.assertEqual(
-            "Evidence auditu neobsahuje žádná zjištění.",
+            "V průběhu auditu nebyla zaznamenána žádná zjištění.",
             AUDIT_EMPTY_FOUND_SENTENCE,
         )
 
     def test_one_pkz_inspection(self) -> None:
         findings = [_f(FINDING_TYPE_PRILEZITOST)]
         self.assertEqual(
-            "Evidence prověrky obsahuje 1 zjištění, z toho 1 příležitost ke zlepšení.",
+            "V průběhu prověrky byla zaznamenána jedna příležitost ke zlepšení.",
             format_inspection_evidence_sentence(
                 findings, INSPECTION_FINDING_REPORT_TYPE_ORDER
             ),
@@ -66,7 +66,7 @@ class ControlReportFindingsSummaryHelperTestCase(unittest.TestCase):
     def test_few_same_type(self) -> None:
         findings = [_f(FINDING_TYPE_ZAVADA)] * 3
         self.assertEqual(
-            "Evidence prověrky obsahuje 3 zjištění, z toho 3 závady.",
+            "V průběhu prověrky byly zjištěny tři závady.",
             format_inspection_evidence_sentence(
                 findings, INSPECTION_FINDING_REPORT_TYPE_ORDER
             ),
@@ -75,7 +75,7 @@ class ControlReportFindingsSummaryHelperTestCase(unittest.TestCase):
     def test_five_pkz(self) -> None:
         findings = [_f(FINDING_TYPE_PRILEZITOST)] * 5
         self.assertEqual(
-            "Evidence prověrky obsahuje 5 zjištění, z toho 5 příležitostí ke zlepšení.",
+            "V průběhu prověrky bylo zaznamenáno pět příležitostí ke zlepšení.",
             format_inspection_evidence_sentence(
                 findings, INSPECTION_FINDING_REPORT_TYPE_ORDER
             ),
@@ -88,8 +88,8 @@ class ControlReportFindingsSummaryHelperTestCase(unittest.TestCase):
             + [_f(FINDING_TYPE_PRILEZITOST)] * 5
         )
         self.assertEqual(
-            "Evidence prověrky obsahuje 7 zjištění, z toho 1 závadu, "
-            "1 nedostatek a 5 příležitostí ke zlepšení.",
+            "V průběhu prověrky byla zaznamenána jedna závada, "
+            "jeden nedostatek a pět příležitostí ke zlepšení.",
             format_inspection_evidence_sentence(
                 findings, INSPECTION_FINDING_REPORT_TYPE_ORDER
             ),
@@ -98,8 +98,8 @@ class ControlReportFindingsSummaryHelperTestCase(unittest.TestCase):
     def test_mixed_audit_example(self) -> None:
         findings = [_f(FINDING_TYPE_NESHODA)] * 2 + [_f(FINDING_TYPE_PRILEZITOST)]
         self.assertEqual(
-            "Evidence auditu obsahuje 3 zjištění, z toho 2 neshody a "
-            "1 příležitost ke zlepšení.",
+            "V průběhu auditu byly zaznamenány dvě neshody a "
+            "jedna příležitost ke zlepšování.",
             format_audit_evidence_sentence(findings, AUDIT_FINDING_REPORT_TYPE_ORDER),
         )
 
@@ -113,11 +113,11 @@ class ControlReportFindingsSummaryHelperTestCase(unittest.TestCase):
             findings, AUDIT_FINDING_REPORT_TYPE_ORDER
         )
         self.assertEqual(
-            "Evidence auditu obsahuje 3 zjištění, z toho 1 neshodu, "
-            "1 pozorování a 1 příležitost ke zlepšení.",
+            "V průběhu auditu byla zaznamenána jedna neshoda, "
+            "jedno pozorování a jedna příležitost ke zlepšování.",
             sentence,
         )
-        neshoda = sentence.find("neshodu")
+        neshoda = sentence.find("neshoda")
         pozorovani = sentence.find("pozorování")
         pkz = sentence.find("příležitost")
         self.assertLess(neshoda, pozorovani)
@@ -164,9 +164,9 @@ class ControlReportFindingsSummaryHelperTestCase(unittest.TestCase):
         sentence = format_inspection_evidence_sentence(
             findings, INSPECTION_FINDING_REPORT_TYPE_ORDER
         )
-        self.assertIn("3 zjištění", sentence)
-        self.assertIn("1 závadu", sentence)
-        self.assertIn("2 ostatní zjištění", sentence)
+        self.assertIn("jedna závada", sentence)
+        self.assertIn("dvě ostatní zjištění", sentence)
+        self.assertNotIn("z toho", sentence)
 
     def test_audit_unknown_type_is_other(self) -> None:
         findings = [_f(FINDING_TYPE_NESHODA), _f(FINDING_TYPE_ZAVADA)]
@@ -198,10 +198,12 @@ class ControlReportFindingsSummaryHelperTestCase(unittest.TestCase):
         five = format_inspection_evidence_sentence(
             [_f(FINDING_TYPE_ZAVADA)] * 5, INSPECTION_FINDING_REPORT_TYPE_ORDER
         )
-        self.assertTrue(one.startswith("Evidence prověrky obsahuje "))
-        self.assertTrue(five.startswith("Evidence prověrky obsahuje "))
+        self.assertTrue(one.startswith("V průběhu prověrky byla zjištěna "))
+        self.assertTrue(five.startswith("V průběhu prověrky bylo zjištěno "))
         self.assertNotIn("obsahují", one)
         self.assertNotIn("obsahují", five)
+        self.assertNotIn("z toho", one)
+        self.assertNotIn("z toho", five)
 
 
 if __name__ == "__main__":

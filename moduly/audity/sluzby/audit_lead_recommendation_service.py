@@ -82,8 +82,9 @@ def generate_lead_auditor_recommendation(audit_id: int) -> str:
 
     if stats.ratings_nevyhovuje:
         sentences.append(
-            f"Audit identifikoval {stats.ratings_nevyhovuje} neshod "
-            "v systémech managementu BOZP a QMS vyžadujících bezodkladné řešení."
+            f"Audit identifikoval {stats.ratings_nevyhovuje} nevyhovujících "
+            "auditních tvrzení v systémech managementu BOZP a QMS "
+            "vyžadujících bezodkladné řešení."
         )
     if stats.ratings_vyhovuje_s_doporucenim:
         sentences.append(

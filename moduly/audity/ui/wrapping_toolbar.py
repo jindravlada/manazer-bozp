@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRect, QSize, Qt
+from PySide6.QtCore import QEvent, QObject, QRect, QSize, Qt, QTimer
 from PySide6.QtWidgets import (
     QLayout,
     QLayoutItem,
+    QScrollArea,
     QSizePolicy,
     QSpacerItem,
     QStyle,
@@ -131,6 +132,46 @@ class WrappingToolbar(QWidget):
         height = self._flow.heightForWidth(self.width())
         if height > 0 and self.minimumHeight() != height:
             self.setMinimumHeight(height)
+
+
+class _VisibleWidthFollower(QObject):
+    """Drží lištu ve viditelné šířce, aby se akce zalomily místo oříznutí."""
+
+    def __init__(self, toolbar: QWidget, viewport: QWidget):
+        super().__init__(toolbar)
+        self._toolbar = toolbar
+        self._viewport = viewport
+
+    def eventFilter(self, watched, event) -> bool:
+        if event.type() == QEvent.Type.Resize:
+            self.apply()
+        return False
+
+    def apply(self) -> None:
+        width = self._viewport.width()
+        if width <= 0:
+            return
+        origin = self._toolbar.mapTo(self._viewport, self._toolbar.rect().topLeft())
+        available = width - max(origin.x(), 0) - 4
+        if available > 40 and self._toolbar.maximumWidth() != available:
+            self._toolbar.setMaximumWidth(available)
+
+
+def follow_visible_width(toolbar: QWidget, host: QWidget) -> None:
+    """Zalomí lištu podle viditelné šířky, i když stránka sama zůstane širší."""
+    if toolbar.property("_follows_visible_width"):
+        return
+    area = host.parentWidget()
+    while area is not None and not isinstance(area, QScrollArea):
+        area = area.parentWidget()
+    if not isinstance(area, QScrollArea):
+        return
+    viewport = area.viewport()
+    follower = _VisibleWidthFollower(toolbar, viewport)
+    viewport.installEventFilter(follower)
+    toolbar.setProperty("_follows_visible_width", True)
+    follower.apply()
+    QTimer.singleShot(0, follower.apply)
 
 
 def _is_stretch(item: QLayoutItem) -> bool:

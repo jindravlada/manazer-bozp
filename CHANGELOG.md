@@ -14,6 +14,106 @@
 
 ---
 
+# Verze 4.3.0
+
+Datum vydání:
+
+8. 12. 2026
+
+Změny od veřejné verze 4.2.1.
+
+Prověrky BOZP
+
+- Dokončená a rozpracovaná prověrka má neměnný snímek metodiky. Pozdější úprava katalogu otázek historický výsledek nemění.
+- Naplánovaná prověrka snímek nemá a dál čte živý katalog. Rozsah oblastí a podoblastí se plánuje před zahájením.
+- Příprava rozsahu je ve vlastní záložce před kontrolou.
+- Existující snímek se při opakovaném spuštění nepřepisuje.
+- Aktualizace aplikace neslučuje distribuční vzor do uživatelského katalogu otázek. Chybějící soubor se smí jednou zkopírovat. Existující oblasti a otázky zůstávají.
+- Plánované datum a předpokládaný konec jsou samostatné údaje. Skutečný konec se z nich nedopočítává a historický záznam se nedoplňuje o vymyšlený den.
+- Naplánovaná a nezahájená prověrka se ukáže v Agendě, v Nadcházejících a v kalendáři. Prošlý nezahájený plán se objeví v Připomínkách a nezvedne souhrnný počet položek Po termínu.
+
+Editor znalostí
+
+- V editoru lze spravovat oblasti a podoblasti, přesouvat a kopírovat otázky a zadat volitelný požadovaný objektivní důkaz.
+- Otázky lze hromadně importovat.
+- V editoru jsou aktivní oblasti nad neaktivními. Uložené pořadí uvnitř skupiny se nemění.
+
+Audity a prověrky
+
+- Přehled vypořádání u nevypořádaného úkolu ukáže termín splnění a odpovědnou osobu. U vypořádaného zjištění ukáže datum splnění úkolu.
+- Prověrky používají stejný řádek úkolu jako audit.
+- Zpráva a podrobná zpráva formulují celkové hodnocení souvisle. Počty od jedné do devíti jsou ve větách slovy, tabulkové přehledy zůstávají v číslicích. Oblasti se vypisují uloženým názvem.
+- Text hodnocení neoznačuje výsledek za systémové selhání. Doporučení není totéž co navazující úkol. Zrušený úkol není splněné opatření.
+- Výsledek se neuzavře jako vyhovující, pokud zůstaly nehodnocené body nebo body, které nešlo posoudit.
+- Výsledek Nevztahuje se se neptá na poznámku a nepočítá se do jmenovatele hodnocení. V roční statistice je vykázaný samostatně. Samotné Nevztahuje se hodnocení neuzavře.
+
+Smlouvy OZO
+
+- Smlouvu lze ukončit. Stav Ukončená se ukáže v evidenci a smlouva se vynechá z pracovní plochy.
+- Ukončení neposouvá sjednanou platnost. Při překryvu aplikace navede na skutečné ukončení.
+- Roční a chronologická historie končí datem ukončení.
+
+Koordinace BOZP
+
+- Seznam má filtr Aktivní a po otevření ho použije. Koordinace po skončení platnosti se označuje jako Ukončená.
+
+Novinky BOZP
+
+- Agenda má záložku s přehledy a ruční kontrolou. Karta na pracovní ploše přehledy otevře.
+- Příprava přehledu je automatická. Zveřejnění přehledu je také automatické a může se zpozdit. Hodina, od které bude nový přehled dostupný, není zaručená.
+- Automatické stahování je samostatný krok v aplikaci a je volitelné. Při zapnuté kontrole aplikace od pondělí 9:00 času Europe/Prague ověřuje, zda už je přehled zveřejněný, a neúspěšný pokus opakuje. Tento čas není časem zveřejnění.
+- Ruční kontrola zůstává.
+- Stahují se jen nové ověřené přehledy. Když se nový seznam nepodaří načíst, zůstane poslední platný stav. Platný prázdný seznam nesmaže uložené týdny.
+- Fiktivní zkušební přehled se v Agendě a na pracovní ploše neukazuje mezi běžnými novinkami.
+- Složka novinek se ukládá do zálohy. Ve vývojovém režimu lze přehledy číst z místní složky.
+
+Pracovní plocha
+
+- Datum v liště, bez času, se kontroluje každou minutu a při návratu do aplikace.
+- Při změně data se obnoví jen právě zobrazený modul. Filtry, vyhledávání, řazení a výběr záznamu zůstávají.
+- Neuložený formulář, otevřený dialog, elektronická zkouška a probíhající delší operace obnovení odloží do nejbližšího bezpečného okamžiku. Stejné datum modul znovu nenačítá.
+- Stejný den po probuzení počítače se zkontroluje i splatnost automatického stahování Novinek.
+
+Kniha úrazů
+
+- Nový úraz má předvolený vrchní dozor OIP. OBÚ lze zvolit. Uložená hodnota staršího úrazu, včetně prázdné, se nemění.
+- Ukazatel Šetření počítá úrazy s otevřeným vyšetřováním ve stavu Probíhá nebo Odloženo, každý úraz jednou a za celou knihu.
+- Závěrečná zpráva úrazu nepřebírá nepotvrzené hypotézy z vyšetřování jako příčiny.
+
+Vyšetřování mimořádných událostí
+
+- Vyšetřování lze uzavřít a znovu otevřít. Povinné údaje a stav se uloží společně. Neúplné uzavření nic nezapíše a stav nejde uzavřít jinou cestou.
+- Zpráva z vyšetřování se sestaví jen z uložených údajů. Prázdné kapitoly se vynechají a název zprávy odpovídá uloženému stavu spisu.
+- Kontrola spisu může úkon doporučit. Sama ho nezaloží a existující úkoly nemění.
+
+Úkoly
+
+- Nedokončený úkol bez vazeb lze smazat, a to i zrušený. Dokončený úkol, úkol čekající na kontrolu a úkol s vazbou smazat nejdou.
+- Zrušení úkolu ho dál ponechá v evidenci.
+
+Právní požadavky
+
+- Znění ze seznamu lze převzít až po otevření detailu změny. Nové znění je třeba prohlédnout znovu. Samotné prohlédnutí znění nepřevezme.
+
+Ochrana databáze a času
+
+- Před změnou databáze na verzi 4.3.0 se automaticky vytvoří záloha a ověří se její integrita.
+- Když se zálohu nepodaří vytvořit nebo ověřit, migrace se nespustí a původní databáze zůstane beze změny.
+- Převod existujících prověrek doplní chybějící snímky. Už uložený snímek, výsledky a uživatelský katalog otázek se nepřepisují. Opakované spuštění zálohu ani snímky nezaloží znovu.
+- Windows balíček obsahuje databázi časových pásem, aby šlo určit Europe/Prague i bez systémové databáze zón.
+
+Ověření
+
+- 7. 12. 2026 doběhla modulová regrese všech 861 modulů. Žádný modul nezůstal přerušený, nedokončený ani nespouštěný. Úspěšných modulů bylo 856 a neúspěšných 5. Testů uspělo 7547, neuspělo 7 a 12 jich bylo přeskočeno. Otisk uživatelské databáze se před během a po něm shodoval.
+- Tři neúspěšné testy převádějí export do PDF a zůstávají neověřené. LibreOffice ze Snapu se nespustil s hlášením „timeout waiting for snap system profiles to get updated“. Jde o `test_eight_findings_fit_one_a4_page` a `test_unsettled_task_line_keeps_due_date_and_responsible_person` v `tests.test_prehled_vyporadani_export_4a` a o `test_report_matches_audit_task_line_and_completion_date` v `tests.test_prehled_vyporadani_proverky_1`.
+- Zbývající čtyři neúspěchy téhož běhu byly textové kontroly celkového hodnocení proti staršímu očekávanému znění. Po 7. 12. se tyto a další dílčí změny ověřovaly jen následnými cílenými testy. Modulová regrese se znovu nespouštěla.
+- Pád kompletního běhu `python -m tests` v jednom procesu zůstává nevyřešený. Regrese se proto spouští po modulech.
+- Windows instalátor byl sestaven, aplikace se spustila a vytvoření zálohy vrátilo integritu databáze v pořádku. Automatizované testy se na Windows nespouštějí.
+- Dostupnost Europe/Prague bez systémové databáze zón, včetně přechodu na letní čas 29. 3. 2026 a zpět 25. 10. 2026, byla cíleně ověřená na Linuxu. V nainstalované Windows aplikaci se tento přechod znovu nezkoušel.
+- Běžný a starší linuxový AppImage jsou ze 7. 12. 2026. Windows instalátor je z 8. 12. 2026 a navíc obsahuje databázi časových pásem. Aplikační kód plánování Novinek se mezi balíčky neliší. Starší AppImage nebyl v této přípravě znovu spuštěn na cílovém starším systému.
+
+---
+
 # Verze 4.2.1
 
 Datum vydání:

@@ -7,7 +7,6 @@ from PySide6.QtGui import QHideEvent, QShowEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
-    QHBoxLayout,
     QLabel,
     QMenu,
     QMessageBox,
@@ -20,6 +19,7 @@ from PySide6.QtWidgets import (
 from core.widgets.dialog_utils import exec_maximized
 from core.widgets.filter_bar import FilterBar
 from core.widgets.table_utils import configure_table_columns
+from moduly.audity.ui.wrapping_toolbar import WrappingToolbar, follow_visible_width
 from moduly.agenda.constants import (
     ACTION_EDIT,
     ACTION_NEW_FROM_TEMPLATE,
@@ -60,6 +60,11 @@ from moduly.schuzky.sluzby.meeting_service import (
 from moduly.schuzky.ui.meeting_dialog import MeetingDialog, editor_persisted
 from moduly.schuzky.ui.meeting_template_actions import create_meeting_from_template
 from moduly.ukoly.sluzby.task_service import task_service
+from moduly.ukoly.ui.task_delete_action import (
+    DELETE_OUTCOME_DELETED,
+    DELETE_OUTCOME_MISSING,
+    confirm_delete_task,
+)
 from moduly.ukoly.ui.task_dialog import TaskDialog
 
 
@@ -76,20 +81,24 @@ class AgendaPage(QWidget):
         tasks_tab = QWidget()
         tasks_layout = QVBoxLayout(tasks_tab)
 
-        toolbar = QHBoxLayout()
+        self._tasks_toolbar = WrappingToolbar()
+        toolbar = self._tasks_toolbar
         self.new_task_btn = QPushButton(ACTION_NEW_TASK)
         self.new_meeting_btn = QPushButton(ACTION_NEW_MEETING)
         self.new_from_template_btn = QPushButton(ACTION_NEW_FROM_TEMPLATE)
         self.edit_btn = QPushButton(ACTION_EDIT)
         self.edit_btn.setEnabled(False)
+        self.delete_btn = QPushButton("Smazat")
+        self.delete_btn.setEnabled(False)
 
         self._selection_action_buttons = (self.edit_btn,)
 
-        toolbar.addWidget(self.new_task_btn)
-        toolbar.addWidget(self.new_meeting_btn)
-        toolbar.addWidget(self.new_from_template_btn)
-        toolbar.addWidget(self.edit_btn)
-        toolbar.addStretch()
+        toolbar.add_widget(self.new_task_btn)
+        toolbar.add_widget(self.new_meeting_btn)
+        toolbar.add_widget(self.new_from_template_btn)
+        toolbar.add_widget(self.edit_btn)
+        toolbar.add_widget(self.delete_btn)
+        toolbar.add_stretch()
 
         self.type_checks: dict[str, QCheckBox] = {
             ITEM_TYPE_TASK: QCheckBox(TYPE_FILTER_TASKS),
@@ -99,14 +108,14 @@ class AgendaPage(QWidget):
             check.setChecked(True)
             check.toggled.connect(self._on_type_filter_changed)
 
-        toolbar.addWidget(QLabel("Typ:"))
+        toolbar.add_widget(QLabel("Typ:"))
         for check in self.type_checks.values():
-            toolbar.addWidget(check)
+            toolbar.add_widget(check)
 
-        toolbar.addWidget(QLabel("Zobrazit:"))
+        toolbar.add_widget(QLabel("Zobrazit:"))
         self.status_filter = QComboBox()
         self.status_filter.currentIndexChanged.connect(self._on_status_filter_changed)
-        toolbar.addWidget(self.status_filter)
+        toolbar.add_widget(self.status_filter)
 
         self.table = AgendaTable()
         configure_table_columns(self.table, "agenda")
@@ -117,7 +126,7 @@ class AgendaPage(QWidget):
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_label.hide()
 
-        tasks_layout.addLayout(toolbar)
+        tasks_layout.addWidget(toolbar)
         tasks_layout.addWidget(self.text_filter)
         tasks_layout.addWidget(self.legend)
         tasks_layout.addWidget(self.empty_label)
@@ -146,6 +155,7 @@ class AgendaPage(QWidget):
         self.new_meeting_btn.clicked.connect(self.new_meeting)
         self.new_from_template_btn.clicked.connect(self.new_meeting_from_template)
         self.edit_btn.clicked.connect(self.edit_selected)
+        self.delete_btn.clicked.connect(self.delete_selected_task)
         self.table.doubleClicked.connect(self.edit_selected)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._show_table_context_menu)
@@ -257,6 +267,7 @@ class AgendaPage(QWidget):
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
+        follow_visible_width(self._tasks_toolbar, self)
         self.refresh()
         self.state_supervision_tab.refresh()
         self.periodic_tab.refresh()
@@ -338,6 +349,26 @@ class AgendaPage(QWidget):
         enabled = self._selected_row_count() == 1
         for button in self._selection_action_buttons:
             button.setEnabled(enabled)
+        self.delete_btn.setEnabled(self._selected_task_id() is not None)
+
+    def _selected_task_id(self) -> int | None:
+        if self._selected_row_count() != 1:
+            return None
+        item = self.table.selected_item()
+        if item is None or item.item_type != ITEM_TYPE_TASK or item.attention is not None:
+            return None
+        if item.source_id is None:
+            return None
+        return int(item.source_id)
+
+    def delete_selected_task(self) -> None:
+        task_id = self._selected_task_id()
+        if task_id is None:
+            return
+        outcome = confirm_delete_task(self, task_id)
+        if outcome in {DELETE_OUTCOME_DELETED, DELETE_OUTCOME_MISSING}:
+            self.refresh()
+            self._refresh_dashboard()
 
     def _show_table_context_menu(self, position) -> None:
         index = self.table.indexAt(position)

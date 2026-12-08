@@ -15,7 +15,7 @@ Postup z kořene rozbaleného balíčku:
 2. Skript založí .venv, nainstaluje requirements.txt a requirements-build.txt,
    sestaví program přes PyInstaller a vytvoří instalátor přes installer.iss.
 3. Hotový instalátor je v adresáři installer\.
-   Název je Manazer_BOZP_4_1_4_Setup.exe.
+   Název je Manazer_BOZP_4_3_0_Setup.exe.
 
 Uživatelská databáze se do instalátoru nekopíruje.
 Data zůstávají v %LOCALAPPDATA%\manazer-bozp a aktualizace je nepřepíše.

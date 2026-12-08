@@ -16,8 +16,9 @@ from core.export.odt_engine import (
     OdtRichContent,
     is_active_odt_zip_entry,
 )
+from tests.writable_temp import writable_test_directory
 
-_TEST_ROOT = Path(__file__).resolve().parents[1] / ".test-tmp" / "sec-hardening-odt-1"
+_TEST_ROOT = writable_test_directory("sec-hardening-odt-1")
 
 _CONTENT = (
     '<?xml version="1.0" encoding="UTF-8"?>'

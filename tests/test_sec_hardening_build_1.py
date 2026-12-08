@@ -23,6 +23,7 @@ _RUNTIME_PINS = {
     "SQLAlchemy": "2.0.52",
     "requests": "2.34.2",
     "Pillow": "12.3.0",
+    "tzdata": "2026.6",
 }
 _PYINSTALLER_VERSION = "6.22.3"
 _APP_DATAS = ("moduly", "core", "ciselniky", "zdroje")
@@ -127,10 +128,11 @@ class SecHardeningBuild1TestCase(unittest.TestCase):
         self.assertNotIn("releases/download/continuous", release)
 
     def test_f_linux_add_data_stays_complete(self) -> None:
-        for name in ("build_release.sh", "build_old_release.sh"):
-            content = (PROJECT_ROOT / name).read_text(encoding="utf-8")
-            for folder in _APP_DATAS:
-                self.assertIn(f'--add-data "{folder}:{folder}"', content)
+        release = (PROJECT_ROOT / "build_release.sh").read_text(encoding="utf-8")
+        old = (PROJECT_ROOT / "build_old_release.sh").read_text(encoding="utf-8")
+        for folder in _APP_DATAS:
+            self.assertIn(f'--add-data "{folder}:{folder}"', release)
+            self.assertIn(f'--add-data "/src/{folder}:{folder}"', old)
 
     def test_g_windows_add_data_includes_the_same_app_data(self) -> None:
         from core.packaging.windows_qt_bundle import pyinstaller_arguments
@@ -177,10 +179,41 @@ class SecHardeningBuild1TestCase(unittest.TestCase):
         self.assertIn("trap cleanup_linuxdeploy_workdir EXIT", release)
         self.assertNotIn("./squashfs-root/AppRun", release)
         self.assertIn("mktemp -d", old)
-        self.assertIn('rm -rf "$LINUXDEPLOY_WORKDIR" /src/squashfs-root', old)
+        self.assertIn("--only squashfs-root", old)
+        self.assertIn('--temp "$LINUXDEPLOY_WORKDIR"', old)
         self.assertNotIn("./linuxdeploy-x86_64.AppImage --appimage-extract", old)
         self.assertIn("docker rm -f", old)
         self.assertIn("docker run --rm", old)
+
+    def test_h2_old_release_outputs_belong_to_invoking_user(self) -> None:
+        old = (PROJECT_ROOT / "build_old_release.sh").read_text(encoding="utf-8")
+        self.assertIn('HOST_UID="$(id -u)"', old)
+        self.assertIn('HOST_GID="$(id -g)"', old)
+        self.assertNotIn("chmod 777", old)
+        self.assertNotIn("chown -R", old)
+        body_start = old.index('<< "BUILDER_SCRIPT"')
+        body_end = old.index("\nBUILDER_SCRIPT\n")
+        body = old[body_start:body_end]
+        setpriv = old.index("exec setpriv")
+        privileged = "python3 -B /src/packaging/clean_old_release_artifacts.py --root /src\n"
+        self.assertLess(old.index(privileged), body_start)
+        self.assertLess(body_end, setpriv)
+        self.assertNotIn("core/__pycache__", old)
+        self.assertIn("PYTHONDONTWRITEBYTECODE=1", body)
+        for command in (
+            "python3 -m venv .venv-oldlinux",
+            "pyinstaller",
+            '"$LINUXDEPLOY"',
+            "chmod 755 ManagerBOZP-oldlinux.AppImage",
+        ):
+            self.assertIn(command, body)
+        self.assertIn("bash /tmp/builder-run.sh", old[setpriv:])
+        self.assertIn("--reuid=", old)
+        self.assertIn("--regid=", old)
+        self.assertIn("--clear-groups", old)
+        self.assertIn("--no-new-privs", old)
+        self.assertIn("--specpath build", old)
+        self.assertIn('owner_mode" != "755"', old)
 
     def _load_helpers(self):
         packaging = str(PROJECT_ROOT / "packaging")

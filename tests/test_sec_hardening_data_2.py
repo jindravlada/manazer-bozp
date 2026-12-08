@@ -24,8 +24,9 @@ from moduly.audity.sluzby.audit_program_plan_export_service import (
 from moduly.audity.sluzby.audit_program_statements_export_service import (
     audit_program_statements_export_service,
 )
+from tests.writable_temp import writable_test_directory
 
-_TEST_ROOT = Path(__file__).resolve().parents[1] / ".test-tmp" / "sec-hardening-data-2"
+_TEST_ROOT = writable_test_directory("sec-hardening-data-2")
 
 
 def _mode(path: Path) -> int:

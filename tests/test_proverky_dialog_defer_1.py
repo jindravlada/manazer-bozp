@@ -13,9 +13,11 @@ from unittest.mock import patch
 
 from PySide6.QtWidgets import QApplication, QDialog
 
+from tests.writable_temp import writable_test_directory
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-_TMP = Path(__file__).resolve().parents[1] / ".test-tmp" / "proverky-defer-1"
+_TMP = writable_test_directory("proverky-defer-1")
 _TMP.mkdir(parents=True, exist_ok=True)
 
 with patch.object(Path, "home", return_value=_TMP):

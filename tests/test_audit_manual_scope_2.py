@@ -124,6 +124,18 @@ def _scope_ids(audit_id: int) -> list[str]:
     return [row.process_id for row in list_audit_scope_processes(audit_id)]
 
 
+def _patch_methodology_for_prepare(tree):
+    """Strom vidí příprava auditu. with záplatu sundá i při selhání testu."""
+    import sys
+
+    program_module = sys.modules["moduly.audity.sluzby.audit_program_service"]
+    return patch.object(
+        program_module.audit_knowledge_service,
+        "get_knowledge_tree",
+        return_value=tree,
+    )
+
+
 class AuditManualScope2TestCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -214,7 +226,7 @@ class AuditManualScope2TestCase(unittest.TestCase):
         audit = self._manual(
             [{"process_id": "proc_a", "process_name": "Proces A"}]
         )
-        with patch.object(audit_knowledge_service, "get_knowledge_tree", return_value=tree):
+        with _patch_methodology_for_prepare(tree):
             prepared = audit_program_service.prepare_audit_from_visit(audit.id)
         rows = [
             row
@@ -233,7 +245,7 @@ class AuditManualScope2TestCase(unittest.TestCase):
                 {"process_id": "proc_c", "process_name": "Proces C", "display_order": 1},
             ]
         )
-        with patch.object(audit_knowledge_service, "get_knowledge_tree", return_value=tree):
+        with _patch_methodology_for_prepare(tree):
             prepared = audit_program_service.prepare_audit_from_visit(audit.id)
         rows = [
             row
@@ -252,7 +264,7 @@ class AuditManualScope2TestCase(unittest.TestCase):
         )
         tree = _tree("proc_a", "Proces A", "q_a")
         audit = self._manual([{"process_id": "proc_a", "process_name": "Proces A"}])
-        with patch.object(audit_knowledge_service, "get_knowledge_tree", return_value=tree):
+        with _patch_methodology_for_prepare(tree):
             prepared = audit_program_service.prepare_audit_from_visit(audit.id)
         kinds = {row.question_kind for row in _snapshot_rows(prepared.id)}
         self.assertIn(AUDIT_QUESTION_KIND_EXTRAORDINARY, kinds)
@@ -273,7 +285,7 @@ class AuditManualScope2TestCase(unittest.TestCase):
     def test_10_prepared_scope_is_readonly_from_snapshot(self) -> None:
         tree = _tree("proc_a", "Proces A", "q_a")
         audit = self._manual([{"process_id": "proc_a", "process_name": "Proces A"}])
-        with patch.object(audit_knowledge_service, "get_knowledge_tree", return_value=tree):
+        with _patch_methodology_for_prepare(tree):
             prepared = audit_program_service.prepare_audit_from_visit(audit.id)
         labels = snapshot_scope_labels(prepared.id)
         self.assertEqual(labels, [("proc_a", "Proces A")])
@@ -338,9 +350,7 @@ class AuditManualScope2TestCase(unittest.TestCase):
             "moduly.audity.sluzby.audit_scope_service.require_manual_planned_process_ids",
             side_effect=AssertionError("ruční rozsah se u programu nesmí použít"),
         ):
-            with patch.object(
-                audit_knowledge_service, "get_knowledge_tree", return_value=tree
-            ):
+            with _patch_methodology_for_prepare(tree):
                 prepared = audit_program_service.prepare_audit_from_visit(audit.id)
         rows = [
             row
@@ -355,7 +365,7 @@ class AuditManualScope2TestCase(unittest.TestCase):
             [{"process_id": "uz_neexistuje", "process_name": "Zrušený proces"}]
         )
         tree = _tree("proc_a", "Proces A", "q_a")
-        with patch.object(audit_knowledge_service, "get_knowledge_tree", return_value=tree):
+        with _patch_methodology_for_prepare(tree):
             with patch(
                 "moduly.audity.sluzby.audit_v2_create_service.prepare_planned_audit",
                 wraps=prepare_planned_audit,

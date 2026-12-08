@@ -1,6 +1,6 @@
-# Manažer BOZP 4.2.1
+# Manažer BOZP 4.3.0
 
-Aktuální verze: 4.2.1
+Aktuální verze: 4.3.0
 
 ### 🎬 Videonávody a ukázky programu
 
@@ -10,23 +10,31 @@ Na oficiálním YouTube kanálu najdete představení Manažera BOZP, ukázky je
 
 ## 📥 Stažení aplikace
 
-Hotovou aplikaci není nutné sestavovat ze zdrojových kódů. Ke stažení je verze 4.2.1 pro Linux i Windows.
+Hotovou aplikaci není nutné sestavovat ze zdrojových kódů. Ke stažení je verze 4.3.0 z 8. 12. 2026 pro Linux i Windows. Před aktualizací vytvořte zálohu ve Správě dat.
 
 ### Linux
 
-**Manažer BOZP 4.2.1 – AppImage**
+**Manažer BOZP 4.3.0 – AppImage**
 
-[⬇️ Stáhnout Manažer BOZP pro Linux](https://github.com/jindravlada/manazer-bozp/releases/download/v4.2.1/Manazer-BOZP-4.2.1-x86_64.AppImage)
+[⬇️ Stáhnout Manažer BOZP pro Linux](https://github.com/jindravlada/manazer-bozp/releases/download/v4.3.0/Manazer-BOZP-4.3.0-x86_64.AppImage)
 
 Po stažení nastavte soubor jako spustitelný a spusťte jej.
 
+**Manažer BOZP 4.3.0 – AppImage pro starší Linux**
+
+[⬇️ Stáhnout Manažer BOZP pro starší Linux](https://github.com/jindravlada/manazer-bozp/releases/download/v4.3.0/Manazer-BOZP-4.3.0-oldlinux-x86_64.AppImage)
+
+Tento balíček je sestavený na Ubuntu 22.04 pro starší Linux. Po stažení ho rovněž nastavte jako spustitelný.
+
 ### Windows
 
-**Manažer BOZP 4.2.1 – instalační program**
+**Manažer BOZP 4.3.0 – instalační program**
 
-[⬇️ Stáhnout Manažer BOZP pro Windows](https://github.com/jindravlada/manazer-bozp/releases/download/v4.2.1/Manazer_BOZP_4_2_1_Setup.exe)
+[⬇️ Stáhnout Manažer BOZP pro Windows](https://github.com/jindravlada/manazer-bozp/releases/download/v4.3.0/Manazer_BOZP_4_3_0_Setup.exe)
 
 Určeno pro Windows 10/11.
+
+Kontrolní součty všech tří balíčků jsou v souboru `SHA256SUMS` u vydání.
 
 [Všechna vydání a soubory ke stažení](https://github.com/jindravlada/manazer-bozp/releases)
 
@@ -56,7 +64,7 @@ Samotné používání aplikace nezajišťuje splnění právních povinností.
 
 ## Stav projektu
 
-Jde o aktivně vyvíjený projekt. Současná veřejná verze je 4.2.1.
+Jde o aktivně vyvíjený projekt. Současná veřejná verze je 4.3.0 z 8. 12. 2026.
 
 ## Spuštění ze zdrojových kódů – Linux
 
@@ -68,6 +76,32 @@ source .venv/bin/activate
 python -m pip install -r requirements.txt
 python main.py
 ```
+
+## Testy
+
+Automatizované testy se spouštějí jen v izolaci Bubblewrapu. Nástroj `bwrap` musí být v systému; do aplikace se neinstaluje a v AppImage ani ve Windows sestavení se nepoužívá.
+
+```bash
+python -m tests
+python -m tests tests.test_process_isolation_1
+```
+
+Pád kompletního běhu `python -m tests` v jednom procesu zůstává nevyřešený. Regresní sada se proto spouští po modulech. Každý modul má vlastní proces stejného izolovaného spouštěče, pořadí odpovídá `discover` a běh je sekvenční. Pád jednoho modulu se eviduje samostatně a neukončí ostatní. Selhání izolace zastaví celý běh. Návratový kód je 0 při úplném úspěchu, 1 když některý modul selže, zůstane přerušený nebo nedokončený a 2 když běh zastaví izolace nebo bezpečné ukončení. Modul, ve kterém unittest nespustí žádný test, se nepočítá jako úspěšně otestovaný a je v souhrnu uveden samostatně.
+
+Časový limit jednoho modulu je 300 sekund. Jiný kladný počet sekund se nastaví proměnnou `MANAZER_BOZP_MODULE_TIMEOUT`. Po překročení limitu řadič ukončí jen tento modul a jeho potomky, smaže jeho pracovní adresář a pokračuje dalším modulem. Takový modul je v souhrnu nedokončený. Když proces nelze bezpečně ukončit nebo jeho adresář bezpečně smazat, celý běh se zastaví.
+
+```bash
+python -m tests.regression_runner
+python -m tests.regression_runner tests.test_process_isolation_1
+```
+
+Každý běh má vlastní pracovní adresář v `.test-tmp`, případně v adresáři z `MANAZER_BOZP_TEST_TMP`. Po skončení procesu se smaže jen tento adresář. Když se izolace nepodaří, testy se nespustí.
+
+Pytest se spouští stejným vstupem, například `python -m tests pytest tests/test_backup_1a_format_metadata.py`. Přepínače pytestu se z příkazové řádky nepřebírají.
+
+Nepodporované je přímé `python -m unittest`, přímé `python -m pytest` i spuštění jednotlivého souboru testu. Takové spuštění se odmítne dřív, než se otevřou uživatelská data, a stejně se odmítne i nové `python -m unittest` nebo `python -m pytest` spuštěné z podprocesu. Podproces, který zůstane ve stejné schránce, smí otevřít jen izolované úložiště. Test, který si dál přesměruje vlastní dočasný domov, z něj může dál číst a zapisovat. Vlastní zapisovatelný adresář bere z `writable_test_directory`. Projektový strom, včetně `.test-tmp` na původní cestě, zůstává ve schránce jen pro čtení.
+
+Na Windows tato izolace procesu není, a testy se tam proto nespouštějí. Běžné ukládání dat aplikace se na Linuxu ani na Windows nemění.
 
 ## Vytvoření AppImage
 
@@ -91,7 +125,7 @@ Sestavení na Windows předpokládá:
 
 Sestavení se spouští skriptem `build_windows.bat`. Skript hledá `ISCC.exe` na `PATH` nebo v běžném umístění Inno Setup 6.
 
-Windows build nebyl v rámci této linuxové přípravy fyzicky ověřen na Windows.
+Instalátor 4.3.0 byl na Windows sestaven. Aplikace se po instalaci spustila a vytvoření zálohy skončilo s integritou databáze v pořádku. Automatizované testy se na Windows nespouštějí. Modulová regrese doběhla 7. 12. 2026; po ní už jen cílené testy. Tři PDF exportní testy zůstaly neověřené kvůli LibreOffice Snap. Pád jednoprocesového `python -m tests` zůstává nevyřešený.
 
 ## Data
 

@@ -37,7 +37,11 @@ with patch.object(Path, "home", return_value=_TMP):
         ITEM_TYPE_TASK,
         attention_item_is_overdue,
     )
-    from core.dashboard.attention_service import get_attention_items
+    from core.dashboard.attention_service import (
+        count_overdue_attention_items,
+        get_attention_items,
+    )
+    from moduly.agenda.constants import TYPE_LABEL_PLAN
     from core.database.upgrade_guard import prepare_database_for_startup
     from moduly.audity.constants import (
         AUDIT_EXPECTED_END_BEFORE_START_MESSAGE,
@@ -258,19 +262,40 @@ class AuditExpectedEnd2BehaviorTestCase(unittest.TestCase):
             dialog.close()
             dialog.deleteLater()
 
-    def test_13_unstarted_with_expected_end_is_hidden_from_agenda(self) -> None:
+    def test_13_unstarted_with_expected_end_is_plan_until_start(self) -> None:
+        planned = date(2026, 9, 1)
+        expected = date(2026, 9, 5)
+        today = date(2026, 10, 4)
+        before = count_overdue_attention_items(today=today)
         audit = audit_service.create_audit(
             workplace_name="Nezahájený",
             year=2026,
-            audit_date=date(2026, 9, 1),
-            expected_end_date=date(2026, 9, 5),
+            audit_date=planned,
+            expected_end_date=expected,
         )
-        ids = [
-            item.source_id
-            for item in get_attention_items(today=date(2026, 10, 4))
-            if item.item_type == ITEM_TYPE_AUDIT
+        rows = [
+            item
+            for item in get_attention_items(today=today)
+            if item.item_type == ITEM_TYPE_AUDIT and item.source_id == audit.id
         ]
-        self.assertNotIn(audit.id, ids)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].type_label, TYPE_LABEL_PLAN)
+        self.assertEqual(rows[0].date, planned)
+        self.assertEqual(count_overdue_attention_items(today=today), before)
+
+        audit_service.update_audit(
+            audit.id,
+            started_at=planned,
+            expected_end_date=expected,
+        )
+        started = [
+            item
+            for item in get_attention_items(today=today)
+            if item.item_type == ITEM_TYPE_AUDIT and item.source_id == audit.id
+        ]
+        self.assertEqual(len(started), 1)
+        self.assertEqual(started[0].type_label, "Audit")
+        self.assertEqual(started[0].date, expected)
 
     def test_14_started_without_expected_end_uses_started_at(self) -> None:
         started = date(2026, 9, 30)

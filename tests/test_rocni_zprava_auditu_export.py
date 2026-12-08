@@ -368,7 +368,8 @@ class RocniZpravaAudituExportTestCase(unittest.TestCase):
 
         self.assertIn("Počet auditů: 1", content)
         self.assertIn("Nevyhovuje: 1", content)
-        self.assertIn("Neshody: 1.00 / audit", content)
+        self.assertIn("Nevyhovující auditní tvrzení: 1.00 / audit", content)
+        self.assertNotIn("Neshody: 1.00 / audit", content)
         self.assertIn("✔ Funkční systém řízení.", content)
         self.assertIn("🔴 Chybí dokumentace řídicího procesu.", content)
         self.assertIn("🟡 Evidence nápravných opatření není vždy úplná.", content)

@@ -17,15 +17,8 @@ from core.export.control_point_appendix import (
     section_summary_paragraphs,
 )
 from core.export.odt_engine import OdtParagraph, OdtRichContent
-from core.shared.constants import (
-    CONTROL_RESULT_NEVYHOVUJE,
-    CONTROL_RESULT_VYHOVUJE_S_DOPORUCENIM,
-    ENTITY_PROVERKY,
-)
-from core.shared.control_result_display import (
-    control_result_label,
-    protocol_evaluation_results,
-)
+from core.shared.constants import ENTITY_PROVERKY
+from core.shared.control_result_display import control_result_label
 from core.shared.finding_display import finding_status_label, finding_type_label
 from core.shared.section_summary import uses_section_summary_notes_mode
 from core.shared.sluzby.control_activity_statistics_service import (
@@ -37,10 +30,19 @@ from core.shared.sluzby.control_report_attention import (
     map_task_titles_by_finding_id,
 )
 from core.shared.sluzby.control_report_findings_summary import (
+    count_recorded_recommendations,
+    format_finding_areas_sentence,
     format_findings_overview_lines,
     format_inspection_evidence_sentence,
+    format_recorded_recommendations_sentence,
 )
-from core.shared.sluzby.control_report_language import FINDINGS_OVERVIEW_EMPTY_SENTENCE
+from core.shared.sluzby.control_report_language import (
+    FINDINGS_OVERVIEW_EMPTY_SENTENCE,
+    INSPECTION_NONCOMPLIANT_POINTS_SENTENCE,
+    OVERALL_NOT_ASSESSABLE_SENTENCE,
+    compose_overall_assessment,
+    format_overall_outcome_sentence,
+)
 from core.shared.sluzby.control_report_overview import (
     format_result_overview_rating_lines,
 )
@@ -114,10 +116,8 @@ def _join_blocks(blocks: list[str]) -> str:
     return "\n\n".join(blocks)
 
 
-_OVERVIEW_RESULT_TITLES = {
-    CONTROL_RESULT_NEVYHOVUJE: "Závada",
-    CONTROL_RESULT_VYHOVUJE_S_DOPORUCENIM: "Doporučení",
-}
+# Výsledek kontrolního bodu není druh zjištění. „Nevyhovuje“ samo o sobě
+# nezakládá závadu a „Vyhovuje s doporučením“ nezakládá nedostatek.
 
 
 @dataclass(frozen=True)
@@ -502,45 +502,77 @@ class InspectionExportContext:
             empty_message="Nejsou evidovány.",
         )
 
-    def findings_overview_lines(self) -> list[str]:
-        """Souhrn závad a doporučení pro podrobnou zprávu."""
-        included = protocol_evaluation_results()
+    def _control_result_by_point_id(self) -> dict[str, str]:
+        cached = getattr(self, "_control_result_by_point_id_cache", None)
+        if cached is not None:
+            return cached
+        mapping: dict[str, str] = {}
+        for row in self._control_point_results():
+            point_id = _text(getattr(row, "source_control_point_id", ""))
+            if point_id and point_id not in mapping:
+                mapping[point_id] = str(getattr(row, "result", "") or "")
+        object.__setattr__(self, "_control_result_by_point_id_cache", mapping)
+        return mapping
+
+    def _finding_result_label(self, finding) -> str:
+        """Barevný výsledek navázaného kontrolního bodu. Bez vazby prázdný."""
+        point_id = _text(getattr(finding, "source_control_point_id", ""))
+        if not point_id:
+            return ""
+        result = self._control_result_by_point_id().get(point_id, "")
+        if not result:
+            return ""
+        return control_result_label(result)
+
+    def _recorded_finding_blocks(self, *, include_follow_up: bool) -> list[str]:
+        """Evidovaná zjištění. Druh je výhradně finding_type, ne výsledek bodu."""
+        findings = self._export_findings()
+        if not findings:
+            return []
         lines: list[str] = []
-        for index, row in enumerate(
-            sorted(
-                (
-                    item
-                    for item in self._control_point_results()
-                    if item.result in included
-                ),
-                key=lambda item: (
-                    0 if item.result == CONTROL_RESULT_NEVYHOVUJE else 1,
-                    item.source_area_label or "",
-                    item.source_control_point_label or "",
-                    item.id,
-                ),
-            ),
+        for index, finding in enumerate(
+            sorted(findings, key=lambda item: (item.display_order, item.id)),
             start=1,
         ):
-            title = _OVERVIEW_RESULT_TITLES.get(
-                row.result,
-                control_result_label(row.result),
-            )
             fields = [
-                ("Oblast", row.source_area_label),
-                ("Kontrolní bod", row.source_control_point_label),
-                ("Výsledek", control_result_label(row.result)),
+                ("Oblast", finding.source_area_label),
+                ("Podoblast", finding.source_section_label),
+                ("Kontrolní bod", finding.source_control_point_label),
+                ("Výsledek kontrolního bodu", self._finding_result_label(finding)),
+                ("Popis", finding.description),
             ]
-            if not self._uses_section_summary_notes():
-                fields.append(("Komentář", row.note))
+            if include_follow_up:
+                fields.extend(
+                    [
+                        ("Doporučení", finding.recommended_action),
+                        ("Termín", _fmt_date(finding.due_date)),
+                        ("Odpovědná osoba", finding.responsible_person_name),
+                        (
+                            "Stav",
+                            finding_status_label(finding.status)
+                            if _text(finding.status)
+                            else "",
+                        ),
+                    ]
+                )
             lines.append(
                 _format_labeled_block(
                     index,
-                    title,
+                    finding_type_label(finding.finding_type),
                     fields,
                 )
             )
         return lines
+
+    def findings_overview_lines(self) -> list[str]:
+        """Podrobný přehled evidovaných zjištění.
+
+        Zpráva uvádí klasifikaci a popis. Podrobná zpráva v téže kapitole
+        uvádí i doporučení, termín, odpovědnou osobu a stav.
+        """
+        return self._recorded_finding_blocks(
+            include_follow_up=self.config.detailed_report,
+        )
 
     def findings_overview_text(self) -> str:
         lines = self.findings_overview_lines()
@@ -561,38 +593,30 @@ class InspectionExportContext:
 
     def overall_assessment_text(self) -> str:
         stats = self._activity_statistics()
-        if stats.ratings_nevyhovuje:
-            first_sentence = (
-                "Prověrka BOZP prokázala nedostatky vyžadující nápravu "
-                "na kontrolovaném pracovišti."
-            )
-        elif stats.ratings_vyhovuje_s_doporucenim:
-            first_sentence = (
-                "Prověrka BOZP potvrdila obecně vyhovující stav s doporučeními "
-                "ke zlepšení."
-            )
-        else:
-            first_sentence = (
-                "Prověrka BOZP neprokázala závažné nedostatky "
-                "na kontrolovaném pracovišti."
-            )
-
-        second_sentence = format_inspection_evidence_sentence(
-            self._export_findings(),
-            INSPECTION_FINDING_REPORT_TYPE_ORDER,
+        outcome = format_overall_outcome_sentence(
+            domain="inspection",
+            ratings_nevyhovuje=stats.ratings_nevyhovuje,
+            ratings_vyhovuje=stats.ratings_vyhovuje,
+            ratings_vyhovuje_s_doporucenim=stats.ratings_vyhovuje_s_doporucenim,
+            ratings_nehodnoceno=stats.ratings_nehodnoceno,
+            ratings_nelze_posoudit=stats.ratings_netyka_se,
+            not_assessable=stats.not_assessable(),
         )
-        second_sentence += " "
-
-        if stats.ratings_nevyhovuje >= 3:
-            second_sentence += "Bylo prokázáno systémové selhání v některých oblastech."
-        else:
-            second_sentence += "Prověrka neprokázala systémové selhání."
-        task_sentence = format_linked_tasks_assessment_sentence(
-            self._linked_tasks_summary()
+        if outcome == OVERALL_NOT_ASSESSABLE_SENTENCE:
+            return outcome
+        findings = self._export_findings()
+        return compose_overall_assessment(
+            outcome,
+            format_inspection_evidence_sentence(
+                findings,
+                INSPECTION_FINDING_REPORT_TYPE_ORDER,
+            ),
+            format_finding_areas_sentence(findings),
+            format_recorded_recommendations_sentence(
+                count_recorded_recommendations(findings)
+            ),
+            format_linked_tasks_assessment_sentence(self._linked_tasks_summary()),
         )
-        if task_sentence:
-            second_sentence = f"{second_sentence} {task_sentence}"
-        return f"{first_sentence}\n{second_sentence}"
 
     def results_overview_text(self) -> str:
         stats = self._activity_statistics()
@@ -669,32 +693,7 @@ class InspectionExportContext:
         )
 
     def findings_lines(self) -> list[str]:
-        findings = self._export_findings()
-        if not findings:
-            return []
-
-        lines: list[str] = []
-        for index, finding in enumerate(
-            sorted(findings, key=lambda item: (item.display_order, item.id)),
-            start=1,
-        ):
-            lines.append(
-                _format_labeled_block(
-                    index,
-                    finding_type_label(finding.finding_type),
-                    [
-                        ("Oblast", finding.source_area_label),
-                        ("Sekce", finding.source_section_label),
-                        ("Kontrolní bod", finding.source_control_point_label),
-                        ("Popis", finding.description),
-                        ("Doporučení", finding.recommended_action),
-                        ("Termín", _fmt_date(finding.due_date)),
-                        ("Odpovědná osoba", finding.responsible_person_name),
-                        ("Stav", finding_status_label(finding.status)),
-                    ],
-                )
-            )
-        return lines
+        return self._recorded_finding_blocks(include_follow_up=True)
 
     def findings_text(self) -> str:
         lines = self.findings_lines()

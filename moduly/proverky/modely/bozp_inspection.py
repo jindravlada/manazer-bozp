@@ -21,6 +21,8 @@ class BozpInspection(Base):
     inspection_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     started_at: Mapped[date | None] = mapped_column(Date, nullable=True)
     finished_at: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # INSPECTION-EXPECTED-END-1: jen nové hodnoty. Bez výchozí hodnoty a bez doplnění historie.
+    expected_end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     status: Mapped[str] = mapped_column(String(30), default=DEFAULT_INSPECTION_SPIS_STATUS, nullable=False)
     inspection_type: Mapped[str] = mapped_column(String(30), default=DEFAULT_INSPECTION_TYPE, nullable=False)
 

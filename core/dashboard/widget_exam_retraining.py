@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta
+from datetime import date
 
-from PySide6.QtCore import QTimer, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QWidget
 
 from core.dashboard.widget_base import DashboardCard
@@ -80,26 +80,16 @@ class ExamRetrainingWidget(QWidget):
         ):
             row.addWidget(card, 1)
 
-        self._day_timer = QTimer(self)
-        self._day_timer.setSingleShot(True)
-        self._day_timer.timeout.connect(self.refresh)
         self.refresh()
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
         if self._loaded_day != self._today():
             self.refresh()
-        else:
-            self._arm_midnight()
-
-    def hideEvent(self, event) -> None:  # noqa: N802
-        self._day_timer.stop()
-        super().hideEvent(event)
 
     def refresh(self) -> None:
         if not is_testy_module_enabled():
             self._loaded_day = None
-            self._day_timer.stop()
             self.hide()
             return
         from moduly.testy.sluzby.exam_validity_service import exam_validity_service
@@ -113,7 +103,6 @@ class ExamRetrainingWidget(QWidget):
         self._loaded_day = day
         if self.parent() is not None and not self.isVisible():
             self.setVisible(True)
-        self._arm_midnight()
 
     def _today(self) -> date:
         if self.today_override is not None:
@@ -123,13 +112,3 @@ class ExamRetrainingWidget(QWidget):
     def _open(self) -> None:
         if callable(self.open_callback):
             self.open_callback()
-
-    def _arm_midnight(self) -> None:
-        """Jednorázově po půlnoci, bez průběžného čtení databáze."""
-        if not self.isVisible():
-            self._day_timer.stop()
-            return
-        now = datetime.now()
-        next_midnight = datetime.combine(now.date() + timedelta(days=1), time.min)
-        delay_ms = max(int((next_midnight - now).total_seconds() * 1000) + 500, 1000)
-        self._day_timer.start(delay_ms)

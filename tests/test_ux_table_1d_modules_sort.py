@@ -312,8 +312,14 @@ class UxTable1dMuSortTests(unittest.TestCase):
     def test_mu_status_workflow_order(self) -> None:
         done = mu_investigation_service.create_investigation(
             title="Hotovo",
-            status=MU_STATUS_DOKONCENO,
             started_at=date(2026, 1, 1),
+        )
+        done = mu_investigation_service.close_investigation(
+            done.id,
+            conclusion="Shrnutí.",
+            zaver_json=(
+                '{"uzavreni_datum": "2026-01-02", "uzavreni_vedouci": "Vedoucí"}'
+            ),
         )
         running = mu_investigation_service.create_investigation(
             title="Běží",

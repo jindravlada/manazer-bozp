@@ -14,8 +14,9 @@ from PySide6.QtWidgets import QApplication, QDialog
 
 from core.backup import INTEGRITY_VALID, InstanceBackupError
 from core.backup.package_integrity import BackupIntegrityReport
+from tests.writable_temp import writable_test_directory
 
-_TEST_ROOT = Path(__file__).resolve().parents[1] / ".test-tmp" / "sec-cleanup-backup-3"
+_TEST_ROOT = writable_test_directory("sec-cleanup-backup-3")
 _HOME = _TEST_ROOT / "home"
 
 if _TEST_ROOT.exists():

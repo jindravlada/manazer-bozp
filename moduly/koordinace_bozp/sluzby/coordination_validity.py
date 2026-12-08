@@ -7,6 +7,7 @@ from datetime import date, timedelta
 from moduly.koordinace_bozp.constants import (
     VALIDITY_STATE_EXPIRED,
     VALIDITY_STATE_EXPIRING,
+    VALIDITY_STATE_LABELS,
     VALIDITY_STATE_VALID,
     VALIDITY_STATE_COLORS,
     VALIDITY_STATES,
@@ -59,8 +60,8 @@ def coordination_validity_label(
     if state == VALIDITY_STATE_EXPIRING and valid_to is not None:
         return f"Končí {valid_to.strftime('%d.%m.%Y')}"
     if state == VALIDITY_STATE_VALID:
-        return "Platná"
-    return "Po platnosti"
+        return VALIDITY_STATE_LABELS[VALIDITY_STATE_VALID]
+    return VALIDITY_STATE_LABELS[VALIDITY_STATE_EXPIRED]
 
 
 def coordination_validity_color(state: str) -> str:

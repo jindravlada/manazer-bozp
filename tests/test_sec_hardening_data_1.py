@@ -18,8 +18,9 @@ from core.export.open_export import (
     is_open_export_temp_name,
     _open_via_private_temp_copy,
 )
+from tests.writable_temp import writable_test_directory
 
-_TEST_ROOT = Path(__file__).resolve().parents[1] / ".test-tmp" / "sec-hardening-data-1"
+_TEST_ROOT = writable_test_directory("sec-hardening-data-1")
 
 
 def _mode(path: Path) -> int:

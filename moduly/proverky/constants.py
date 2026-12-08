@@ -220,6 +220,9 @@ INSPECTION_DETAILED_REPORT_REQUIRES_COMPLETED = (
 INSPECTION_INVALID_DATE_ORDER_MESSAGE = (
     "Datum ukončení nesmí být dříve než datum zahájení."
 )
+INSPECTION_EXPECTED_END_BEFORE_START_MESSAGE = (
+    "Předpokládané datum ukončení nesmí být dříve než datum zahájení."
+)
 
 CONTROL_POINT_HISTORY_EMPTY = "Zatím bez historie."
 CONTROL_POINT_HISTORY_SELECT = "Vyberte kontrolní bod vlevo."

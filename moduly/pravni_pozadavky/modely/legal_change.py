@@ -30,6 +30,11 @@ class LegalChange(Base):
     evaluated_by: Mapped[str] = mapped_column(String(150), default="")
     note: Mapped[str] = mapped_column(Text, default="")
     evaluation_note: Mapped[str] = mapped_column(Text, default="")
+    wording_reviewed_fingerprint: Mapped[str | None] = mapped_column(
+        Text,
+        default="",
+        nullable=True,
+    )
 
     active: Mapped[bool] = mapped_column(Boolean, default=True)
 

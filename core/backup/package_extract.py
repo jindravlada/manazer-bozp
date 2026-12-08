@@ -5,6 +5,7 @@ from __future__ import annotations
 import zipfile
 from pathlib import Path
 
+from core.backup.package_integrity import ARCHIVE_READ_ERRORS
 from core.backup.paths import BackupPathError, normalize_archive_path
 
 
@@ -60,6 +61,10 @@ def safe_extract_zip_member(
                 handle.write(chunk)
     except KeyError as exc:
         raise SafeExtractError(f"Člen archivu neexistuje: {member_name!r}") from exc
+    except ARCHIVE_READ_ERRORS as exc:
+        raise SafeExtractError(
+            f"Poškozený člen archivu {normalized}: {exc}"
+        ) from exc
     except OSError as exc:
         raise SafeExtractError(f"Chyba zápisu při rozbalení {normalized}: {exc}") from exc
 

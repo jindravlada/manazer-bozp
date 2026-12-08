@@ -189,7 +189,7 @@ class AudityDetailedReportExportTestCase(unittest.TestCase):
         self.assertIn("Stejné tvrzení", protocol)
         self.assertIn("Stejné tvrzení", detailed)
         self.assertIn("🟢 Stejné tvrzení — Vyhovuje", detailed)
-        self.assertIn("⚪ Není relevantní tvrzení — Není relevantní", detailed)
+        self.assertIn("⚪ Není relevantní tvrzení — Nelze posoudit", detailed)
 
     def test_note_printed_only_when_present(self) -> None:
         audit = self._create_finished_audit()

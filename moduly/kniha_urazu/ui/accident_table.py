@@ -38,6 +38,14 @@ from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
     obligations_summary_state,
 )
 from moduly.ukoly.sluzby.task_service import task_service
+from moduly.vysetrovani_mu.constants import (
+    MU_STATUS_ODLOZENO,
+    MU_STATUS_PROBIHA,
+    SOURCE_TYPE_ACCIDENT,
+)
+from moduly.vysetrovani_mu.modely.mu_investigation import MuInvestigation
+
+_OPEN_MU_INVESTIGATION_STATUSES = (MU_STATUS_PROBIHA, MU_STATUS_ODLOZENO)
 
 _OPATRENI_SOURCE = "kniha_urazu_opatreni"
 _INJURY_COLOR_FATAL = "#000000"
@@ -258,14 +266,31 @@ class AccidentTable(QTableWidget):
             if self._has_incomplete_opatreni(tasks_by_accident.get(accident.id, [])):
                 op_incomplete += 1
 
+        book_ids = {int(accident.id) for accident in accidents}
         return {
             "zou_overdue": zou_overdue,
             "zou_waiting": zou_waiting,
             "zou_done": zou_done,
             "op_incomplete": op_incomplete,
-            # TODO: doplnit logiku dokončeného šetření
-            "setreni_incomplete": 0,
+            "setreni_incomplete": len(
+                self._open_mu_investigation_accident_ids() & book_ids
+            ),
         }
+
+    def _open_mu_investigation_accident_ids(self) -> set[int]:
+        """Úrazy s nedokončeným vyšetřováním MU, každý nejvýše jednou."""
+        with get_session() as session:
+            stmt = select(MuInvestigation.source_id).where(
+                MuInvestigation.source_type == SOURCE_TYPE_ACCIDENT,
+                MuInvestigation.status.in_(_OPEN_MU_INVESTIGATION_STATUSES),
+            )
+            found: set[int] = set()
+            for source_id in session.scalars(stmt).all():
+                if isinstance(source_id, bool) or not isinstance(source_id, int):
+                    continue
+                if source_id > 0:
+                    found.add(source_id)
+            return found
 
     def _load_investigations(self, accident_ids):
         if not accident_ids:

@@ -38,6 +38,7 @@ CONTROL_RESULT_LABELS: dict[str, str] = {
     "vyhovuje_s_doporucenim": "🟡 Vyhovuje s doporučením",
     "nevyhovuje": "🔴 Nevyhovuje",
     "nelze_posoudit": "⚪ Nelze posoudit",
+    "nevztahuje_se": "Nevztahuje se",
 }
 
 DEFAULT_DATA_DIR = Path.home() / ".local" / "share" / "manazer-bozp"

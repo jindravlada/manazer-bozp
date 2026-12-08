@@ -45,10 +45,7 @@ with patch.object(Path, "home", return_value=_TMP):
     )
     from moduly.audity.modely.audit import Audit
     from moduly.audity.modely.audit_question_snapshot import AuditQuestionSnapshot
-    from moduly.audity.sluzby.audit_knowledge_service import (
-        KnowledgeTreeNode,
-        audit_knowledge_service,
-    )
+    from moduly.audity.sluzby.audit_knowledge_service import KnowledgeTreeNode
     from moduly.audity.sluzby.audit_program_service import audit_program_service
     from moduly.audity.sluzby.audit_question_source_service import (
         audit_question_source_service,
@@ -143,6 +140,18 @@ def _prepare_snapshot_schema() -> None:
     prepare_audit_snapshot_schema(workspace_root=_WS, database_path=_DB)
 
 
+def _patch_methodology_for_prepare(tree):
+    """Strom vidí příprava auditu. with záplatu sundá i při selhání testu."""
+    import sys
+
+    program_module = sys.modules["moduly.audity.sluzby.audit_program_service"]
+    return patch.object(
+        program_module.audit_knowledge_service,
+        "get_knowledge_tree",
+        return_value=tree,
+    )
+
+
 class NoHardcodedId7TestCase(unittest.TestCase):
     """Ve zdrojovém kódu nesmí zůstat speciální logika pro audit id=7."""
 
@@ -197,10 +206,8 @@ class ManualV2CreateTestCase(unittest.TestCase):
         self.tree = _mixed_tree()
 
     def _create_manual(self, workplace_id: int, *, tree=None):
-        with patch.object(
-            audit_knowledge_service,
-            "get_knowledge_tree",
-            return_value=tree if tree is not None else self.tree,
+        with _patch_methodology_for_prepare(
+            tree if tree is not None else self.tree
         ) as mocked:
             audit = create_manual_audit_with_v2_snapshot(
                 fields={
@@ -260,7 +267,7 @@ class ManualV2CreateTestCase(unittest.TestCase):
         )
         tree = _fake_tree("proc_b", "Proces B", section)
         before = len(audit_service.get_all())
-        with patch.object(audit_knowledge_service, "get_knowledge_tree", return_value=tree):
+        with _patch_methodology_for_prepare(tree):
             audit = create_manual_audit_with_v2_snapshot(
                 fields={
                     "workplace_id": self.ops_wp.id,
@@ -291,7 +298,7 @@ class ManualV2CreateTestCase(unittest.TestCase):
                 session.scalar(text("SELECT COUNT(*) FROM audit_question_snapshots"))
                 or 0
             )
-        with patch.object(audit_knowledge_service, "get_knowledge_tree", return_value=tree):
+        with _patch_methodology_for_prepare(tree):
             audit = create_manual_audit_with_v2_snapshot(
                 fields={
                     "workplace_id": self.ops_wp.id,
@@ -339,9 +346,7 @@ class ManualV2CreateTestCase(unittest.TestCase):
 
     def test_missing_system_workplace_blocks(self) -> None:
         system_audit_workplace_service.set_system_audit_workplace_id(None)
-        with patch.object(
-            audit_knowledge_service, "get_knowledge_tree", return_value=self.tree
-        ):
+        with _patch_methodology_for_prepare(self.tree):
             audit = create_manual_audit_with_v2_snapshot(
                 fields={
                     "workplace_id": self.ops_wp.id,
@@ -501,9 +506,7 @@ class ProgramVisitStillV2TestCase(unittest.TestCase):
         audit_program_service.add_visit_process(
             visit.id, process_id="proc_m", process_name="Proces M"
         )
-        with patch.object(
-            audit_knowledge_service, "get_knowledge_tree", return_value=tree
-        ):
+        with _patch_methodology_for_prepare(tree):
             audit = audit_program_service.create_audit_from_visit(visit.id, started_at=date(2026, 4, 10))
             audit = audit_program_service.prepare_audit_from_visit(audit.id)
         self.assertEqual(audit.methodology_generation, AUDIT_METHODOLOGY_GENERATION_V2)
@@ -567,9 +570,7 @@ class LegacyUntouchedTestCase(unittest.TestCase):
 
         before_hash = audit_service.get_by_id(legacy.id).snapshot_integrity_hash
         tree = _mixed_tree()
-        with patch.object(
-            audit_knowledge_service, "get_knowledge_tree", return_value=tree
-        ):
+        with _patch_methodology_for_prepare(tree):
             create_manual_audit_with_v2_snapshot(
                 fields={
                     "workplace_id": wp.id,

@@ -1,9 +1,20 @@
+import json
 from datetime import date, datetime
 
+from sqlalchemy import select
+
+from core.database.session import transaction
 from core.shared.constants import ENTITY_MU_INVESTIGATION
 from core.shared.sluzby.finding_service import finding_service
 from moduly.nastaveni.sluzby.settings_service import settings_service
-from moduly.vysetrovani_mu.constants import DEFAULT_MU_STATUS, VALID_MU_STATUSES
+from moduly.vysetrovani_mu.constants import (
+    DEFAULT_EVENT_CHARACTER,
+    DEFAULT_MU_STATUS,
+    DEFAULT_SOURCE_TYPE,
+    MU_STATUS_DOKONCENO,
+    MU_STATUS_PROBIHA,
+    VALID_MU_STATUSES,
+)
 from moduly.vysetrovani_mu.modely.mu_investigation import MuInvestigation
 from moduly.vysetrovani_mu.repository.mu_investigation_repository import MuInvestigationRepository
 from moduly.vysetrovani_mu.sluzby.mu_number_utils import mu_number_sort_key
@@ -31,6 +42,25 @@ _OZNAMENI_FIELDS = (
     "dalsi_postup",
     "dalsi_postup_jiny",
 )
+
+MISSING_CLOSURE_DATE = "Chybí datum uzavření."
+MISSING_CLOSURE_PERSON = "Chybí osoba, která vyšetřování uzavřela."
+MISSING_CLOSURE_SUMMARY = "Chybí závěrečné shrnutí."
+STATUS_CLOSE_FORBIDDEN = (
+    "Stav Dokončeno lze nastavit pouze uzavřením vyšetřování."
+)
+STATUS_REOPEN_FORBIDDEN = (
+    "Dokončené vyšetřování lze znovu otevřít pouze tlačítkem "
+    "Znovu otevřít vyšetřování."
+)
+REOPEN_REQUIRES_CLOSED = "Znovu otevřít lze pouze dokončené vyšetřování."
+INVESTIGATION_NOT_FOUND = "Vyšetřování nebylo nalezeno."
+
+
+class InvestigationStatusError(ValueError):
+    def __init__(self, message: str, missing: list[str] | None = None):
+        super().__init__(message)
+        self.missing = list(missing or [])
 
 
 class MuInvestigationService:
@@ -78,6 +108,8 @@ class MuInvestigationService:
     ) -> MuInvestigation:
         if status not in VALID_MU_STATUSES:
             raise ValueError(f"Neplatný stav vyšetřování: {status}")
+        if status == MU_STATUS_DOKONCENO:
+            raise InvestigationStatusError(STATUS_CLOSE_FORBIDDEN)
 
         investigation = MuInvestigation(
             title=title.strip(),
@@ -136,6 +168,7 @@ class MuInvestigationService:
 
         if status not in VALID_MU_STATUSES:
             raise ValueError(f"Neplatný stav vyšetřování: {status}")
+        self._reject_unapproved_status_change(investigation.status, status)
 
         investigation.title = title.strip()
         investigation.event_character = event_character.strip()
@@ -161,6 +194,65 @@ class MuInvestigationService:
         investigation.updated_at = datetime.now()
 
         return self.repository.update(investigation)
+
+    def closure_missing(self, data: dict) -> list[str]:
+        missing = []
+        if not self._closure_date_present(data.get("zaver_json")):
+            missing.append(MISSING_CLOSURE_DATE)
+        if not self._closure_person(data.get("zaver_json")):
+            missing.append(MISSING_CLOSURE_PERSON)
+        if not str(data.get("conclusion") or "").strip():
+            missing.append(MISSING_CLOSURE_SUMMARY)
+        return missing
+
+    def close_investigation(
+        self,
+        investigation_id: int | None,
+        **data,
+    ) -> MuInvestigation:
+        """Uloží předaná data a stav Dokončeno v jedné transakci."""
+        missing = self.closure_missing(data)
+        if missing:
+            raise InvestigationStatusError("\n".join(missing), missing)
+
+        payload = dict(data)
+        payload.pop("status", None)
+        with transaction() as session:
+            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            if not investigation_id:
+                investigation = MuInvestigation()
+                self._overlay(investigation, payload)
+                investigation.status = MU_STATUS_DOKONCENO
+                session.add(investigation)
+                session.flush()
+                investigation.number = self._make_number_in_session(session, investigation)
+            else:
+                investigation = session.get(MuInvestigation, investigation_id)
+                if investigation is None:
+                    raise InvestigationStatusError(INVESTIGATION_NOT_FOUND)
+                self._overlay(investigation, payload)
+                investigation.status = MU_STATUS_DOKONCENO
+                investigation.updated_at = datetime.now()
+            session.flush()
+            session.refresh(investigation)
+            session.expunge(investigation)
+            return investigation
+
+    def reopen_investigation(self, investigation_id: int) -> MuInvestigation:
+        """Vrátí stav na Probíhá. Údaje o uzavření ani dokumenty nemění."""
+        with transaction() as session:
+            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            investigation = session.get(MuInvestigation, investigation_id)
+            if investigation is None:
+                raise InvestigationStatusError(INVESTIGATION_NOT_FOUND)
+            if (investigation.status or "") != MU_STATUS_DOKONCENO:
+                raise InvestigationStatusError(REOPEN_REQUIRES_CLOSED)
+            investigation.status = MU_STATUS_PROBIHA
+            investigation.updated_at = datetime.now()
+            session.flush()
+            session.refresh(investigation)
+            session.expunge(investigation)
+            return investigation
 
     def _apply_event_origin_fields(
         self,
@@ -206,6 +298,84 @@ class MuInvestigationService:
             return investigation.started_at.year
         return date.today().year
 
+    def _reject_unapproved_status_change(self, current: str, requested: str) -> None:
+        current = (current or "").strip()
+        requested = (requested or "").strip()
+        if current == requested:
+            return
+        if requested == MU_STATUS_DOKONCENO:
+            raise InvestigationStatusError(STATUS_CLOSE_FORBIDDEN)
+        if current == MU_STATUS_DOKONCENO:
+            raise InvestigationStatusError(STATUS_REOPEN_FORBIDDEN)
+
+    def _overlay(self, investigation: MuInvestigation, data: dict) -> None:
+        text_fields = (
+            "title",
+            "event_character",
+            "source_type",
+            "source_label",
+            "short_description",
+            "conclusion",
+            "ohledani_mista_json",
+            "zajisteni_dukazu_json",
+            "svedci_json",
+            "casova_osa_json",
+            "dodrzovani_predpisu_json",
+            "kontrola_souladu_json",
+            "zaver_json",
+            "ishikawa_json",
+        )
+        for key in text_fields:
+            if key not in data:
+                continue
+            value = data.get(key)
+            if key == "zaver_json" and isinstance(value, dict):
+                value = json.dumps(value, ensure_ascii=False, default=_json_default)
+            setattr(investigation, key, str(value or "").strip())
+        for key in ("source_id", "lead_thp_worker_id", "started_at"):
+            if key in data:
+                setattr(investigation, key, data.get(key))
+        if "lead_thp_worker_name" in data or "lead_thp_worker_id" in data:
+            name = str(data.get("lead_thp_worker_name") or "").strip()
+            if not name and data.get("lead_thp_worker_id"):
+                name = self.resolve_lead_thp_worker_name(data.get("lead_thp_worker_id"))
+            investigation.lead_thp_worker_name = name
+        if "event_character" not in data and not investigation.event_character:
+            investigation.event_character = DEFAULT_EVENT_CHARACTER
+        if "source_type" not in data and not investigation.source_type:
+            investigation.source_type = DEFAULT_SOURCE_TYPE
+        self._apply_oznameni_fields(investigation, data)
+        self._apply_event_origin_fields(investigation, data, default_empty_time=False)
+
+    def _closure_payload(self, zaver_json) -> dict:
+        if isinstance(zaver_json, dict):
+            return zaver_json
+        try:
+            payload = json.loads(zaver_json or "{}")
+        except (TypeError, json.JSONDecodeError):
+            return {}
+        return payload if isinstance(payload, dict) else {}
+
+    def _closure_date_present(self, zaver_json: str | None) -> bool:
+        value = self._closure_payload(zaver_json).get("uzavreni_datum")
+        if value is None:
+            return False
+        if hasattr(value, "isoformat") and not isinstance(value, str):
+            return True
+        return bool(str(value).strip())
+
+    def _closure_person(self, zaver_json: str | None) -> str:
+        value = self._closure_payload(zaver_json).get("uzavreni_vedouci")
+        return str(value or "").strip()
+
+    def _make_number_in_session(self, session, investigation: MuInvestigation) -> str:
+        year = self._number_year(investigation)
+        max_sequence = 0
+        numbers = session.scalars(select(MuInvestigation.number)).all()
+        for number in numbers:
+            max_sequence = max(max_sequence, self._parse_sequence(number or "", year))
+        return f"MU-{max_sequence + 1}/{year}"
+
     def _make_number(self, investigation: MuInvestigation) -> str:
         year = self._number_year(investigation)
         sequence = self._next_sequence(year)
@@ -233,6 +403,12 @@ class MuInvestigationService:
             return int(middle)
         except ValueError:
             return 0
+
+
+def _json_default(value):
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    raise TypeError(f"Nelze uložit hodnotu typu {type(value).__name__}.")
 
 
 mu_investigation_service = MuInvestigationService()

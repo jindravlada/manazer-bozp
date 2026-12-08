@@ -108,7 +108,11 @@ class InvestigationCheckResult:
     navigate_field: str = ""
 
     def has_suggested_action(self) -> bool:
-        return self.can_create_task
+        """Metodické doporučení je jen text. Záznam v Agendě nezakládá."""
+        return bool(
+            (self.suggested_task_title or "").strip()
+            or (self.suggested_task_description or "").strip()
+        )
 
 
 _CHECK_NAVIGATION: dict[str, tuple[str, str]] = {
@@ -322,8 +326,8 @@ def _resolve_suggested_action(
     action_type, priority, default_title, default_description = _action_defaults_for(check_code)
     title = _text(suggested_task_title) or _text(default_title)
     description = _text(suggested_task_description) or _text(default_description)
-    can_create_task = bool(title and action_type)
-    return title, description, action_type, priority, can_create_task
+    # Doporučení zůstává v kontrole spisu. Úkol v Agendě se odtud nezakládá.
+    return title, description, action_type, priority, False
 
 
 def _collect_issue_checks(snapshot: dict) -> list[InvestigationCheckResult]:

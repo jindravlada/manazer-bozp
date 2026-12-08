@@ -14,10 +14,13 @@ from moduly.koordinace_bozp.constants import (
     STATUS_FILTER_ALL,
     STATUS_FILTERS,
     SUBJECT_REQUIRED_MESSAGE,
+    VALIDITY_FILTER_ACTIVE,
     VALIDITY_FILTER_ALL,
     VALIDITY_FILTER_EXPIRED,
     VALIDITY_FILTER_EXPIRING,
     VALIDITY_FILTER_VALID,
+    VALIDITY_STATE_EXPIRING,
+    VALIDITY_STATE_VALID,
 )
 from moduly.koordinace_bozp.modely.bozp_coordination import BozpCoordination
 from moduly.koordinace_bozp.repository.bozp_coordination_repository import (
@@ -84,6 +87,13 @@ class BozpCoordinationService:
     ) -> list[BozpCoordination]:
         if validity_filter in ("", VALIDITY_FILTER_ALL, None):
             return list(items)
+        if validity_filter == VALIDITY_FILTER_ACTIVE:
+            active_states = {VALIDITY_STATE_VALID, VALIDITY_STATE_EXPIRING}
+            return [
+                item
+                for item in items
+                if coordination_validity_state(item.valid_to, today=today) in active_states
+            ]
         allowed = {
             VALIDITY_FILTER_VALID,
             VALIDITY_FILTER_EXPIRING,

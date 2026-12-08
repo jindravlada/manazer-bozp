@@ -8,15 +8,18 @@ from core.shared.constants import (
     ENTITY_PROVERKY,
     FINDING_STATUS_OTEVRENE,
     FINDING_STATUS_V_PROCESU,
+    NOT_ASSESSABLE_LABEL,
 )
 from core.shared.finding_display import finding_status_label, finding_type_label
 from core.shared.sluzby.control_activity_statistics_service import (
     control_activity_statistics_service,
+    ratings_not_assessable,
 )
 from core.shared.sluzby.control_result_service import control_result_service
 from core.shared.sluzby.finding_service import finding_service
 from core.shared.sluzby.performance_evaluation_methodology_service import (
     DATA_REPRESENTATIVENESS_LABEL,
+    RATING_GREEN,
     PerformanceEvaluationExplanation,
     PerformanceEvaluationInput,
     PerformanceEvaluationSignals,
@@ -230,6 +233,7 @@ class AnnualReportSeverityMetrics:
     open_critical_overdue: int
     open_high_overdue: int
     repeated_problems_count: int
+    not_assessable: bool = False
 
     def count_for(self, severity: str) -> int:
         return int(self.counts_by_severity.get(severity, 0))
@@ -277,8 +281,18 @@ class AnnualReportSeverityMetrics:
                 else "—"
             ),
             "otevrena_opatreni_po_terminu": str(self.overdue_open_measures),
-            "podil_nevyhovuje_procent": f"{self.nevyhovuje_percent:.2f}",
+            "podil_nevyhovuje_procent": self.noncompliance_share_value(),
         }
+
+    def noncompliance_share_value(self) -> str:
+        if self.not_assessable:
+            return NOT_ASSESSABLE_LABEL
+        return f"{self.nevyhovuje_percent:.2f}"
+
+    def noncompliance_share_text(self) -> str:
+        if self.not_assessable:
+            return NOT_ASSESSABLE_LABEL
+        return f"{self.nevyhovuje_percent:.2f} %"
 
 
 @dataclass(frozen=True)
@@ -305,6 +319,19 @@ class AnnualReportMetrics:
     measures_total: int
     measures_open: int
     measures_closed: int
+    ratings_nevztahuje_se: int = 0
+
+    def not_assessable(self) -> bool:
+        return ratings_not_assessable(
+            self.ratings_vyhovuje,
+            self.ratings_vyhovuje_s_doporucenim,
+            self.ratings_nevyhovuje,
+            self.ratings_nevztahuje_se,
+        )
+
+    def scoring_points_count(self) -> int:
+        """Jmenovatel procenta neshod a váženého skóre. Bez „Nevztahuje se“."""
+        return self.control_points_count - self.ratings_nevztahuje_se
 
     def normalized(self) -> AnnualReportNormalizedMetrics:
         return AnnualReportNormalizedMetrics.from_metrics(self)
@@ -323,6 +350,7 @@ class AnnualReportMetrics:
             f"Vyhovuje: {self.ratings_vyhovuje}",
             f"Vyhovuje s doporučením: {self.ratings_vyhovuje_s_doporucenim}",
             f"Nevyhovuje: {self.ratings_nevyhovuje}",
+            f"Nevztahuje se: {self.ratings_nevztahuje_se}",
             f"Počet zjištění: {self.findings_count}",
             f"Počet uložených opatření: {self.measures_total}",
             f"Počet otevřených opatření: {self.measures_open}",
@@ -622,6 +650,7 @@ class BozpAnnualExportContextService:
         ratings_vyhovuje = 0
         ratings_vyhovuje_s_doporucenim = 0
         ratings_nevyhovuje = 0
+        ratings_nevztahuje_se = 0
         control_points_count = 0
         findings_count = 0
         measures_total = 0
@@ -637,6 +666,7 @@ class BozpAnnualExportContextService:
             ratings_vyhovuje += stats.ratings_vyhovuje
             ratings_vyhovuje_s_doporucenim += stats.ratings_vyhovuje_s_doporucenim
             ratings_nevyhovuje += stats.ratings_nevyhovuje
+            ratings_nevztahuje_se += stats.ratings_nevztahuje_se
             control_points_count += stats.control_points_checked
             findings_count += stats.findings_total
 
@@ -668,6 +698,7 @@ class BozpAnnualExportContextService:
             measures_total=measures_total,
             measures_open=measures_open,
             measures_closed=measures_closed,
+            ratings_nevztahuje_se=ratings_nevztahuje_se,
         )
 
     def build_evaluation_explanation(self, year: int) -> PerformanceEvaluationExplanation:
@@ -692,6 +723,7 @@ class BozpAnnualExportContextService:
         return PerformanceEvaluationInput(
             activities_count=metrics.inspections_count,
             control_points_count=metrics.control_points_count,
+            scoring_points_count=metrics.scoring_points_count(),
             workplaces_covered_count=metrics.workplaces_count,
             workplaces_total_count=len(workplaces),
             noncompliance_count=metrics.ratings_nevyhovuje,
@@ -730,7 +762,7 @@ class BozpAnnualExportContextService:
         )
         detail = (
             f"Bylo provedeno {metrics.inspections_count} prověrek.\n"
-            f"Podíl nevyhovujících bodů: {severity.nevyhovuje_percent:.2f} %.\n"
+            f"Podíl nevyhovujících bodů: {severity.noncompliance_share_text()}.\n"
             f"Váhové skóre zjištění: {severity.weighted_score} "
             f"({_format_ratio('Váhové skóre', severity.score_per_inspection).replace('Váhové skóre: ', '')}).\n"
             f"{DATA_REPRESENTATIVENESS_LABEL}: {methodology.reliability.label}.\n"
@@ -741,7 +773,10 @@ class BozpAnnualExportContextService:
 
     @staticmethod
     def _overall_rating_heading(emoji: str) -> str:
-        return f"CELKOVÉ HODNOCENÍ {emoji}"
+        mark = str(emoji or "").strip()
+        if not mark:
+            return "CELKOVÉ HODNOCENÍ"
+        return f"CELKOVÉ HODNOCENÍ {mark}"
 
     def _performance_signals(
         self,
@@ -929,9 +964,10 @@ class BozpAnnualExportContextService:
                     seen_overdue_task_ids.add(task.id)
                     overdue_open_measures += 1
 
+        scoring_points = metrics.scoring_points_count()
         nevyhovuje_percent = (
-            metrics.ratings_nevyhovuje / metrics.control_points_count * 100
-            if metrics.control_points_count > 0
+            metrics.ratings_nevyhovuje / scoring_points * 100
+            if scoring_points > 0
             else 0.0
         )
         repeated_problems_count = sum(
@@ -942,8 +978,8 @@ class BozpAnnualExportContextService:
             weighted_score=weighted_score,
             score_per_inspection=_per_inspection(weighted_score, metrics.inspections_count),
             score_per_100_control_points=(
-                weighted_score / metrics.control_points_count * 100
-                if metrics.control_points_count > 0
+                weighted_score / scoring_points * 100
+                if scoring_points > 0
                 else None
             ),
             nevyhovuje_percent=nevyhovuje_percent,
@@ -952,6 +988,7 @@ class BozpAnnualExportContextService:
             open_critical_overdue=open_critical_overdue,
             open_high_overdue=open_high_overdue,
             repeated_problems_count=repeated_problems_count,
+            not_assessable=metrics.not_assessable(),
         )
 
     def _determine_overall_rating(
@@ -969,6 +1006,13 @@ class BozpAnnualExportContextService:
             history=history,
         )
         result = performance_evaluation_methodology_service.determine_rating(evaluation_input)
+        if metrics.not_assessable() and result.level == RATING_GREEN:
+            return AnnualReportOverallRating(
+                level="nelze_hodnotit",
+                emoji="",
+                headline=NOT_ASSESSABLE_LABEL,
+                explanation="",
+            )
         return AnnualReportOverallRating(
             level=result.level,
             emoji=result.emoji,

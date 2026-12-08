@@ -73,6 +73,52 @@ def _evaluation_status_label(change) -> str:
     return legal_change_evaluated_yes_no(change)
 
 
+def adopt_detected_wording(parent, change) -> bool:
+    """Potvrzené převzetí nového znění. Stejná kontrola pro detail i seznam."""
+    if change is None or not getattr(change, "id", None):
+        return False
+    current = legal_change_service.get_by_id(change.id)
+    if current is None:
+        return False
+    detected = None
+    if current.new_legal_document_version_id is not None:
+        detected = legal_document_version_service.get_by_id(current.new_legal_document_version_id)
+    if not legal_change_can_adopt_wording(current, detected_version=detected):
+        return False
+    if not legal_version_adoption_service.can_adopt(current):
+        return False
+
+    document = legal_document_service.get_by_id(current.legal_document_id)
+    original = None
+    if current.legal_document_version_id is not None:
+        original = legal_document_version_service.get_by_id(current.legal_document_version_id)
+    document_label = "—"
+    if document is not None:
+        document_label = (
+            legal_document_catalog_link_label(document)
+            or document.title
+            or document_label
+        )
+    original_name = original.version_name if original is not None else "—"
+    detected_name = detected.version_name if detected is not None else "—"
+    answer = QMessageBox.question(
+        parent,
+        "Převzít nové znění",
+        (
+            "Opravdu převzít nové znění jako používané?\n\n"
+            f"Předpis: {document_label}\n"
+            f"Dosud používaná verze: {original_name}\n"
+            f"Přebíraná verze: {detected_name}"
+        ),
+        QMessageBox.Yes | QMessageBox.No,
+        QMessageBox.No,
+    )
+    if answer != QMessageBox.Yes:
+        return False
+    legal_version_adoption_service.adopt_detected_version(current.id)
+    return True
+
+
 class LegalChangeDetailDialog(QDialog):
     """Detail zjištěné změny legislativy."""
 
@@ -330,39 +376,5 @@ class LegalChangeDetailDialog(QDialog):
             refresh()
 
     def _adopt_new_wording(self) -> None:
-        if not legal_change_can_adopt_wording(
-            self.change,
-            detected_version=self.detected_version,
-        ):
-            return
-
-        document_label = "—"
-        if self.document is not None:
-            document_label = (
-                legal_document_catalog_link_label(self.document)
-                or self.document.title
-                or document_label
-            )
-        original_name = (
-            self.original_version.version_name if self.original_version is not None else "—"
-        )
-        detected_name = (
-            self.detected_version.version_name if self.detected_version is not None else "—"
-        )
-        answer = QMessageBox.question(
-            self,
-            "Převzít nové znění",
-            (
-                "Opravdu převzít nové znění jako používané?\n\n"
-                f"Předpis: {document_label}\n"
-                f"Dosud používaná verze: {original_name}\n"
-                f"Přebíraná verze: {detected_name}"
-            ),
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No,
-        )
-        if answer != QMessageBox.Yes:
-            return
-
-        legal_version_adoption_service.adopt_detected_version(self.change.id)
-        self._refresh_status_widgets()
+        if adopt_detected_wording(self, self.change):
+            self._refresh_status_widgets()

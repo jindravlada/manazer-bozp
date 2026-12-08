@@ -7,6 +7,11 @@ import stat
 from pathlib import Path
 
 from core.paths import project_root
+from core.testing.isolation import (
+    assert_storage_target_allowed,
+    launch_is_test,
+    resolve_storage_base,
+)
 from core.utils.confined_path import require_confined_path
 
 logger = logging.getLogger(__name__)
@@ -64,14 +69,12 @@ class StorageService:
     DATABASE_NAME = "manager_bozp.db"
 
     def __init__(self):
-        if platform.system() == "Windows":
-            self.base = Path(os.environ["LOCALAPPDATA"]) / self.APP_NAME
-        else:
-            self.base = Path.home() / ".local" / "share" / self.APP_NAME
-
+        self.base = resolve_storage_base()
         self.ensure_structure()
 
     def ensure_structure(self) -> None:
+        if launch_is_test():
+            assert_storage_target_allowed(self.base)
         self.base.mkdir(parents=True, exist_ok=True)
         ensure_private_workspace_root(self.base)
         self.database_dir.mkdir(parents=True, exist_ok=True)
@@ -167,6 +170,7 @@ class StorageService:
             root / "moduly" / "audity" / "templates",
             root / "moduly" / "rizeni_rizik" / "templates",
             root / "moduly" / "testy" / "templates",
+            root / "moduly" / "vysetrovani_mu" / "templates",
         ]
 
     def ensure_default_templates(self) -> None:

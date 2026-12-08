@@ -18,9 +18,16 @@ from moduly.pravni_pozadavky.constants import (
     FILTER_EVALUATION_ALL,
     FILTER_EVALUATION_EVALUATED,
     FILTER_EVALUATION_UNEVALUATED,
+    legal_change_can_adopt_wording,
 )
 from moduly.pravni_pozadavky.sluzby.legal_change_service import legal_change_service
-from moduly.pravni_pozadavky.ui.legal_change_detail_dialog import LegalChangeDetailDialog
+from moduly.pravni_pozadavky.sluzby.legal_document_version_service import (
+    legal_document_version_service,
+)
+from moduly.pravni_pozadavky.ui.legal_change_detail_dialog import (
+    LegalChangeDetailDialog,
+    adopt_detected_wording,
+)
 from moduly.pravni_pozadavky.ui.legal_change_table import LegalChangeTable
 
 
@@ -36,12 +43,15 @@ class ZmenyLegislativyTab(QWidget):
         self.open_btn = QPushButton("Otevřít")
         self.toggle_btn = QPushButton("Deaktivovat")
         self.evaluate_btn = QPushButton(CHANGE_EVALUATE_ACTION_LABEL)
+        self.adopt_btn = QPushButton("Převzít znění")
         self.open_btn.setEnabled(False)
         self.toggle_btn.setEnabled(False)
         self.evaluate_btn.setEnabled(False)
+        self.adopt_btn.setEnabled(False)
         toolbar.addWidget(self.open_btn)
         toolbar.addWidget(self.toggle_btn)
         toolbar.addWidget(self.evaluate_btn)
+        toolbar.addWidget(self.adopt_btn)
         toolbar.addStretch()
 
         filters_toolbar = QHBoxLayout()
@@ -65,6 +75,7 @@ class ZmenyLegislativyTab(QWidget):
         self.open_btn.clicked.connect(self.open_selected_change)
         self.toggle_btn.clicked.connect(self.toggle_selected_change)
         self.evaluate_btn.clicked.connect(self.mark_selected_evaluated)
+        self.adopt_btn.clicked.connect(self.adopt_selected_wording)
         self.evaluation_filter.currentIndexChanged.connect(self.refresh)
         self.table.doubleClicked.connect(self.open_selected_change)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -103,6 +114,7 @@ class ZmenyLegislativyTab(QWidget):
         self.open_btn.setEnabled(single)
         self.toggle_btn.setEnabled(single)
         self.evaluate_btn.setEnabled(single and not change.evaluated)
+        self.adopt_btn.setEnabled(self._can_adopt_selected_wording(change))
         if change is None:
             self.toggle_btn.setText("Deaktivovat")
         else:
@@ -129,11 +141,21 @@ class ZmenyLegislativyTab(QWidget):
             self.mark_selected_evaluated,
         )
         evaluate_action.setEnabled(single and change is not None and not change.evaluated)
+        adopt_action = menu.addAction("Převzít znění", self.adopt_selected_wording)
+        adopt_action.setEnabled(self._can_adopt_selected_wording(change))
         menu.exec(self.table.viewport().mapToGlobal(position))
 
     def _update_action_buttons(self) -> None:
         # Kompatibilita se staršími voláními / testy.
         self._refresh_action_buttons()
+
+    def _can_adopt_selected_wording(self, change) -> bool:
+        if change is None or not legal_change_service.wording_was_reviewed(change):
+            return False
+        detected = None
+        if change.new_legal_document_version_id is not None:
+            detected = legal_document_version_service.get_by_id(change.new_legal_document_version_id)
+        return legal_change_can_adopt_wording(change, detected_version=detected)
 
     def open_selected_change(self) -> None:
         change = self._selected_change()
@@ -141,8 +163,17 @@ class ZmenyLegislativyTab(QWidget):
             return
 
         dialog = LegalChangeDetailDialog(self, change=change)
+        seen = legal_change_service.offered_wording_fingerprint(change)
         exec_maximized(dialog)
+        legal_change_service.mark_wording_reviewed(change.id, fingerprint=seen)
         self.refresh()
+
+    def adopt_selected_wording(self) -> None:
+        change = self._selected_change()
+        if not self._can_adopt_selected_wording(change):
+            return
+        if adopt_detected_wording(self, change):
+            self.refresh()
 
     def toggle_selected_change(self) -> None:
         change = self._selected_change()

@@ -157,8 +157,8 @@ class UxStandardApply004MuTestCase(unittest.TestCase):
         ):
             page._show_table_context_menu(QPoint(10, 10))
 
-        self.assertEqual(labels, ["Upravit", "Smazat"])
-        self.assertEqual(enabled_flags, [True, True])
+        self.assertEqual(labels, ["Upravit", "Smazat", "Zpráva o průběhu"])
+        self.assertEqual(enabled_flags, [True, True, True])
 
     def test_no_select_dialogs(self) -> None:
         source = inspect.getsource(page_module)

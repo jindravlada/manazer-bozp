@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 from sqlalchemy import text
 
+from core.testing.isolation import TestIsolationError
+
 # Sloupce, jejichž absence v celé sadě typicky znamená otrávené / legacy schéma.
 _REQUIRED_SCHEMA = (
     ("hazard_identifications", "identification_number"),
@@ -51,6 +53,8 @@ def schema_is_current() -> bool:
                 if column_name not in {row[1] for row in rows}:
                     return False
         return True
+    except TestIsolationError:
+        raise
     except Exception:
         return False
 
@@ -60,7 +64,8 @@ def ensure_current_schema_if_needed() -> None:
     Obnoví aktuální schéma, pokud sdílená testovací DB chybí nebo je legacy.
 
     Volá se z háčku unittest (před/po každém testu). Nemění produkční start aplikace.
-    Nikdy nesmí shodit běh sady (např. po smazání tmp home v tearDown).
+    Chybu izolace předá dál. Ostatní výjimky, třeba po smazání dočasného
+    domova v tearDown, běh sady neshodí.
     """
     if os.environ.get("MANAGER_BOZP_TEST_AUTO_SCHEMA") != "1":
         return
@@ -68,12 +73,16 @@ def ensure_current_schema_if_needed() -> None:
         if schema_is_current():
             return
         reset_database_schema()
+    except TestIsolationError:
+        raise
     except Exception:
         try:
             from core.services import storage_service as storage_module
 
             storage_module.storage_service.ensure_structure()
             reset_database_schema()
+        except TestIsolationError:
+            raise
         except Exception:
             return
 

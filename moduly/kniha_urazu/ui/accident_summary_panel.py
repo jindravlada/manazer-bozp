@@ -14,8 +14,11 @@ _OP_TOOLTIP = (
 )
 _SETRENI_TOOLTIP = (
     "Šetření:\n"
-    "🟦 počet nedokončených šetření\n"
-    "(logika bude doplněna později)"
+    "🟦 počet pracovních úrazů s nedokončeným\n"
+    "vyšetřováním mimořádné události\n"
+    "(stav Probíhá nebo Odloženo).\n"
+    "Dokončené vyšetřování a úraz bez vyšetřování\n"
+    "se nepočítají."
 )
 
 

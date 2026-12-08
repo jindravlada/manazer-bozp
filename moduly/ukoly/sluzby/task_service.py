@@ -1,11 +1,37 @@
 from datetime import date, timedelta
 
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from moduly.nastaveni.sluzby.settings_service import settings_service
 from moduly.ukoly.constants import DEFAULT_TASK_TYPE, TASK_TYPE_INVESTIGATION_ACTION
 from moduly.ukoly.modely.task import Task
 from moduly.ukoly.repository.task_repository import TaskRepository
+
+TASK_NOT_FOUND_MESSAGE = "Úkol nebyl nalezen."
+TASK_COMPLETED_MESSAGE = "Dokončený úkol nelze smazat."
+TASK_FINDING_MESSAGE = "Úkol je navázán na zjištění."
+TASK_MU_MESSAGE = "Úkol je navázán na vyšetřování mimořádné události."
+TASK_MEETING_MESSAGE = "Úkol je navázán na schůzku."
+TASK_LEGAL_MESSAGE = "Úkol je navázán na právní požadavek."
+TASK_ACCIDENT_MESSAGE = "Úkol je navázán na úraz."
+TASK_RISK_REVIEW_MESSAGE = "Úkol je navázán na přezkum opatření rizika."
+TASK_COORDINATION_MESSAGE = "Úkol je navázán na předání rizik v koordinaci BOZP."
+TASK_YEARLY_PLAN_MESSAGE = "Úkol je uveden v ročním plánu."
+TASK_PERIODIC_MESSAGE = "Úkol je uveden v periodické činnosti."
+TASK_EXTERNAL_AUDIT_MESSAGE = "Úkol je navázán na zjištění externího auditu."
+TASK_SETTLEMENT_MESSAGE = "Úkol je uveden v uloženém přehledu vypořádání."
+TASK_ATTACHMENT_MESSAGE = "Úkol má přílohy."
+TASK_ENTITY_LINK_MESSAGE = "Úkol má uloženou vazbu na jiný záznam."
+TASK_OTHER_LINK_MESSAGE = "Úkol je navázán na jiný záznam."
+
+
+class TaskDeleteBlocked(Exception):
+    """Smazání úkolu není přípustné. ``reasons`` jsou konkrétní důvody."""
+
+    def __init__(self, reasons: list[str]):
+        self.reasons = list(reasons)
+        super().__init__("\n".join(self.reasons))
 
 
 class TaskService:
@@ -246,8 +272,188 @@ class TaskService:
         self.repository.update(task)
         return True
 
+    def deletion_reasons(self, task_id: int) -> list[str]:
+        """Důvody, proč úkol smazat nelze. Prázdný seznam znamená, že smazat lze."""
+        from core.database.session import transaction
+
+        with transaction() as session:
+            task = session.get(Task, int(task_id))
+            return self._deletion_reasons(session, task)
+
+    def delete_task(self, task_id: int) -> None:
+        """Smaže jen nedokončený úkol bez vazeb. Kontrola i smazání jsou jedna transakce."""
+        from core.database.session import transaction
+
+        with transaction() as session:
+            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            task = session.get(Task, int(task_id))
+            reasons = self._deletion_reasons(session, task)
+            if reasons:
+                raise TaskDeleteBlocked(reasons)
+            session.delete(task)
+            session.flush()
+
     def _sync_legacy_status(self, task: Task) -> None:
         task.status = task.computed_status
+
+    def _deletion_reasons(self, session: Session, task: Task | None) -> list[str]:
+        if task is None or task.id is None:
+            return [TASK_NOT_FOUND_MESSAGE]
+
+        reasons: list[str] = []
+        if task.completed:
+            reasons.append(TASK_COMPLETED_MESSAGE)
+
+        source_reason = self._source_link_reason(task)
+        if source_reason is not None:
+            reasons.append(source_reason)
+
+        task_id = int(task.id)
+        for message, present in (
+            (TASK_FINDING_MESSAGE, self._finding_points_at(session, task_id)),
+            (TASK_YEARLY_PLAN_MESSAGE, self._yearly_plan_points_at(session, task_id)),
+            (TASK_PERIODIC_MESSAGE, self._periodic_points_at(session, task_id)),
+            (TASK_COORDINATION_MESSAGE, self._coordination_points_at(session, task_id)),
+            (TASK_EXTERNAL_AUDIT_MESSAGE, self._external_audit_points_at(session, task_id)),
+            (TASK_SETTLEMENT_MESSAGE, self._settlement_points_at(session, task_id)),
+            (TASK_ATTACHMENT_MESSAGE, self._attachment_points_at(session, task_id)),
+            (TASK_ENTITY_LINK_MESSAGE, self._entity_link_points_at(session, task_id)),
+        ):
+            if present and message not in reasons:
+                reasons.append(message)
+        return reasons
+
+    def _source_link_reason(self, task: Task) -> str | None:
+        from core.shared.constants import (
+            ENTITY_ACCIDENT,
+            ENTITY_FINDING,
+            ENTITY_LEGAL_REQUIREMENT,
+            ENTITY_MEETING,
+            ENTITY_MU_INVESTIGATION,
+        )
+        from moduly.koordinace_bozp.constants import ENTITY_COORDINATION_RISK_SUBMISSION
+        from moduly.rizeni_rizik.constants import ENTITY_RISK_MEASURE_REVIEW
+
+        module = (task.source_module or "").strip()
+        check_code = (task.source_check_code or "").strip()
+        if module in {"", "manual"} and task.source_record_id is None and not check_code:
+            return None
+
+        mapping = {
+            ENTITY_FINDING: TASK_FINDING_MESSAGE,
+            ENTITY_MU_INVESTIGATION: TASK_MU_MESSAGE,
+            ENTITY_MEETING: TASK_MEETING_MESSAGE,
+            ENTITY_LEGAL_REQUIREMENT: TASK_LEGAL_MESSAGE,
+            ENTITY_ACCIDENT: TASK_ACCIDENT_MESSAGE,
+            "uraz": TASK_ACCIDENT_MESSAGE,
+            "kniha_urazu": TASK_ACCIDENT_MESSAGE,
+            "kniha_urazu_opatreni": TASK_ACCIDENT_MESSAGE,
+            ENTITY_RISK_MEASURE_REVIEW: TASK_RISK_REVIEW_MESSAGE,
+            ENTITY_COORDINATION_RISK_SUBMISSION: TASK_COORDINATION_MESSAGE,
+            "yearly_plan": TASK_YEARLY_PLAN_MESSAGE,
+        }
+        return mapping.get(module, TASK_OTHER_LINK_MESSAGE)
+
+    def _row_exists(self, session: Session, statement) -> bool:
+        return session.scalar(statement.limit(1)) is not None
+
+    def _finding_points_at(self, session: Session, task_id: int) -> bool:
+        from core.shared.modely.finding import Finding
+
+        return self._row_exists(
+            session,
+            select(Finding.id).where(Finding.task_id == task_id),
+        )
+
+    def _yearly_plan_points_at(self, session: Session, task_id: int) -> bool:
+        from moduly.rocni_plan.modely.yearly_plan_item import YearlyPlanItem
+        from moduly.rocni_plan.modely.yearly_plan_occurrence import YearlyPlanOccurrence
+
+        return self._row_exists(
+            session,
+            select(YearlyPlanItem.id).where(YearlyPlanItem.task_id == task_id),
+        ) or self._row_exists(
+            session,
+            select(YearlyPlanOccurrence.id).where(YearlyPlanOccurrence.task_id == task_id),
+        )
+
+    def _periodic_points_at(self, session: Session, task_id: int) -> bool:
+        from moduly.periodicke_cinnosti.modely.periodic_calendar_occurrence import (
+            PeriodicCalendarOccurrence,
+        )
+
+        return self._row_exists(
+            session,
+            select(PeriodicCalendarOccurrence.id).where(
+                PeriodicCalendarOccurrence.task_id == task_id
+            ),
+        )
+
+    def _coordination_points_at(self, session: Session, task_id: int) -> bool:
+        from moduly.koordinace_bozp.modely.coordination_employer_risk_submission import (
+            CoordinationEmployerRiskSubmission,
+        )
+
+        return self._row_exists(
+            session,
+            select(CoordinationEmployerRiskSubmission.id).where(
+                CoordinationEmployerRiskSubmission.task_id == task_id
+            ),
+        )
+
+    def _external_audit_points_at(self, session: Session, task_id: int) -> bool:
+        from moduly.externi_audity.modely import ExternalAuditFindingTaskLink
+
+        return self._row_exists(
+            session,
+            select(ExternalAuditFindingTaskLink.id).where(
+                ExternalAuditFindingTaskLink.task_id == task_id
+            ),
+        )
+
+    def _settlement_points_at(self, session: Session, task_id: int) -> bool:
+        from core.shared.modely.finding_settlement_overview import (
+            FindingSettlementOverviewItem,
+        )
+
+        return self._row_exists(
+            session,
+            select(FindingSettlementOverviewItem.id).where(
+                FindingSettlementOverviewItem.task_id == task_id
+            ),
+        )
+
+    def _attachment_points_at(self, session: Session, task_id: int) -> bool:
+        from core.models.attachment import Attachment
+        from core.shared.constants import ENTITY_TASK
+
+        return self._row_exists(
+            session,
+            select(Attachment.id).where(
+                Attachment.entity_type == ENTITY_TASK,
+                Attachment.entity_id == task_id,
+            ),
+        )
+
+    def _entity_link_points_at(self, session: Session, task_id: int) -> bool:
+        from core.shared.constants import ENTITY_TASK
+        from core.shared.modely.entity_link import EntityLink
+
+        return self._row_exists(
+            session,
+            select(EntityLink.id).where(
+                or_(
+                    and_(
+                        EntityLink.source_type == ENTITY_TASK,
+                        EntityLink.source_id == task_id,
+                    ),
+                    and_(
+                        EntityLink.target_type == ENTITY_TASK,
+                        EntityLink.target_id == task_id,
+                    ),
+                )
+            ),
+        )
 
     def _resolve_linked_finding(self, task: Task | None, session: Session | None = None) -> None:
         if task is None:

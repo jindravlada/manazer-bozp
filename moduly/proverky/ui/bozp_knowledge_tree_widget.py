@@ -12,6 +12,18 @@ from moduly.proverky.sluzby.proverky_knowledge_service import (
 )
 
 
+def _editor_areas_active_first(roots: list[KnowledgeTreeNode]) -> list[KnowledgeTreeNode]:
+    """V editoru jsou aktivní oblasti nahoře. Uložené pořadí uvnitř skupiny zůstává."""
+    inactive_ids = {
+        area.id
+        for area in proverky_knowledge_service.get_areas(include_inactive=True, ensure=False)
+        if not area.aktivni
+    }
+    return [node for node in roots if node.area_id not in inactive_ids] + [
+        node for node in roots if node.area_id in inactive_ids
+    ]
+
+
 class BozpKnowledgeTreeWidget(QTreeWidget):
     section_selected = Signal(object)
     area_selected = Signal(object)
@@ -50,6 +62,8 @@ class BozpKnowledgeTreeWidget(QTreeWidget):
             self._roots = proverky_knowledge_service.get_knowledge_tree(
                 include_inactive=include_inactive,
             )
+            if include_inactive:
+                self._roots = _editor_areas_active_first(self._roots)
         else:
             self._roots = list(roots)
         self.blockSignals(True)

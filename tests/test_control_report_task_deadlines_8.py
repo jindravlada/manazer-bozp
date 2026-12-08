@@ -40,7 +40,6 @@ with patch.object(Path, "home", return_value=_TMP):
         ControlActivityStatistics,
     )
     from core.shared.sluzby.control_report_task_deadlines import (
-        ALL_TASKS_TERMINAL_SENTENCE,
         NO_LINKED_TASKS_SENTENCE,
     )
     from core.shared.sluzby.finding_service import finding_service
@@ -205,8 +204,8 @@ class ControlReportTaskDeadlines8TestCase(unittest.TestCase):
         assessment = ctx.overall_assessment_text()
         overview = ctx.results_overview_text()
         self.assertIn(
-            "Evidence obsahuje 1 otevřený navazující úkol. "
-            "Nejzazší evidovaný termín otevřených úkolů je 31. 10. 2026.",
+            "Je evidován jeden otevřený navazující úkol s termínem splnění "
+            "31. 10. 2026.",
             assessment,
         )
         self.assertIn("Otevřené úkoly: 1", overview)
@@ -225,7 +224,7 @@ class ControlReportTaskDeadlines8TestCase(unittest.TestCase):
                 point_id=f"b{index}",
             )
         few = bozp_inspection_export_context_service.build(inspection)
-        self.assertIn("3 otevřené navazující úkoly", few.overall_assessment_text())
+        self.assertIn("tři otevřené navazující úkoly", few.overall_assessment_text())
 
         for index in range(2):
             self._add_finding_with_task(
@@ -237,7 +236,7 @@ class ControlReportTaskDeadlines8TestCase(unittest.TestCase):
             )
         many = bozp_inspection_export_context_service.build(inspection)
         self.assertIn(
-            "5 otevřených navazujících úkolů",
+            "pět otevřených navazujících úkolů",
             many.overall_assessment_text(),
         )
         self.assertIn("Otevřené úkoly: 5", many.results_overview_text())
@@ -263,8 +262,8 @@ class ControlReportTaskDeadlines8TestCase(unittest.TestCase):
         assessment = ctx.overall_assessment_text()
         overview = ctx.results_overview_text()
         self.assertIn(
-            "Evidence obsahuje 2 otevřené navazující úkoly; "
-            "1 z nich nemá stanovený termín.",
+            "Jsou evidovány dva otevřené navazující úkoly. "
+            "U jednoho z nich není stanoven termín.",
             assessment,
         )
         self.assertIn("Otevřené úkoly bez termínu: 1", overview)
@@ -294,7 +293,10 @@ class ControlReportTaskDeadlines8TestCase(unittest.TestCase):
         task_service.repository.update(closed_row)
 
         ctx = bozp_inspection_export_context_service.build(inspection)
-        self.assertIn(ALL_TASKS_TERMINAL_SENTENCE, ctx.overall_assessment_text())
+        assessment = ctx.overall_assessment_text()
+        self.assertIn("jeden ukončený navazující úkol", assessment)
+        self.assertIn("jeden zrušený navazující úkol", assessment)
+        self.assertNotIn("splněným opatřením", assessment)
         self.assertIn("Otevřené úkoly: 0", ctx.results_overview_text())
 
         self._add_finding_with_task(
@@ -305,7 +307,7 @@ class ControlReportTaskDeadlines8TestCase(unittest.TestCase):
             point_id="e",
         )
         mixed = bozp_inspection_export_context_service.build(inspection)
-        self.assertIn("1 otevřený navazující úkol", mixed.overall_assessment_text())
+        self.assertIn("jeden otevřený navazující úkol", mixed.overall_assessment_text())
         self.assertIn("Otevřené úkoly: 1", mixed.results_overview_text())
 
     def test_waiting_check_due_and_without_check_due(self) -> None:
@@ -393,7 +395,7 @@ class ControlReportTaskDeadlines8TestCase(unittest.TestCase):
                     overview = context.results_overview_text()
                     context.attention_areas_text()
         self.assertEqual(1, batched.call_count)
-        self.assertIn("4 otevřené navazující úkoly", assessment)
+        self.assertIn("čtyři otevřené navazující úkoly", assessment)
         self.assertIn("Otevřené úkoly: 4", overview)
 
         protocol_ctx = bozp_inspection_export_context_service.build(
@@ -463,8 +465,8 @@ class ControlReportTaskDeadlines8TestCase(unittest.TestCase):
         )
         with_due = audit_export_context_service.build(audit)
         self.assertIn(
-            "Evidence obsahuje 1 otevřený navazující úkol. "
-            "Nejzazší evidovaný termín otevřených úkolů je 31. 10. 2026.",
+            "Je evidován jeden otevřený navazující úkol s termínem splnění "
+            "31. 10. 2026.",
             with_due.overall_assessment_text(),
         )
         self._add_finding_with_task(
@@ -494,7 +496,11 @@ class ControlReportTaskDeadlines8TestCase(unittest.TestCase):
         closed_row.checked_date = date.today()
         task_service.repository.update(closed_row)
         terminal = audit_export_context_service.build(audit)
-        self.assertIn(ALL_TASKS_TERMINAL_SENTENCE, terminal.overall_assessment_text())
+        self.assertIn(
+            "jeden ukončený navazující úkol",
+            terminal.overall_assessment_text(),
+        )
+        self.assertNotIn("zrušený", terminal.overall_assessment_text())
 
         dangling = finding_service.create(
             ENTITY_AUDITY,
@@ -511,7 +517,7 @@ class ControlReportTaskDeadlines8TestCase(unittest.TestCase):
             still_terminal = audit_export_context_service.build(
                 audit
             ).overall_assessment_text()
-        self.assertIn(ALL_TASKS_TERMINAL_SENTENCE, still_terminal)
+        self.assertIn("jeden ukončený navazující úkol", still_terminal)
         self.assertNotIn("888002", still_terminal)
 
         context = audit_export_context_service.build(audit)
@@ -549,7 +555,7 @@ class ControlReportTaskDeadlines8TestCase(unittest.TestCase):
             protokol_audit_service.generate_detailed_report_for_audit(audit)
         )
         for content in (protocol, detailed):
-            self.assertIn(ALL_TASKS_TERMINAL_SENTENCE, content)
+            self.assertIn("jeden ukončený navazující úkol", content)
 
 
 if __name__ == "__main__":
