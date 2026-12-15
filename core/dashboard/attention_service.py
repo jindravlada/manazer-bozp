@@ -929,6 +929,7 @@ def _load_accident_investigation_saved_data(accident_id: int) -> dict[str, Any]:
 def _from_accident_dpn_record_updates(_today: date) -> list[AttentionItem]:
     """Aktualizace záznamu po DPN – čte existující data Knihy úrazů, bez nové evidence."""
     from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
+        OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL,
         dpn_record_update_belongs_in_upcoming,
     )
     from moduly.kniha_urazu.sluzby.accident_service import accident_service
@@ -954,7 +955,8 @@ def _from_accident_dpn_record_updates(_today: date) -> list[AttentionItem]:
                 open_metadata={
                     "source_type": ITEM_TYPE_ACCIDENT_DPN_RECORD_UPDATE,
                     "source_id": accident.id,
-                    "focus_tab": "Po ukončení DPN",
+                    "obligation_key": OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL,
+                    "open_reporting": True,
                     "identity": identity,
                 },
                 sort_key=build_sort_key(

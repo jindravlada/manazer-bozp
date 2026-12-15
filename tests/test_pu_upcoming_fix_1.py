@@ -8,7 +8,7 @@ import os
 import unittest
 from datetime import date, timedelta
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from PySide6.QtWidgets import QApplication
 
@@ -38,6 +38,7 @@ with patch.object(Path, "home", return_value=_TMP):
         attention_item_is_overdue,
     )
     from core.dashboard.attention_service import get_attention_items
+    from core.windows.main_window import MainWindow
     from moduly.kniha_urazu.modely.accident import Accident
     from moduly.kniha_urazu.modely.investigation import AccidentInvestigation
     from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
@@ -52,6 +53,7 @@ with patch.object(Path, "home", return_value=_TMP):
     from moduly.kniha_urazu.sluzby.accident_service import accident_service
     from moduly.kniha_urazu.sluzby.investigation_service import investigation_service
     from moduly.kniha_urazu.ui.accident_dialog import AccidentDialog
+    from moduly.kniha_urazu.ui.setreni.setreni_dialog import SetreniDialog
     from moduly.kniha_urazu.ui.tabs.tab_po_ukonceni_dpn import TAB_PO_UKONCENI_DPN
     from moduly.ukoly.modely.task import Task
 
@@ -171,7 +173,12 @@ class PuUpcomingFix1TestCase(unittest.TestCase):
         )
         self.assertIn("Aktualizace záznamu", item.title)
         self.assertIn(f"č. {accident.number}", item.title)
-        self.assertEqual(item.open_metadata.get("focus_tab"), TAB_PO_UKONCENI_DPN)
+        self.assertEqual(
+            item.open_metadata.get("obligation_key"),
+            OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL,
+        )
+        self.assertTrue(item.open_metadata.get("open_reporting"))
+        self.assertNotEqual(item.open_metadata.get("focus_tab"), TAB_PO_UKONCENI_DPN)
         self.assertEqual(
             item.identity_key,
             f"accident-dpn-record-update:{accident.id}",
@@ -276,6 +283,30 @@ class PuUpcomingFix1TestCase(unittest.TestCase):
         accident = self._create(dpn_do=date.today())
         dialog = AccidentDialog(accident=accident, focus_tab=TAB_PO_UKONCENI_DPN)
         self.assertEqual(dialog.tabs.tabText(dialog.tabs.currentIndex()), TAB_PO_UKONCENI_DPN)
+        dialog.close()
+
+    def test_opening_update_opens_reporting_portal_section(self) -> None:
+        accident = self._create(dpn_do=date.today())
+        item = _update_items()[0]
+        window = MagicMock()
+        MainWindow._open_attention_item(window, item)
+        window._open_accident_reporting_by_id.assert_called_once_with(
+            accident.id,
+            focus_obligation_key=OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL,
+        )
+
+        dialog = SetreniDialog(
+            accident=accident,
+            focus_obligation_key=OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL,
+        )
+        portal = next(
+            row
+            for row in dialog.admin_dpn_rows
+            if row.get("key") == OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL
+        )
+        section = portal["_group"].parentWidget()
+        self.assertEqual(section.title(), "AKTUALIZACE ZÁZNAMU PO UKONČENÍ DPN")
+        self.assertIn("Administrace úrazu", dialog.windowTitle())
         dialog.close()
 
 

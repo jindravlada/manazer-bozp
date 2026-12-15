@@ -43,10 +43,11 @@ from core.widgets.editor_dialog_controller import (
 )
 from core.widgets.task_finding_source_panel import TaskFindingSourcePanel
 from moduly.kniha_urazu.sluzby.accident_reporting_task_service import (
+    REPORTING_TASK_EDITOR_INFO,
     is_accident_reporting_task_title,
 )
 from moduly.ukoly.constants import TASK_TYPE_INVESTIGATION_ACTION
-from moduly.ukoly.sluzby.task_service import task_service
+from moduly.ukoly.sluzby.task_service import TaskReportingStateLocked, task_service
 from core.widgets.date_edit import DateEdit
 from core.widgets.nullable_date_edit import NullableDateEdit
 from core.widgets.thp_worker_selector import ThpWorkerSelector
@@ -101,6 +102,9 @@ class TaskDialog(QDialog):
         super().__init__(parent)
 
         self.task = task
+        self._reporting_locked = (
+            task is not None and is_accident_reporting_task_title(task.title or "")
+        )
         self._create_kwargs = dict(create_kwargs or {})
         self._create_factory = create_factory
         self._persist_handler = persist_handler
@@ -224,6 +228,7 @@ class TaskDialog(QDialog):
         self._verification_changed()
         self._refresh_status()
         self._apply_fixed_priority()
+        self._apply_reporting_lock()
         self._capture_baseline()
 
     def _build_footer(self) -> QHBoxLayout:
@@ -255,6 +260,26 @@ class TaskDialog(QDialog):
         footer.addWidget(self._save_close_btn)
         footer.addWidget(self._close_btn)
         return footer
+
+    def _apply_reporting_lock(self) -> None:
+        if not self._reporting_locked:
+            return
+        self.title_edit.setReadOnly(True)
+        self.due_date_edit.setReadOnly(True)
+        self.due_date_edit.setCalendarPopup(False)
+        self.completed_checkbox.setEnabled(False)
+        self.completed_date_edit.line_edit.setReadOnly(True)
+        self.completed_date_edit.calendar_button.setVisible(False)
+        self.completed_date_edit.clear_button.setVisible(False)
+        self.requires_verification_checkbox.setEnabled(False)
+        self.check_due_date_edit.line_edit.setReadOnly(True)
+        self.check_due_date_edit.calendar_button.setVisible(False)
+        self.check_due_date_edit.clear_button.setVisible(False)
+        self.checked_date_edit.line_edit.setReadOnly(True)
+        self.checked_date_edit.calendar_button.setVisible(False)
+        self.checked_date_edit.clear_button.setVisible(False)
+        self.checked_by_selector.setEnabled(False)
+        self.canceled_checkbox.setEnabled(False)
 
     def _apply_fixed_priority(self) -> None:
         if not self._fixed_priority:
@@ -353,7 +378,11 @@ class TaskDialog(QDialog):
                 return False
             self._activate_attachments(self.task.id)
         else:
-            task_service.update_task(task_id=self.task.id, **data)
+            try:
+                task_service.update_task(task_id=self.task.id, **data)
+            except TaskReportingStateLocked as error:
+                QMessageBox.warning(self, self.windowTitle(), str(error))
+                return False
             refreshed = task_service.get_task_by_id(self.task.id)
             if refreshed is not None:
                 self.task = refreshed
@@ -461,6 +490,12 @@ class TaskDialog(QDialog):
     def _main_tab(self):
         tab = QWidget()
         layout = QFormLayout(tab)
+
+        if self._reporting_locked:
+            reporting_info = QLabel(REPORTING_TASK_EDITOR_INFO)
+            reporting_info.setObjectName("reportingTaskInfo")
+            reporting_info.setWordWrap(True)
+            layout.addRow(reporting_info)
 
         self.title_edit = QTextEdit()
         self.title_edit.setPlaceholderText("Popište stanovené opatření / úkol.")
@@ -610,4 +645,15 @@ class TaskDialog(QDialog):
         }
         if self._fixed_priority:
             data["priority"] = self._fixed_priority
+        if self._reporting_locked and self.task is not None:
+            data["title"] = self.task.title
+            data["description"] = self.task.description or ""
+            data["due_date"] = self.task.due_date
+            data["completed"] = bool(self.task.completed)
+            data["completed_date"] = self.task.completed_date if self.task.completed else None
+            data["requires_verification"] = bool(self.task.requires_verification)
+            data["check_due_date"] = self.task.check_due_date
+            data["checked_date"] = self.task.checked_date
+            data["checked_by_id"] = self.task.checked_by_id
+            data["canceled"] = bool(self.task.canceled)
         return data

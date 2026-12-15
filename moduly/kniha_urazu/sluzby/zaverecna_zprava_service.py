@@ -25,11 +25,9 @@ class ZaverecnaZpravaService:
     TEMPLATE_NAME = "ZaverecnaZprava.odt"
 
     def template_path(self) -> Path:
+        """Pracovní šablona. Neupravenou kopii obnoví, uživatelskou úpravu ponechá."""
         storage_service.ensure_structure()
-        user_template = storage_service.templates_dir / "setreni" / self.TEMPLATE_NAME
-        if user_template.exists():
-            return user_template
-        return storage_service.bundled_templates_dir() / "setreni" / self.TEMPLATE_NAME
+        return storage_service.resolve_editable_template("setreni", self.TEMPLATE_NAME)
 
     def generate_for_accident(self, accident) -> Path:
         if accident is None or not getattr(accident, "id", None):
@@ -202,6 +200,7 @@ class ZaverecnaZpravaService:
             "organizacni_pricina": data.get("analyza_proc_5", ""),
             "dalsi_zjisteni": dalsi_zjisteni,
             "poruseni_predpisu": poruseni,
+            # Dodávaná šablona zástupný znak už nemá. Uživatelsky upravená šablona ho může mít dál.
             "vyhodnoceni_opatreni": opatreni,
             "zaver": zaver,
             "zpracoval": zpracoval,

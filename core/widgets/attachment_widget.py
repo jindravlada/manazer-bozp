@@ -137,5 +137,7 @@ class AttachmentWidget(QWidget):
         )
 
         if answer == QMessageBox.Yes:
-            attachment_service.delete(attachment.id)
+            result = attachment_service.delete(attachment.id)
             self.reload()
+            if result.file_warning:
+                QMessageBox.warning(self, "Přílohy", result.file_warning)

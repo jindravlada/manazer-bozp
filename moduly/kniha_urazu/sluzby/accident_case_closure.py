@@ -8,8 +8,10 @@ from typing import Any
 
 from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
     AccidentLike,
+    OBLIGATION_OZNAMENI_ZAMESTNAVATELI_POSTIZENEHO,
     has_pn,
     is_dpn_ended,
+    obligation_key_from_row,
     obligation_rows_for_summary,
     row_is_done,
 )
@@ -31,6 +33,11 @@ ZOU_NOT_DONE_CLOSURE_INTRO = (
 )
 
 CLOSURE_BLOCKED_TITLE = "Případ nelze uzavřít"
+UNFINISHED_INVESTIGATION_CLOSURE_TITLE = "Uzavření případu"
+UNFINISHED_INVESTIGATION_CLOSURE_QUESTION = (
+    "K tomuto pracovnímu úrazu je evidováno nedokončené vyšetřování. "
+    "Opravdu chcete administrativně uzavřít případ?"
+)
 
 
 @dataclass(frozen=True)
@@ -48,6 +55,34 @@ class AccidentCaseClosureCheck:
             items = "\n".join(f"• {label}" for label in self.unfinished_labels)
             parts.append(f"{ZOU_NOT_DONE_CLOSURE_INTRO}\n\n{items}")
         return "\n\n".join(parts)
+
+
+def has_unfinished_mu_investigation(accident_id: int | None) -> bool:
+    """Alespoň jedno vyšetřování MU tohoto úrazu je Probíhá nebo Odloženo."""
+    if isinstance(accident_id, bool) or not isinstance(accident_id, int) or accident_id <= 0:
+        return False
+
+    from sqlalchemy import select
+
+    from core.database.session import get_session
+    from moduly.vysetrovani_mu.constants import (
+        MU_STATUS_ODLOZENO,
+        MU_STATUS_PROBIHA,
+        SOURCE_TYPE_ACCIDENT,
+    )
+    from moduly.vysetrovani_mu.modely.mu_investigation import MuInvestigation
+
+    with get_session() as session:
+        stmt = (
+            select(MuInvestigation.id)
+            .where(
+                MuInvestigation.source_type == SOURCE_TYPE_ACCIDENT,
+                MuInvestigation.source_id == accident_id,
+                MuInvestigation.status.in_((MU_STATUS_PROBIHA, MU_STATUS_ODLOZENO)),
+            )
+            .limit(1)
+        )
+        return session.scalars(stmt).first() is not None
 
 
 def is_saved_case_closed(
@@ -74,6 +109,9 @@ def zou_unfinished_obligation_labels(
         union_organization_active=union_organization_active,
     ):
         if row_is_done(row):
+            continue
+        if obligation_key_from_row(row) == OBLIGATION_OZNAMENI_ZAMESTNAVATELI_POSTIZENEHO:
+            # Oznámení barví ZoÚ, ale nemá lhůtu a neblokuje uzavření případu.
             continue
         label = str(row.get("nazev") or row.get("key") or "").strip()
         if not label or label in seen:

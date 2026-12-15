@@ -16,10 +16,8 @@ OFFICIAL_GPL3_SHA256 = (
 _MARKDOWN_LINK = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
 _RELEASE_PREFIX = "https://github.com/jindravlada/manazer-bozp/releases"
 OFFICIAL_YOUTUBE_URL = "https://www.youtube.com/@ManazerBOZP"
-# Měň jen ve chvíli, kdy je daný balíček určený ke zveřejnění.
-# Dokud se liší od APP_VERSION, README smí tento soubor jen pojmenovat, ne na něj odkazovat.
-LAST_PUBLISHED_LINUX_VERSION = "4.2.1"
-LAST_PUBLISHED_WINDOWS_VERSION = "4.2.1"
+_VERSION = re.compile(r"\d+\.\d+\.\d+")
+_PUBLIC_VERSION = re.compile(r"Současná veřejná verze je (\d+\.\d+\.\d+)\b")
 
 
 def _release_asset_url(version: str, filename: str) -> str:
@@ -32,6 +30,10 @@ def _linux_asset_name(version: str) -> str:
 
 def _windows_asset_name(version: str) -> str:
     return f"Manazer_BOZP_{version.replace('.', '_')}_Setup.exe"
+
+
+def _oldlinux_asset_name(version: str) -> str:
+    return f"Manazer-BOZP-{version}-oldlinux-x86_64.AppImage"
 
 
 def _between(text: str, start: str, end: str) -> str:
@@ -82,30 +84,34 @@ class PublicLicenseDocsTestCase(unittest.TestCase):
         self.assertNotIn("/home/", readme)
         self.assertNotIn("C:\\Users\\", readme)
         self.assertNotIn("DOKUMENTACE.md", readme)
+        published_match = _PUBLIC_VERSION.search(readme)
+        self.assertIsNotNone(published_match)
+        assert published_match is not None
+        published = published_match.group(1)
+        self.assertIsNotNone(_VERSION.fullmatch(published))
+        linux_name = _linux_asset_name(published)
+        oldlinux_name = _oldlinux_asset_name(published)
+        windows_name = _windows_asset_name(published)
+        published_linux_url = _release_asset_url(published, linux_name)
+        published_oldlinux_url = _release_asset_url(published, oldlinux_name)
+        windows_url = _release_asset_url(published, windows_name)
         prepared_linux_name = _linux_asset_name(APP_VERSION)
-        published_linux_url = _release_asset_url(
-            LAST_PUBLISHED_LINUX_VERSION,
-            _linux_asset_name(LAST_PUBLISHED_LINUX_VERSION),
-        )
-        windows_url = _release_asset_url(
-            LAST_PUBLISHED_WINDOWS_VERSION,
-            _windows_asset_name(LAST_PUBLISHED_WINDOWS_VERSION),
-        )
+        prepared_windows_name = _windows_asset_name(APP_VERSION)
         linux_section = _between(readme, "### Linux", "### Windows")
         windows_section = _between(readme, "### Windows", "## O aplikaci")
-        self.assertIn(prepared_linux_name, linux_section)
+        download_intro = _between(readme, "## 📥 Stažení aplikace", "### Linux")
+        self.assertIn(published, download_intro)
         self.assertIn(published_linux_url, linux_section)
+        self.assertIn(published_oldlinux_url, linux_section)
         self.assertNotIn(windows_url, linux_section)
         self.assertIn(windows_url, windows_section)
         self.assertNotIn(published_linux_url, windows_section)
-        self.assertNotIn(prepared_linux_name, windows_section)
-        self.assertNotIn("4.0.10", linux_section)
-        self.assertNotIn("4.0.10", windows_section)
-        self.assertIn(
-            f"Současná veřejná verze je {LAST_PUBLISHED_LINUX_VERSION}.",
-            readme,
-        )
-        if LAST_PUBLISHED_LINUX_VERSION != APP_VERSION:
+        self.assertNotIn(published_oldlinux_url, windows_section)
+        self.assertNotIn(linux_name, windows_section)
+        self.assertNotIn(oldlinux_name, windows_section)
+        self.assertNotIn(windows_name, linux_section)
+        if published != APP_VERSION:
+            self.assertIn(prepared_linux_name, linux_section)
             self.assertIn(
                 f"AppImage verze {APP_VERSION} zatím není dostupný.",
                 linux_section,
@@ -114,27 +120,25 @@ class PublicLicenseDocsTestCase(unittest.TestCase):
                 _release_asset_url(APP_VERSION, prepared_linux_name),
                 readme,
             )
-        else:
-            self.assertNotIn("AppImage verze", linux_section)
-            self.assertNotIn("zatím není dostupný", linux_section)
-        if LAST_PUBLISHED_WINDOWS_VERSION != APP_VERSION:
             self.assertIn("Poslední dostupná verze", windows_section)
-            self.assertIn(LAST_PUBLISHED_WINDOWS_VERSION, windows_section)
+            self.assertIn(published, windows_section)
             self.assertIn(
                 f"Instalátor verze {APP_VERSION} zatím není dostupný.",
                 windows_section,
             )
             self.assertNotIn(
-                _release_asset_url(
-                    APP_VERSION,
-                    _windows_asset_name(APP_VERSION),
-                ),
+                _release_asset_url(APP_VERSION, prepared_windows_name),
                 readme,
             )
         else:
+            self.assertNotIn("zatím není dostupný", linux_section)
             self.assertNotIn("zatím není dostupný", windows_section)
 
-        allowed_release_downloads = {published_linux_url, windows_url}
+        allowed_release_downloads = {
+            published_linux_url,
+            published_oldlinux_url,
+            windows_url,
+        }
         for match in _MARKDOWN_LINK.finditer(readme):
             target = match.group(1).strip()
             if target.startswith(f"{_RELEASE_PREFIX}/download/"):

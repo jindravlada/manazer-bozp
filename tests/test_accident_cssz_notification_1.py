@@ -317,16 +317,33 @@ class CsszVisibilityAndStateTestCase(unittest.TestCase):
             record_duty_keys_hidden_for_generation(RECORD_DUTY_GENERATION_COMBINED),
         )
 
-    def test_zou_summary_ignores_required_unsent_cssz(self) -> None:
+    def test_zou_summary_marks_required_unsent_cssz_waiting(self) -> None:
         start = TODAY - timedelta(days=14)
         accident = AccidentStub(dpn_od=start, druh_urazu=KIND_UP_TO_3)
         self.assertTrue(cssz_nemocenske_is_required(accident, today=TODAY))
-        self.assertIsNone(
+        self.assertEqual(
             obligations_summary_state(
                 accident,
                 [],
                 TODAY,
                 union_organization_active=False,
+            ),
+            "waiting",
+        )
+        sent = [{"key": OBLIGATION_CSSZ_USSZ_NEMOCENSKE, "datum": "2026-07-01"}]
+        self.assertIsNone(
+            obligations_summary_state(
+                accident,
+                sent,
+                TODAY,
+                union_organization_active=False,
+            )
+        )
+        self.assertIsNone(
+            obligation_default_deadline(
+                TODAY,
+                obligation_key=OBLIGATION_CSSZ_USSZ_NEMOCENSKE,
+                section=SECTION_NEMOCENSKE,
             )
         )
         rows = obligation_rows_for_summary(
@@ -337,6 +354,10 @@ class CsszVisibilityAndStateTestCase(unittest.TestCase):
         self.assertNotIn(
             OBLIGATION_CSSZ_USSZ_NEMOCENSKE,
             {obligation_key_from_row(row) for row in rows},
+        )
+        self.assertNotIn(
+            OBLIGATION_CSSZ_USSZ_NEMOCENSKE,
+            {item.key for item in applicable_obligations(accident, union_organization_active=False)},
         )
 
 

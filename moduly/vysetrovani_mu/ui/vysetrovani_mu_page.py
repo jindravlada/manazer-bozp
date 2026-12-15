@@ -3,6 +3,7 @@ from datetime import date
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
+    QDialog,
     QHBoxLayout,
     QLabel,
     QMenu,
@@ -30,6 +31,9 @@ from moduly.vysetrovani_mu.sluzby.mu_investigation_service import mu_investigati
 from moduly.vysetrovani_mu.sluzby.mu_report_service import (
     mu_report_service,
     report_action_label,
+)
+from moduly.vysetrovani_mu.ui.mu_investigation_choice_dialog import (
+    MuInvestigationChoiceDialog,
 )
 from moduly.vysetrovani_mu.ui.mu_investigation_dialog import MuInvestigationDialog
 from moduly.vysetrovani_mu.ui.mu_investigation_table import MuInvestigationTable
@@ -211,26 +215,11 @@ class VysetrovaniMuPage(QWidget):
     def show_sedmero(self):
         MuSedmeroDialog(self).exec()
 
-    def _sync_accident_closed_from_investigation(self, investigation) -> None:
-        if (
-            investigation is None
-            or investigation.source_type != SOURCE_TYPE_ACCIDENT
-            or not isinstance(investigation.source_id, int)
-            or investigation.source_id <= 0
-        ):
-            return
-
-        from moduly.kniha_urazu.sluzby.accident_service import accident_service
-
-        should_close = investigation.status == MU_STATUS_DOKONCENO
-        accident = accident_service.get_by_id(investigation.source_id)
-        if accident is None or getattr(accident, "closed", False) == should_close:
-            return
-
-        accident_service.update_accident(investigation.source_id, closed=should_close)
-
     def _finish_investigation_editor(self, dialog: MuInvestigationDialog) -> None:
-        """Editor si ukládá sám. Seznam se obnoví jen po skutečném uložení."""
+        """Editor si ukládá sám. Seznam se obnoví jen po skutečném uložení.
+
+        Stav vyšetřování nemění administrativní uzavření pracovního úrazu.
+        """
         exec_maximized(dialog)
         if not dialog.was_saved:
             return
@@ -239,7 +228,6 @@ class VysetrovaniMuPage(QWidget):
         if dialog.investigation is not None and dialog.investigation.id:
             stored = mu_investigation_service.get_by_id(dialog.investigation.id)
         if stored is not None:
-            self._sync_accident_closed_from_investigation(stored)
             if (
                 stored.status == MU_STATUS_DOKONCENO
                 and self.status_filter.currentText() == MU_STATUS_FILTER_PROBIHA
@@ -272,9 +260,21 @@ class VysetrovaniMuPage(QWidget):
         )
 
     def open_from_accident(self, accident_id: int) -> None:
-        existing = mu_investigation_service.find_by_source(SOURCE_TYPE_ACCIDENT, accident_id)
-        if existing is not None:
-            self.open_investigation(existing.id)
+        investigations = mu_investigation_service.list_by_source(
+            SOURCE_TYPE_ACCIDENT,
+            accident_id,
+        )
+        if len(investigations) == 1:
+            self.open_investigation(investigations[0].id)
+            return
+        if len(investigations) > 1:
+            dialog = MuInvestigationChoiceDialog(self, investigations)
+            if (
+                dialog.exec() != QDialog.DialogCode.Accepted
+                or dialog.selected_id is None
+            ):
+                return
+            self.open_investigation(dialog.selected_id)
             return
 
         from moduly.kniha_urazu.sluzby.accident_service import accident_service

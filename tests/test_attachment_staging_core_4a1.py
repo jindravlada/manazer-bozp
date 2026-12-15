@@ -520,7 +520,7 @@ class AttachmentStagingCompensationTests(_HomeMixin):
         with patch.object(Path, "unlink", side_effect=OSError("denied")):
             warnings = self.service.finalize_attachment_changes(prepared)
         self.assertTrue(warnings)
-        self.assertIn("denied", warnings[0])
+        self.assertIn("soubor se nepodařilo smazat", warnings[0])
         self.assertEqual(_db_count(), 0)
         self.assertTrue(path.is_file())
 
@@ -561,12 +561,16 @@ class AttachmentStagingCompensationTests(_HomeMixin):
                     self.service.commit_attachment_staging("task", 56, staging)
         self.assertNotIn("cleanup", str(ctx.exception))
 
-    def test_old_delete_does_not_unlink_file(self) -> None:
-        created = self.service.add_file("task", 57, str(self._source("stary-delete.txt")))
+    def test_delete_removes_unreferenced_internal_copy_only(self) -> None:
+        source = self._source("stary-delete.txt")
+        created = self.service.add_file("task", 57, str(source))
         path = self.service.resolve_path(created)
-        self.assertTrue(self.service.delete(created.id))
+        result = self.service.delete(created.id)
+        self.assertTrue(result.removed)
+        self.assertEqual(result.file_warning, "")
         self.assertEqual(_db_count(), 0)
-        self.assertTrue(path.is_file())
+        self.assertFalse(path.exists())
+        self.assertTrue(source.is_file())
 
 
 class AttachmentStagingRegressionGuardTests(_HomeMixin):

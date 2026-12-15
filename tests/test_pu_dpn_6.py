@@ -49,6 +49,7 @@ with patch.object(Path, "home", return_value=_TMP):
         DPN_EMPLOYER_RESPONSIBILITY_KEY,
     )
     from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
+        OBLIGATION_CSSZ_USSZ_NEMOCENSKE,
         OBLIGATION_OO_OHLASENI,
         OBLIGATION_ZAKONNA_POJISTOVNA_HLASENI,
         POST_DPN_OBLIGATION_KEYS,
@@ -139,6 +140,7 @@ class PuDpn6TestCase(unittest.TestCase):
             if not include_post_dpn and item.key in POST_DPN_OBLIGATION_KEYS:
                 continue
             rows.append({"key": item.key, "datum": "2026-04-16"})
+        rows.append({"key": OBLIGATION_CSSZ_USSZ_NEMOCENSKE, "datum": "2026-04-10"})
         return rows
 
     def _check(self, accident, saved_data=None):

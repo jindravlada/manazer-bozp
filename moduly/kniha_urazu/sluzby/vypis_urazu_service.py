@@ -9,7 +9,9 @@ from pathlib import Path
 from typing import Callable
 
 from core.export import OdtExportEngine, OdtParagraph, OdtRichContent, open_export_file
+from core.services.attachment_service import attachment_service
 from core.services.storage_service import storage_service
+from core.shared.constants import ENTITY_ACCIDENT
 from moduly.kniha_urazu.sluzby.accident_export_context_service import (
     AccidentExportContext,
     accident_export_context_service,
@@ -172,8 +174,17 @@ class VypisUrazuService:
         data = context.merged_data()
         values = self._placeholder_values(accident, context, data)
 
-        output_path = storage_service.export_file(self.EXPORT_SUBDIR, self._output_filename(accident))
-        return self.engine.render(template, output_path, values)
+        output_path = self._export_output_path(accident)
+        rendered = self.engine.render(template, output_path, values)
+        attachment = attachment_service.add_file_as(
+            ENTITY_ACCIDENT,
+            accident.id,
+            str(rendered),
+            rendered.name,
+        )
+        if attachment is not None:
+            return attachment_service.resolve_path(attachment).resolve()
+        return rendered
 
     def open_for_accident(
         self,
@@ -215,10 +226,26 @@ class VypisUrazuService:
             return False
         return bool(confirm_replace_custom())
 
+    def _accident_number_slug(self, accident) -> str:
+        return str(getattr(accident, "number", "") or "bez-cisla").replace("/", "-").replace("\\", "-")
+
     def _output_filename(self, accident) -> str:
-        number = str(getattr(accident, "number", "") or "bez-cisla").replace("/", "-").replace("\\", "-")
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        return f"VypisPracovniUraz-{number}_{stamp}.odt"
+        return f"VypisPracovniUraz-{self._accident_number_slug(accident)}_{stamp}.odt"
+
+    def _export_output_path(self, accident) -> Path:
+        """Nový soubor. Stejná sekunda nepřepíše dřívější výpis."""
+        candidate = storage_service.export_file(self.EXPORT_SUBDIR, self._output_filename(accident))
+        if not candidate.exists():
+            return candidate
+        stem = candidate.stem
+        suffix = candidate.suffix
+        counter = 2
+        while True:
+            path = candidate.with_name(f"{stem}-{counter}{suffix}")
+            if not path.exists():
+                return path
+            counter += 1
 
     def _fmt_date(self, value) -> str:
         if not value:

@@ -8,7 +8,23 @@ CONTAINER_NAME="manager-bozp-oldlinux-builder"
 echo "== Manažer BOZP – build AppImage pro starší Linux =="
 echo "Projekt: $PROJECT_DIR"
 
-cat > "$PROJECT_DIR/Dockerfile.oldlinux" <<'EOF'
+# Obraz staví jen systémové balíčky. Zdroje projektu se připojí až při běhu kontejneru,
+# proto kontext nesmí být celý projekt.
+DOCKER_CONTEXT="$(mktemp -d -p /tmp)"
+cleanup_docker_context() {
+  local context="${DOCKER_CONTEXT:-}"
+  DOCKER_CONTEXT=""
+  case "$context" in
+    /tmp/*)
+      if [ -d "$context" ] && [ ! -L "$context" ] && [ "$context" != "/tmp" ]; then
+        rm -rf -- "$context"
+      fi
+      ;;
+  esac
+}
+trap cleanup_docker_context EXIT
+
+cat > "$DOCKER_CONTEXT/Dockerfile" <<'EOF'
 FROM ubuntu:22.04
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -26,8 +42,18 @@ RUN apt-get update && apt-get install -y \
 WORKDIR /src
 EOF
 
+shopt -s nullglob dotglob
+context_entries=("$DOCKER_CONTEXT"/*)
+shopt -u nullglob dotglob
+if [ "${#context_entries[@]}" -ne 1 ] || [ "$(basename "${context_entries[0]}")" != "Dockerfile" ]; then
+  echo "Kontext Dockeru smí obsahovat jen Dockerfile."
+  exit 1
+fi
+
 echo "== Stavím Docker image =="
-docker build -t "$IMAGE_NAME" -f "$PROJECT_DIR/Dockerfile.oldlinux" "$PROJECT_DIR"
+docker build -t "$IMAGE_NAME" -f "$DOCKER_CONTEXT/Dockerfile" "$DOCKER_CONTEXT"
+cleanup_docker_context
+trap - EXIT
 
 echo "== Odstraňuji případný starý kontejner =="
 docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
@@ -38,6 +64,7 @@ HOST_UID="$(id -u)"
 HOST_GID="$(id -g)"
 
 echo "== Spouštím build uvnitř Ubuntu 22.04 =="
+set +e
 docker run --rm \
   --name "$CONTAINER_NAME" \
   -e HOST_UID="$HOST_UID" \
@@ -45,7 +72,7 @@ docker run --rm \
   -v "$PROJECT_DIR:/src" \
   -w /src \
   "$IMAGE_NAME" \
-  bash -lc '
+  bash -lc "$(cat <<'CONTAINER_SCRIPT'
     set -euo pipefail
 
     case "${HOST_UID:-}" in
@@ -259,7 +286,14 @@ BUILDER_SCRIPT
       --inh-caps=-all \
       env HOME=/tmp/builder-home \
       bash /tmp/builder-run.sh
-  '
+CONTAINER_SCRIPT
+)"
+docker_status=$?
+set -e
+if [ "$docker_status" -ne 0 ]; then
+  echo "Sestavení v kontejneru skončilo s kódem ${docker_status}."
+  exit "$docker_status"
+fi
 
 OUTPUT_APPIMAGE="$PROJECT_DIR/ManagerBOZP-oldlinux.AppImage"
 owner_uid="$(stat -c "%u" "$OUTPUT_APPIMAGE")"

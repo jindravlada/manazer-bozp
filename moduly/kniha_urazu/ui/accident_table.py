@@ -37,7 +37,9 @@ from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
     obligation_rows_for_summary,
     obligations_summary_state,
 )
-from moduly.ukoly.sluzby.task_service import task_service
+from moduly.kniha_urazu.sluzby.accident_measure_summary import (
+    count_unfinished_accident_measures,
+)
 from moduly.vysetrovani_mu.constants import (
     MU_STATUS_ODLOZENO,
     MU_STATUS_PROBIHA,
@@ -47,7 +49,6 @@ from moduly.vysetrovani_mu.modely.mu_investigation import MuInvestigation
 
 _OPEN_MU_INVESTIGATION_STATUSES = (MU_STATUS_PROBIHA, MU_STATUS_ODLOZENO)
 
-_OPATRENI_SOURCE = "kniha_urazu_opatreni"
 _INJURY_COLOR_FATAL = "#000000"
 _INJURY_COLOR_SERIOUS = "#d32f2f"
 _INJURY_COLOR_OVER_3_DAYS = "#ff9800"
@@ -180,8 +181,12 @@ class AccidentTable(QTableWidget):
                 investigation = investigations_by_accident.get(accident.id)
                 saved_data = self._investigation_saved_data(investigation)
                 obligation_rows = obligation_rows_for_summary(accident, saved_data)
-                zou_state = self._zou_summary_state(accident, obligation_rows, today)
-                zou_color = self._zou_color(accident, obligation_rows, today)
+                zou_state = self._zou_summary_state(
+                    accident, obligation_rows, today, saved_data
+                )
+                zou_color = self._zou_color(
+                    accident, obligation_rows, today, saved_data
+                )
                 injury_key = self._injury_severity_key(accident)
                 injury_color = self._injury_type_color(accident)
                 number = accident.number or "—"
@@ -244,18 +249,18 @@ class AccidentTable(QTableWidget):
         today = date.today()
         accident_ids = [accident.id for accident in accidents]
         investigations_by_accident = self._load_investigations(accident_ids)
-        tasks_by_accident = self._load_opatreni_tasks(accident_ids)
 
         zou_overdue = 0
         zou_waiting = 0
         zou_done = 0
-        op_incomplete = 0
 
         for accident in accidents:
             investigation = investigations_by_accident.get(accident.id)
             saved_data = self._investigation_saved_data(investigation)
             obligation_rows = obligation_rows_for_summary(accident, saved_data)
-            zou_state = self._zou_summary_state(accident, obligation_rows, today)
+            zou_state = self._zou_summary_state(
+                accident, obligation_rows, today, saved_data
+            )
             if zou_state == "done":
                 zou_done += 1
             elif zou_state == "overdue":
@@ -263,15 +268,16 @@ class AccidentTable(QTableWidget):
             elif zou_state == "waiting":
                 zou_waiting += 1
 
-            if self._has_incomplete_opatreni(tasks_by_accident.get(accident.id, [])):
-                op_incomplete += 1
-
-        book_ids = {int(accident.id) for accident in accidents}
+        book_ids = {
+            accident_id
+            for accident_id in (getattr(accident, "id", None) for accident in accidents)
+            if isinstance(accident_id, int) and not isinstance(accident_id, bool) and accident_id > 0
+        }
         return {
             "zou_overdue": zou_overdue,
             "zou_waiting": zou_waiting,
             "zou_done": zou_done,
-            "op_incomplete": op_incomplete,
+            "op_incomplete": count_unfinished_accident_measures(book_ids),
             "setreni_incomplete": len(
                 self._open_mu_investigation_accident_ids() & book_ids
             ),
@@ -299,18 +305,6 @@ class AccidentTable(QTableWidget):
             stmt = select(AccidentInvestigation).where(AccidentInvestigation.accident_id.in_(accident_ids))
             return {inv.accident_id: inv for inv in session.scalars(stmt).all()}
 
-    def _load_opatreni_tasks(self, accident_ids):
-        accident_id_set = set(accident_ids)
-        tasks_by_accident = {}
-        for task in task_service.get_all_tasks():
-            if (
-                task.source_module == _OPATRENI_SOURCE
-                and task.source_record_id in accident_id_set
-                and not task.canceled
-            ):
-                tasks_by_accident.setdefault(task.source_record_id, []).append(task)
-        return tasks_by_accident
-
     def _investigation_saved_data(self, investigation):
         if investigation is None or not investigation.zajisteni_dukazu_json:
             return {}
@@ -326,16 +320,21 @@ class AccidentTable(QTableWidget):
             self._investigation_saved_data(investigation),
         )
 
-    def _zou_summary_state(self, accident, obligation_rows, today):
-        return obligations_summary_state(accident, obligation_rows, today)
+    def _zou_summary_state(self, accident, obligation_rows, today, saved_data=None):
+        return obligations_summary_state(
+            accident,
+            obligation_rows,
+            today,
+            saved_data=saved_data,
+        )
 
-    def _has_incomplete_opatreni(self, tasks):
-        if not tasks:
-            return False
-        return any(task.computed_status != "Ukončeno" for task in tasks)
-
-    def _zou_color(self, accident, obligation_rows, today):
-        state = obligations_summary_state(accident, obligation_rows, today)
+    def _zou_color(self, accident, obligation_rows, today, saved_data=None):
+        state = obligations_summary_state(
+            accident,
+            obligation_rows,
+            today,
+            saved_data=saved_data,
+        )
         if state is None:
             return None
         if state == "done":
@@ -343,13 +342,6 @@ class AccidentTable(QTableWidget):
         if state == "overdue":
             return QColor(STATUS_MISSING_BG)
         return QColor(STATUS_WARNING_BG)
-
-    def _op_color(self, tasks):
-        if not tasks:
-            return QColor(_INJURY_COLOR_UP_TO_3_DAYS)
-        if all(task.computed_status == "Ukončeno" for task in tasks):
-            return QColor(_INJURY_COLOR_UP_TO_3_DAYS)
-        return QColor(_INJURY_COLOR_SERIOUS)
 
     def _injury_severity_key(self, accident) -> str:
         category = accident_category(accident)

@@ -11,7 +11,10 @@ from PySide6.QtWidgets import (
 from core.widgets.filter_bar import FilterBar
 from core.widgets.table_utils import configure_table_columns
 from moduly.audity.ui.wrapping_toolbar import WrappingToolbar, follow_visible_width
-from moduly.ukoly.sluzby.task_service import task_service
+from moduly.kniha_urazu.sluzby.accident_reporting_task_service import (
+    is_accident_reporting_task_title,
+)
+from moduly.ukoly.sluzby.task_service import TaskReportingStateLocked, task_service
 from moduly.ukoly.ui.task_delete_action import (
     DELETE_OUTCOME_DELETED,
     DELETE_OUTCOME_MISSING,
@@ -73,7 +76,7 @@ class UkolyPage(QWidget):
         self.delete_btn.clicked.connect(self.delete_selected_task)
         self.table.doubleClicked.connect(self.edit_selected_task)
         self.table.selectionModel().selectionChanged.connect(
-            lambda *_args: self._sync_delete_button()
+            lambda *_args: self._sync_action_buttons()
         )
 
         self.refresh()
@@ -97,7 +100,7 @@ class UkolyPage(QWidget):
         self.table.load_tasks(tasks)
         configure_table_columns(self.table, "tasks")
         self.table.clear_selection()
-        self._sync_delete_button()
+        self._sync_action_buttons()
         self.text_filter.update_count()
 
     def _filter_tasks(self, tasks):
@@ -158,7 +161,11 @@ class UkolyPage(QWidget):
             QMessageBox.information(self, "Úkoly", "Vyberte opatření.")
             return
 
-        task_service.mark_completed(task_id)
+        try:
+            task_service.mark_completed(task_id)
+        except TaskReportingStateLocked as error:
+            QMessageBox.information(self, "Úkoly", str(error))
+            return
         self.refresh()
 
     def reopen_selected_task(self):
@@ -176,7 +183,11 @@ class UkolyPage(QWidget):
         )
 
         if answer == QMessageBox.Yes:
-            task_service.reopen_task(task_id)
+            try:
+                task_service.reopen_task(task_id)
+            except TaskReportingStateLocked as error:
+                QMessageBox.information(self, "Úkoly", str(error))
+                return
             self.refresh()
 
     def cancel_selected_task(self):
@@ -194,7 +205,11 @@ class UkolyPage(QWidget):
         )
 
         if answer == QMessageBox.Yes:
-            task_service.cancel_task(task_id)
+            try:
+                task_service.cancel_task(task_id)
+            except TaskReportingStateLocked as error:
+                QMessageBox.information(self, "Úkoly", str(error))
+                return
             self.refresh()
 
     def delete_selected_task(self) -> None:
@@ -207,8 +222,14 @@ class UkolyPage(QWidget):
             self.refresh()
             self._refresh_related()
 
-    def _sync_delete_button(self) -> None:
-        self.delete_btn.setEnabled(self._selected_task_id() is not None)
+    def _sync_action_buttons(self) -> None:
+        task_id = self._selected_task_id()
+        task = task_service.get_task_by_id(task_id) if task_id is not None else None
+        locked = task is not None and is_accident_reporting_task_title(task.title or "")
+        self.completed_btn.setEnabled(not locked)
+        self.reopen_btn.setEnabled(not locked)
+        self.cancel_btn.setEnabled(not locked)
+        self.delete_btn.setEnabled(task_id is not None and not locked)
 
     def _refresh_related(self) -> None:
         if callable(self._dashboard_refresh_callback):

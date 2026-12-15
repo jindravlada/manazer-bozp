@@ -29,6 +29,14 @@ class MuInvestigationRepository:
             )
             return session.scalars(stmt).first()
 
+    def list_by_source(self, source_type: str, source_id: int) -> list[MuInvestigation]:
+        with get_session() as session:
+            stmt = select(MuInvestigation).where(
+                MuInvestigation.source_type == source_type,
+                MuInvestigation.source_id == source_id,
+            )
+            return list(session.scalars(stmt))
+
     def add(self, investigation: MuInvestigation) -> MuInvestigation:
         with get_session() as session:
             session.add(investigation)

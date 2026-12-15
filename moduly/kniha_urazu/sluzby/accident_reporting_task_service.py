@@ -9,6 +9,7 @@ from typing import Any
 from core.shared.constants import ENTITY_ACCIDENT
 from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
     OBLIGATION_AKTUALIZACE_ZAZNAMU_PO_DPN,
+    OBLIGATION_OZNAMENI_ZAMESTNAVATELI_POSTIZENEHO,
     POST_DPN_OBLIGATION_KEYS,
     SECTION_ODESLANI,
     SECTION_OHLASENI,
@@ -54,6 +55,12 @@ def is_accident_reporting_task_title(title: str) -> bool:
     return is_ohlaseni_reporting_task_title(title) or is_zaznam_reporting_task_title(title)
 
 
+REPORTING_TASK_EDITOR_INFO = (
+    "Splnění tohoto úkolu se eviduje v ohlašovacích povinnostech "
+    "příslušného pracovního úrazu."
+)
+
+
 class AccidentReportingTaskService:
     def sync_for_accident(
         self,
@@ -75,7 +82,12 @@ class AccidentReportingTaskService:
         notification_date = obligation_notification_date(accident, data)
         number = (getattr(accident, "number", "") or "").strip() or str(accident.id)
 
-        ohlaseni = [item for item in obligations if item.section == SECTION_OHLASENI]
+        ohlaseni = [
+            item
+            for item in obligations
+            if item.section == SECTION_OHLASENI
+            and item.key != OBLIGATION_OZNAMENI_ZAMESTNAVATELI_POSTIZENEHO
+        ]
         record = [
             item
             for item in obligations
@@ -124,20 +136,20 @@ class AccidentReportingTaskService:
     ) -> None:
         from moduly.ukoly.sluzby.task_service import task_service
 
-        open_task = self._find_open_task(accident.id, title_matcher)
-
-        if not obligations:
-            if open_task is not None:
-                task_service.mark_completed(open_task.id)
-            return
-
-        all_done = all(
+        existing = self._find_reporting_task(accident.id, title_matcher)
+        obligations_done = not obligations or all(
             row_is_done(rows_by_key.get(item.key, {"key": item.key}))
             for item in obligations
         )
-        if all_done:
-            if open_task is not None:
-                task_service.mark_completed(open_task.id)
+        if obligations_done:
+            if existing is not None and not existing.completed and not existing.canceled:
+                task_service.apply_reporting_obligation_sync(
+                    existing.id,
+                    title=existing.title,
+                    description=existing.description or "",
+                    due_date=existing.due_date,
+                    completed=True,
+                )
             return
 
         due_date = obligation_default_deadline(
@@ -145,19 +157,13 @@ class AccidentReportingTaskService:
             section=deadline_section,
         )
         description = self._build_description(description_intro, obligations)
-
-        if open_task is not None:
-            task_service.update_task(
-                open_task.id,
+        if existing is not None:
+            task_service.apply_reporting_obligation_sync(
+                existing.id,
                 title=title,
                 description=description,
-                priority=open_task.priority or "Normální",
                 due_date=due_date,
-                responsible_person_id=open_task.responsible_person_id,
-                workplace_id=open_task.workplace_id or getattr(accident, "workplace_id", None),
                 completed=False,
-                note=open_task.note or "",
-                requires_verification=False,
             )
             return
 
@@ -171,24 +177,127 @@ class AccidentReportingTaskService:
             requires_verification=False,
         )
 
+    def refresh_active_reporting_deadlines(self) -> int:
+        """Posune termín otevřeného automatického úkolu, pokud se výpočet změnil.
+
+        Nový úkol nezakládá. Dokončený a zrušený úkol nemění. Stejný termín
+        nezapisuje znovu, takže opakované spuštění nic dalšího neudělá.
+        Poznámku, prioritu, odpovědnou osobu a připomínku nechává být.
+        """
+        from moduly.kniha_urazu.sluzby.accident_service import accident_service
+
+        updated = 0
+        for accident in accident_service.get_all():
+            updated += self._refresh_active_deadlines_for_accident(accident)
+        return updated
+
+    def _refresh_active_deadlines_for_accident(self, accident) -> int:
+        data = self._load_saved_data(accident.id)
+        obligations = applicable_obligations(accident, saved_data=data)
+        rows = obligation_rows_for_summary(accident, data)
+        rows_by_key = {
+            (row.get("key") or "").strip(): row
+            for row in rows
+            if (row.get("key") or "").strip()
+        }
+        notification_date = obligation_notification_date(accident, data)
+        updated = 0
+        groups = (
+            (
+                [
+                    item
+                    for item in obligations
+                    if item.section == SECTION_OHLASENI
+                    and item.key != OBLIGATION_OZNAMENI_ZAMESTNAVATELI_POSTIZENEHO
+                ],
+                is_ohlaseni_reporting_task_title,
+                SECTION_OHLASENI,
+            ),
+            (
+                [
+                    item
+                    for item in obligations
+                    if item.section in _RECORD_SECTIONS
+                    and item.key != OBLIGATION_AKTUALIZACE_ZAZNAMU_PO_DPN
+                    and item.key not in POST_DPN_OBLIGATION_KEYS
+                ],
+                is_zaznam_reporting_task_title,
+                SECTION_ZAZNAM,
+            ),
+        )
+        for group, matcher, section in groups:
+            updated += self._refresh_active_group(
+                accident=accident,
+                obligations=group,
+                rows_by_key=rows_by_key,
+                notification_date=notification_date,
+                title_matcher=matcher,
+                deadline_section=section,
+            )
+        return updated
+
+    def _refresh_active_group(
+        self,
+        *,
+        accident,
+        obligations: list,
+        rows_by_key: dict[str, dict[str, Any]],
+        notification_date: date | None,
+        title_matcher,
+        deadline_section: str,
+    ) -> int:
+        from moduly.ukoly.sluzby.task_service import task_service
+
+        existing = self._find_reporting_task(accident.id, title_matcher)
+        if existing is None or existing.completed or existing.canceled:
+            return 0
+        obligations_done = not obligations or all(
+            row_is_done(rows_by_key.get(item.key, {"key": item.key}))
+            for item in obligations
+        )
+        if obligations_done:
+            return 0
+        due_date = obligation_default_deadline(
+            notification_date,
+            section=deadline_section,
+        )
+        if existing.due_date == due_date:
+            return 0
+        task = task_service.repository.get_by_id(existing.id)
+        if task is None or task.completed or task.canceled:
+            return 0
+        if task.due_date == due_date:
+            return 0
+        task.due_date = due_date
+        task_service.repository.update(task)
+        return 1
+
     def _build_description(self, intro: str, obligations: list) -> str:
         lines = [intro, "", "Zahrnuté povinnosti:"]
         for item in obligations:
             lines.append(f"• {item.label}")
         return "\n".join(lines)
 
-    def _find_open_task(self, accident_id: int, title_matcher):
+    def _find_reporting_task(self, accident_id: int, title_matcher):
+        """Stejný automatický úkol i po dokončení, aby se při odebrání data nevytvořil druhý."""
         from moduly.ukoly.sluzby.task_service import task_service
 
-        for task in task_service.repository.list_by_source(
-            source_module=ENTITY_ACCIDENT,
-            source_record_id=accident_id,
-        ):
-            if task.completed or task.canceled:
-                continue
-            if title_matcher(task.title):
-                return task
-        return None
+        matches = [
+            task
+            for task in task_service.repository.list_by_source(
+                source_module=ENTITY_ACCIDENT,
+                source_record_id=accident_id,
+            )
+            if title_matcher(task.title)
+        ]
+        if not matches:
+            return None
+        open_tasks = [
+            task for task in matches if not task.completed and not task.canceled
+        ]
+        if open_tasks:
+            return open_tasks[0]
+        return min(matches, key=lambda task: task.id or 0)
 
     def _load_saved_data(self, accident_id: int) -> dict[str, Any]:
         from moduly.kniha_urazu.sluzby.investigation_service import investigation_service

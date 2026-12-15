@@ -39,6 +39,7 @@ with patch.object(Path, "home", return_value=_TMP):
     from moduly.audity.constants import FINDING_SOURCE_LABEL
     from moduly.audity.sluzby.audit_service import audit_service
     from moduly.kniha_urazu.sluzby.accident_reporting_task_service import (
+        is_accident_reporting_task_title,
         ohlaseni_task_title,
     )
     from moduly.ukoly.sluzby.task_service import task_service
@@ -291,7 +292,17 @@ class TaskSourceWindow1TestCase(unittest.TestCase):
 
         dialog = TaskDialog(task_page, task=task)
         holder["dialog"] = dialog
+        locked = is_accident_reporting_task_title(task.title or "")
+        stored_title = task.title
         self.assertFalse(dialog.source_panel.open_button.isHidden())
+        if locked:
+            self.assertTrue(dialog.title_edit.isReadOnly())
+            self.assertTrue(dialog.due_date_edit.isReadOnly())
+            self.assertTrue(dialog.completed_date_edit.line_edit.isReadOnly())
+            self.assertFalse(dialog.completed_checkbox.isEnabled())
+            self.assertFalse(dialog.requires_verification_checkbox.isEnabled())
+            self.assertFalse(dialog.canceled_checkbox.isEnabled())
+            self.assertFalse(dialog.checked_by_selector.isEnabled())
         dialog.title_edit.setPlainText("Rozpracováno")
         error: list[BaseException] = []
 
@@ -326,12 +337,22 @@ class TaskSourceWindow1TestCase(unittest.TestCase):
         self.assertTrue(bucket["source_is_active_modal"])
         self.assertFalse(bucket["task_is_active_modal"])
         self.assertTrue(bucket["task_visible"])
-        self.assertEqual(bucket["task_title"], "Rozpracováno")
         self.assertTrue(holder["after_visible"])
         self.assertEqual(holder["after_modality"], Qt.WindowModality.ApplicationModal)
-        self.assertEqual(holder["after_title"], "Rozpracováno")
-        self.assertTrue(holder["after_dirty"])
         self.assertFalse(holder["after_closing"])
+        if locked:
+            self.assertEqual(dialog.get_data()["title"], stored_title)
+            self.assertEqual(dialog.get_data()["due_date"], task.due_date)
+            self.assertEqual(dialog.get_data()["completed"], bool(task.completed))
+            self.assertEqual(dialog.get_data()["canceled"], bool(task.canceled))
+            self.assertFalse(holder["after_dirty"])
+            self.assertTrue(dialog.title_edit.isReadOnly())
+            self.assertFalse(dialog.completed_checkbox.isEnabled())
+            self.assertFalse(dialog.canceled_checkbox.isEnabled())
+        else:
+            self.assertEqual(bucket["task_title"], "Rozpracováno")
+            self.assertEqual(holder["after_title"], "Rozpracováno")
+            self.assertTrue(holder["after_dirty"])
 
     def _supervision_task(self):
         finding = finding_service.create(

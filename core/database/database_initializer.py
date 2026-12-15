@@ -452,6 +452,41 @@ def _add_column(table_name: str, column_sql: str) -> None:
         connection.commit()
 
 
+def _sqlite_column_type(column) -> str:
+    type_name = column.type.__class__.__name__
+    if type_name == "String":
+        length = getattr(column.type, "length", None) or 255
+        return f"VARCHAR({int(length)})"
+    return {
+        "Text": "TEXT",
+        "UnicodeText": "TEXT",
+        "Integer": "INTEGER",
+        "BigInteger": "INTEGER",
+        "SmallInteger": "INTEGER",
+        "Boolean": "BOOLEAN",
+        "Date": "DATE",
+        "DateTime": "DATETIME",
+        "Float": "FLOAT",
+        "Numeric": "NUMERIC",
+    }.get(type_name, "TEXT")
+
+
+def _ensure_mapped_columns(model) -> None:
+    """Doplní sloupce modelu, které ve staré tabulce ještě nejsou.
+
+    Nový sloupec je prázdný. Hodnoty už uložených sloupců se nemění.
+    """
+    table_name = model.__tablename__
+    existing = _table_columns(table_name)
+    if not existing:
+        return
+    for column in model.__table__.columns:
+        if column.primary_key or column.name in existing:
+            continue
+        _add_column(table_name, f"{column.name} {_sqlite_column_type(column)}")
+        existing.add(column.name)
+
+
 def _ensure_meeting_minutes_columns() -> None:
     columns = _table_columns("meetings")
     if not columns:
@@ -839,6 +874,10 @@ def _ensure_task_columns() -> None:
     for column_name, column_sql in additions.items():
         if column_name not in columns:
             _add_column("tasks", column_sql)
+    if columns:
+        from moduly.ukoly.modely.task import Task
+
+        _ensure_mapped_columns(Task)
 
 
 def _ensure_accident_columns() -> None:
@@ -875,7 +914,9 @@ def _ensure_accident_columns() -> None:
     for column_name, column_sql in additions.items():
         if column_name not in columns:
             _add_column("accidents", column_sql)
+    from moduly.kniha_urazu.modely.accident import Accident
 
+    _ensure_mapped_columns(Accident)
 
 
 def _ensure_investigation_columns() -> None:
@@ -887,6 +928,10 @@ def _ensure_investigation_columns() -> None:
     for column_name, column_sql in additions.items():
         if column_name not in columns:
             _add_column("accident_investigations", column_sql)
+    if columns:
+        from moduly.kniha_urazu.modely.investigation import AccidentInvestigation
+
+        _ensure_mapped_columns(AccidentInvestigation)
 
 
 def _ensure_control_columns() -> None:
@@ -3020,6 +3065,8 @@ def _ensure_hazard_library_template_existing_measure_exposed_groups_table() -> N
 
 
 EXISTING_MEASURE_RELEVANCE_MIGRATION = "existing_measure_relevance_v1"
+REPORTING_CZECH_WORKDAY_MIGRATION = "accident_reporting_czech_workdays_4_3_1"
+VERIFY_KIND_SHORT_DPN_MIGRATION = "verify_kind_short_dpn_completion_4_3_1"
 
 
 def _ensure_data_migration_flags_table() -> None:
@@ -3062,6 +3109,56 @@ def _mark_data_migration_applied(name: str) -> None:
             {"name": name, "applied_at": datetime.now()},
         )
         connection.commit()
+
+
+def run_kniha_urazu_release_4_3_1_updates() -> None:
+    """Spustí jednorázové kroky 4.3.1 až po úspěšném dokončení migrace schématu.
+
+    Volá se z konce startu. Když migrace schématu selže, sem se řízení nedostane.
+    U existujících dat nejdřív vznikne ověřená úplná záloha. Když se ji nepodaří
+    vytvořit nebo ověřit, kroky se nespustí a příznaky se nezapíší. Nová databáze
+    bez historických dat se nezálohuje. Oba kroky samy nic neopakují, jakmile
+    mají zapsaný příznak.
+    """
+    from core.database.release_4_3_1_update_backup import (
+        ensure_release_4_3_1_update_backup,
+    )
+
+    ensure_release_4_3_1_update_backup()
+    _run_reporting_czech_workday_refresh_once()
+    _run_verify_kind_short_dpn_completion_once()
+
+
+def _run_verify_kind_short_dpn_completion_once() -> int:
+    """Jednou při startu dokončí aktivní úkol ověření druhu u prokazatelně krátké DPN.
+
+    Dokončené a zrušené úkoly se neotevírají. Opakovaný start už flag najde.
+    Samotné dokončení je idempotentní a druh úrazu ani data DPN nemění.
+    """
+    if _data_migration_applied(VERIFY_KIND_SHORT_DPN_MIGRATION):
+        return 0
+    from moduly.kniha_urazu.sluzby.accident_service import accident_service
+
+    updated = accident_service.complete_active_verify_tasks_for_confirmed_short_dpn()
+    _mark_data_migration_applied(VERIFY_KIND_SHORT_DPN_MIGRATION)
+    return updated
+
+
+def _run_reporting_czech_workday_refresh_once() -> int:
+    """Jednou při startu posune termíny aktivních úkolů ohlášení a záznamu.
+
+    Opakovaný start už flag najde a nic nezapisuje. Samotný přepočet je
+    idempotentní: stejný termín podruhé nemění a úkol nezdvojuje.
+    """
+    if _data_migration_applied(REPORTING_CZECH_WORKDAY_MIGRATION):
+        return 0
+    from moduly.kniha_urazu.sluzby.accident_reporting_task_service import (
+        accident_reporting_task_service,
+    )
+
+    updated = accident_reporting_task_service.refresh_active_reporting_deadlines()
+    _mark_data_migration_applied(REPORTING_CZECH_WORKDAY_MIGRATION)
+    return updated
 
 
 def _run_existing_measure_relevance_backfill_once() -> dict[str, int]:

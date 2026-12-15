@@ -237,7 +237,9 @@ class AccidentExtractUx1TestCase(unittest.TestCase):
 
         zaverecna = zaverecna_zprava_service.generate_for_accident(accident)
         zaverecna_text = _odt_plain_text(_odt_content(zaverecna))
-        self.assertIn("Termín ohlášení pracovního úrazu", zaverecna_text)
+        self.assertNotIn("Termín ohlášení pracovního úrazu", zaverecna_text)
+        self.assertNotIn("Přijatá nápravná opatření", zaverecna_text)
+        self.assertNotIn("Vyhodnocení přijatých opatření", zaverecna_text)
 
     def test_multiline_measures_keep_line_breaks(self) -> None:
         accident = self._create(opatreni=LONG_MEASURES)

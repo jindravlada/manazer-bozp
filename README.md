@@ -1,6 +1,6 @@
-# Manažer BOZP 4.3.0
+# Manažer BOZP 4.3.1
 
-Aktuální verze: 4.3.0
+Aktuální verze: 4.3.1
 
 ### 🎬 Videonávody a ukázky programu
 
@@ -10,27 +10,27 @@ Na oficiálním YouTube kanálu najdete představení Manažera BOZP, ukázky je
 
 ## 📥 Stažení aplikace
 
-Hotovou aplikaci není nutné sestavovat ze zdrojových kódů. Ke stažení je verze 4.3.0 z 8. 12. 2026 pro Linux i Windows. Před aktualizací vytvořte zálohu ve Správě dat.
+Hotovou aplikaci není nutné sestavovat ze zdrojových kódů. Ke stažení je verze 4.3.1 z 15. 12. 2026 pro Linux i Windows. Před aktualizací vytvořte úplnou zálohu ve Správě dat a uložte ji mimo datový adresář aplikace.
 
 ### Linux
 
-**Manažer BOZP 4.3.0 – AppImage**
+**Manažer BOZP 4.3.1 – AppImage**
 
-[⬇️ Stáhnout Manažer BOZP pro Linux](https://github.com/jindravlada/manazer-bozp/releases/download/v4.3.0/Manazer-BOZP-4.3.0-x86_64.AppImage)
+[⬇️ Stáhnout Manažer BOZP pro Linux](https://github.com/jindravlada/manazer-bozp/releases/download/v4.3.1/Manazer-BOZP-4.3.1-x86_64.AppImage)
 
 Po stažení nastavte soubor jako spustitelný a spusťte jej.
 
-**Manažer BOZP 4.3.0 – AppImage pro starší Linux**
+**Manažer BOZP 4.3.1 – AppImage pro starší Linux**
 
-[⬇️ Stáhnout Manažer BOZP pro starší Linux](https://github.com/jindravlada/manazer-bozp/releases/download/v4.3.0/Manazer-BOZP-4.3.0-oldlinux-x86_64.AppImage)
+[⬇️ Stáhnout Manažer BOZP pro starší Linux](https://github.com/jindravlada/manazer-bozp/releases/download/v4.3.1/Manazer-BOZP-4.3.1-oldlinux-x86_64.AppImage)
 
 Tento balíček je sestavený na Ubuntu 22.04 pro starší Linux. Po stažení ho rovněž nastavte jako spustitelný.
 
 ### Windows
 
-**Manažer BOZP 4.3.0 – instalační program**
+**Manažer BOZP 4.3.1 – instalační program**
 
-[⬇️ Stáhnout Manažer BOZP pro Windows](https://github.com/jindravlada/manazer-bozp/releases/download/v4.3.0/Manazer_BOZP_4_3_0_Setup.exe)
+[⬇️ Stáhnout Manažer BOZP pro Windows](https://github.com/jindravlada/manazer-bozp/releases/download/v4.3.1/Manazer_BOZP_4_3_1_Setup.exe)
 
 Určeno pro Windows 10/11.
 
@@ -64,7 +64,7 @@ Samotné používání aplikace nezajišťuje splnění právních povinností.
 
 ## Stav projektu
 
-Jde o aktivně vyvíjený projekt. Současná veřejná verze je 4.3.0 z 8. 12. 2026.
+Jde o aktivně vyvíjený projekt. Současná veřejná verze je 4.3.1 z 15. 12. 2026.
 
 ## Spuštění ze zdrojových kódů – Linux
 
@@ -125,7 +125,7 @@ Sestavení na Windows předpokládá:
 
 Sestavení se spouští skriptem `build_windows.bat`. Skript hledá `ISCC.exe` na `PATH` nebo v běžném umístění Inno Setup 6.
 
-Instalátor 4.3.0 byl na Windows sestaven. Aplikace se po instalaci spustila a vytvoření zálohy skončilo s integritou databáze v pořádku. Automatizované testy se na Windows nespouštějí. Modulová regrese doběhla 7. 12. 2026; po ní už jen cílené testy. Tři PDF exportní testy zůstaly neověřené kvůli LibreOffice Snap. Pád jednoprocesového `python -m tests` zůstává nevyřešený.
+Instalátor 4.3.1 byl na Windows sestaven a prakticky ověřen. Automatizované testy se na Windows nespouštějí. Poslední kompletní modulová regrese doběhla 14. 12. 2026. Tři testy převodu do PDF zůstaly neověřené, protože v tom běhu nebyl dostupný LibreOffice. Další tři neúspěchy byly zastaralá očekávání testů pomocníka vydání; po jejich úpravě se ověřil jen tento modul, ne celá sada znovu. Pád jednoprocesového `python -m tests` zůstává nevyřešený.
 
 ## Data
 

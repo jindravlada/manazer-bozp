@@ -38,6 +38,11 @@ TRACKED_RELATIVE_PATHS = (
 )
 RELEASE_DATE = date(2026, 9, 15)
 RELEASE_DESCRIPTION = "Úprava Kontrol změn RPP"
+FIXTURE_CURRENT_VERSION = "4.1.7"
+FIXTURE_OLDER_VERSION = "4.0.0"
+PREPARED_SECTION_NOTE = "Připravený text další verze, který se nesmí přepsat."
+CURRENT_SECTION_NOTE = "Původní sekce aktuální verze."
+HISTORICAL_CHANGELOG_NOTE = "Manažer BOZP 4.0.1"
 APP_VERSION_ASSIGNMENT = re.compile(
     r'^APP_VERSION = "([^"]*)"$',
     re.MULTILINE,
@@ -62,6 +67,58 @@ def _parse_copy_app_version(source: str) -> str:
 def _version_tuple(version: str) -> tuple[int, int, int]:
     major, minor, patch = version.split(".")
     return int(major), int(minor), int(patch)
+
+
+def _changelog_section(changelog: str, version: str) -> str:
+    matches = list(CHANGELOG_VERSION_HEADING.finditer(changelog))
+    for index, match in enumerate(matches):
+        if match.group(1) != version:
+            continue
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(changelog)
+        return changelog[match.start() : end]
+    raise AssertionError(f"CHANGELOG nemá sekci {version}.")
+
+
+def _independent_changelog(current: str, next_version: str, *, prepared: bool) -> str:
+    """Sestaví changelog bez čtení verze projektu a bez jeho skutečného obsahu."""
+    prepared_block = ""
+    if prepared:
+        prepared_block = (
+            f"# Verze {next_version}\n"
+            "\n"
+            "Datum vydání:\n"
+            "\n"
+            "15. 9. 2026\n"
+            "\n"
+            f"{PREPARED_SECTION_NOTE}\n"
+            "\n"
+            "---\n"
+            "\n"
+        )
+    return (
+        "# Manažer BOZP\n"
+        "\n"
+        "# Historie verzí\n"
+        "\n"
+        "---\n"
+        "\n"
+        f"{prepared_block}"
+        f"# Verze {current}\n"
+        "\n"
+        "Datum vydání:\n"
+        "\n"
+        "1. 1. 2026\n"
+        "\n"
+        f"{CURRENT_SECTION_NOTE}\n"
+        "\n"
+        "---\n"
+        "\n"
+        f"# Verze {FIXTURE_OLDER_VERSION}\n"
+        "\n"
+        "Historická sekce.\n"
+        "\n"
+        f"{HISTORICAL_CHANGELOG_NOTE}\n"
+    )
 
 
 def _drop_newer_changelog_sections(changelog: str, current: str) -> str:
@@ -149,6 +206,38 @@ class ReleaseHelper2TestCase(unittest.TestCase):
         current = _parse_copy_app_version(_read(self.project / "core" / "version.py"))
         return current, next_patch_version(current)
 
+    def _install_independent_release(self, current: str, *, prepared: bool) -> None:
+        version_path = self.project / "core" / "version.py"
+        version_path.write_text(
+            re.sub(
+                r'^APP_VERSION = "[^"]*"',
+                f'APP_VERSION = "{current}"',
+                _read(version_path),
+                count=1,
+                flags=re.MULTILINE,
+            ),
+            encoding="utf-8",
+        )
+        readme_path = self.project / "README.md"
+        readme_path.write_text(
+            re.sub(
+                r"^# Manažer BOZP \d+\.\d+\.\d+",
+                f"# Manažer BOZP {current}",
+                _read(readme_path),
+                count=1,
+                flags=re.MULTILINE,
+            ),
+            encoding="utf-8",
+        )
+        next_version = next_patch_version(current)
+        changelog = _independent_changelog(
+            current,
+            next_version,
+            prepared=prepared,
+        )
+        (self.project / "CHANGELOG.md").write_text(changelog, encoding="utf-8")
+        self.original = _snapshot_files(self.project)
+
     def _prepare(self, description: str = RELEASE_DESCRIPTION):
         return prepare_release(
             description,
@@ -156,7 +245,7 @@ class ReleaseHelper2TestCase(unittest.TestCase):
             today=RELEASE_DATE,
         )
 
-    def _assert_released(self, version: str, description: str) -> None:
+    def _assert_packaging(self, version: str) -> None:
         major, minor, patch = version.split(".")
         source = _read(self.project / "core" / "version.py")
         self.assertIn(f'APP_VERSION = "{version}"', source)
@@ -164,11 +253,6 @@ class ReleaseHelper2TestCase(unittest.TestCase):
         self.assertTrue(
             _read(self.project / "README.md").startswith(f"# Manažer BOZP {version}")
         )
-        changelog = _read(self.project / "CHANGELOG.md")
-        self.assertIn(f"# Verze {version}", changelog)
-        self.assertIn("Datum vydání:", changelog)
-        self.assertIn("15. 9. 2026", changelog)
-        self.assertIn(description, changelog)
         info = _read(self.project / "version_info.txt")
         self.assertIn(f"filevers=({major}, {minor}, {patch}, 0)", info)
         self.assertIn(f"prodvers=({major}, {minor}, {patch}, 0)", info)
@@ -180,6 +264,40 @@ class ReleaseHelper2TestCase(unittest.TestCase):
             f"OutputBaseFilename=Manazer_BOZP_{version.replace('.', '_')}_Setup",
             installer,
         )
+
+    def _assert_released(self, version: str, description: str) -> None:
+        self._assert_packaging(version)
+        changelog = _read(self.project / "CHANGELOG.md")
+        self.assertIn(f"# Verze {version}", changelog)
+        self.assertIn("Datum vydání:", changelog)
+        self.assertIn("15. 9. 2026", changelog)
+        self.assertIn(description, _changelog_section(changelog, version))
+
+    def _assert_prepared_section_kept(self, version: str, before: str) -> None:
+        changelog = _read(self.project / "CHANGELOG.md")
+        prepared = _changelog_section(before, version)
+        self.assertEqual(changelog, before)
+        self.assertEqual(_changelog_section(changelog, version), prepared)
+        self.assertNotIn(RELEASE_DESCRIPTION, prepared)
+        self.assertIn(PREPARED_SECTION_NOTE, prepared)
+
+    def _assert_changelog_case(
+        self,
+        version: str,
+        before: str,
+        *,
+        prepared: bool,
+        changelog_added: bool,
+    ) -> None:
+        if prepared:
+            self.assertFalse(changelog_added)
+            self._assert_prepared_section_kept(version, before)
+            return
+        self.assertTrue(changelog_added)
+        self.assertNotIn(f"# Verze {version}", before)
+        self._assert_released(version, RELEASE_DESCRIPTION)
+        created = _changelog_section(_read(self.project / "CHANGELOG.md"), version)
+        self.assertNotIn(PREPARED_SECTION_NOTE, created)
 
     def test_bumps_4_0_1_to_4_0_2(self) -> None:
         self._set_current_version("4.0.1")
@@ -217,30 +335,65 @@ class ReleaseHelper2TestCase(unittest.TestCase):
             self.assertEqual(new_major, old_major)
             self.assertEqual(new_minor, old_minor)
 
-        old_version, new_version = self._copy_current_and_next()
-        result = self._prepare()
-        self.assertEqual(result.old_version, old_version)
-        self.assertEqual(result.new_version, new_version)
-        old_major, old_minor, old_patch = old_version.split(".")
-        new_major, new_minor, new_patch = new_version.split(".")
-        self.assertEqual(new_major, old_major)
-        self.assertEqual(new_minor, old_minor)
-        self.assertEqual(int(new_patch), int(old_patch) + 1)
+        for prepared in (True, False):
+            with self.subTest(prepared_section=prepared):
+                self._install_independent_release(
+                    FIXTURE_CURRENT_VERSION,
+                    prepared=prepared,
+                )
+                old_version, new_version = self._copy_current_and_next()
+                self.assertEqual(old_version, FIXTURE_CURRENT_VERSION)
+                before = _read(self.project / "CHANGELOG.md")
+                result = self._prepare()
+                self.assertEqual(result.old_version, old_version)
+                self.assertEqual(result.new_version, new_version)
+                old_major, old_minor, old_patch = old_version.split(".")
+                new_major, new_minor, new_patch = new_version.split(".")
+                self.assertEqual(new_major, old_major)
+                self.assertEqual(new_minor, old_minor)
+                self.assertEqual(int(new_patch), int(old_patch) + 1)
+                self._assert_changelog_case(
+                    new_version,
+                    before,
+                    prepared=prepared,
+                    changelog_added=result.changelog_added,
+                )
 
     def test_generated_files_contain_computed_version(self) -> None:
-        old_version, new_version = self._copy_current_and_next()
-        result = self._prepare()
-        self.assertEqual(result.old_version, old_version)
-        self.assertEqual(result.new_version, new_version)
-        self._assert_released(new_version, RELEASE_DESCRIPTION)
-        changelog = _read(self.project / "CHANGELOG.md")
-        self.assertIn("# Verze 4.0.0", changelog)
-        self.assertIn("Manažer BOZP 4.0.1", changelog)
-        self.assertIn(f"# Verze {old_version}", changelog)
-        self.assertLess(
-            changelog.index(f"# Verze {new_version}"),
-            changelog.index(f"# Verze {old_version}"),
-        )
+        for prepared in (True, False):
+            with self.subTest(prepared_section=prepared):
+                self._install_independent_release(
+                    FIXTURE_CURRENT_VERSION,
+                    prepared=prepared,
+                )
+                old_version, new_version = self._copy_current_and_next()
+                before = _read(self.project / "CHANGELOG.md")
+                if prepared:
+                    self.assertIn(f"# Verze {new_version}", before)
+                else:
+                    self.assertNotIn(f"# Verze {new_version}", before)
+                result = self._prepare()
+                self.assertEqual(result.old_version, old_version)
+                self.assertEqual(result.new_version, new_version)
+                self.assertEqual(result.changelog_added, not prepared)
+                self._assert_packaging(new_version)
+                self._assert_changelog_case(
+                    new_version,
+                    before,
+                    prepared=prepared,
+                    changelog_added=result.changelog_added,
+                )
+                changelog = _read(self.project / "CHANGELOG.md")
+                self.assertIn(f"# Verze {FIXTURE_OLDER_VERSION}", changelog)
+                self.assertIn(HISTORICAL_CHANGELOG_NOTE, changelog)
+                self.assertIn(f"# Verze {old_version}", changelog)
+                self.assertIn(CURRENT_SECTION_NOTE, changelog)
+                self.assertIn("Datum vydání:", changelog)
+                self.assertIn("15. 9. 2026", changelog)
+                self.assertLess(
+                    changelog.index(f"# Verze {new_version}"),
+                    changelog.index(f"# Verze {old_version}"),
+                )
 
     def test_error_during_operation_restores_files(self) -> None:
         (self.project / "generate_version_info.py").write_text(
@@ -294,17 +447,35 @@ class ReleaseHelper2TestCase(unittest.TestCase):
             recorded.append(list(command))
             return original_run(command, *args, **kwargs)
 
-        with patch.object(release_module.subprocess, "run", side_effect=_tracking_run):
-            self._prepare()
-
-        self.assertEqual(len(recorded), 2)
-        for command in recorded:
-            self.assertEqual(command[0], release_module.sys.executable)
-            self.assertTrue(
-                command[1].endswith("generate_version_info.py")
-                or command[1].endswith("generate_installer_iss.py")
-            )
-            self.assertFalse(any(part == "git" for part in command))
+        for prepared in (True, False):
+            with self.subTest(prepared_section=prepared):
+                recorded.clear()
+                self._install_independent_release(
+                    FIXTURE_CURRENT_VERSION,
+                    prepared=prepared,
+                )
+                before = _read(self.project / "CHANGELOG.md")
+                _old, new_version = self._copy_current_and_next()
+                with patch.object(
+                    release_module.subprocess,
+                    "run",
+                    side_effect=_tracking_run,
+                ):
+                    result = self._prepare()
+                self._assert_changelog_case(
+                    new_version,
+                    before,
+                    prepared=prepared,
+                    changelog_added=result.changelog_added,
+                )
+                self.assertEqual(len(recorded), 2)
+                for command in recorded:
+                    self.assertEqual(command[0], release_module.sys.executable)
+                    self.assertTrue(
+                        command[1].endswith("generate_version_info.py")
+                        or command[1].endswith("generate_installer_iss.py")
+                    )
+                    self.assertFalse(any(part == "git" for part in command))
 
 
 if __name__ == "__main__":

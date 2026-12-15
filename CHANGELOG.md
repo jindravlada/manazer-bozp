@@ -14,6 +14,38 @@
 
 ---
 
+# Verze 4.3.1
+
+Datum vydání:
+
+15. 12. 2026
+
+Změny od veřejné verze 4.3.0.
+
+Kniha úrazů
+
+- Povinné a dosud neodeslané podklady k nemocenskému vstupují do signalizace ZoÚ ve sloupci i v souhrnu. Signalizace je oranžová, bez vlastní lhůty a bez automatického úkolu. Zákonná pojišťovna do vyhodnocení nevstupuje. Případ bez vzniklé sledované povinnosti zůstává bez barvy.
+- Aktualizace záznamu po ukončení DPN se zobrazí, když povinnost vznikla nebo je u ní uložený skutečný úkon. Samotný výchozí způsob Portál SÚIP se za evidovaný úkon nebere. Už uložené datum, upřesnění a splnění zůstávají.
+- Při situaci Úraz cizího zaměstnance na našem pracovišti se vyžaduje oznámení zaměstnavateli postiženého zaměstnance. Ostatní administrativní povinnosti jeho zaměstnavatele se v této situaci nevyžadují. Před oznámením je ZoÚ oranžové, po oznámení zelené, bez lhůty a bez automatického úkolu. Ostatní situace se nemění.
+- Sjednocení evidence aktualizace záznamu o pracovním úrazu na Portálu SÚIP a oprava návaznosti připomínek zajištění podpisů a distribuce aktualizovaného záznamu.
+- Dvojklik na aktualizaci záznamu v Nadcházejících a v Připomínkách otevře ohlašovací povinnosti v sekci aktualizace po ukončení DPN. Zajištění podpisů otevře záložku Po ukončení DPN. Distribuce aktualizovaného záznamu otevře ohlašovací povinnosti.
+- Závěrečná zpráva uvádí den vzniku pracovněprávního vztahu. Části o nápravných opatřeních a o přílohách ze zprávy zmizely. Evidence opatření, úkolů a příloh v aplikaci zůstává.
+- Výpis o pracovním úrazu se ukládá mezi přílohy úrazu a otevírá se tato kopie. Další vytvoření předchozí výpis nesmaže. Kopie je součástí zálohy příloh.
+- Odebrání přílohy smaže jen interní kopii ve složce příloh, a to až po uložení změny v evidenci a jen když na soubor nevede žádná další vazba. Původní soubor ani soubor mimo složku příloh se nemaže. Když se kopii nepodaří smazat, příloha ze záznamu zmizí a aplikace na to upozorní.
+- Vyšetřování MU a administrativní uzavření pracovního úrazu se navzájem nemění. Když šetření ještě probíhá nebo je odložené, Manažer se před uzavřením případu zeptá a výchozí odpověď je Ne. Kontroly pracovní neschopnosti a záznamu o úrazu zůstávají. Příznak uzavření se přepíše jen při změně volby Případ uzavřen.
+- Tlačítko Vyšetřování MU při více spisech jednoho úrazu nabídne výběr. Nedokončená vyšetřování jsou nahoře a v obou skupinách jsou od nejnovějšího data zahájení. Vybraný spis se otevře tlačítkem Otevřít nebo dvojklikem. Jeden spis se otevře přímo a úraz bez vyšetřování dál založí nové. Souhrn Šetření se nemění.
+- Souhrn Opatření ukazuje počet neukončených nápravných opatření, ne počet úrazů. Započítá se opatření evidované přímo u úrazu i opatření ze zjištění jeho vyšetřování, včetně opatření čekajícího na kontrolu účinnosti. Každé opatření se počítá jednou. Administrativní úkoly, dokončená a zrušená opatření se nepočítají.
+- Lhůty ohlášení a záznamu o úrazu se počítají v českých pracovních dnech a státní svátky se přeskakují, stejně jako termín mimořádné prohlídky. Délka lhůt zůstává. Splněná povinnost si ponechá uloženou lhůtu i při dalším uložení. Při prvním spuštění se posune jen termín aktivního automatického úkolu, kterému svátek lhůtu mění. Dokončený a zrušený úkol, kalendářní připomínky a úkol Ověřit druh pracovního úrazu se nemění.
+- Úkol Ověřit druh pracovního úrazu se dokončí, když pracovní neschopnost prokazatelně skončila do tří dnů a druh úrazu tomu odpovídá. Delší ukončená neschopnost bez změny druhu úkol nechá aktivní. Oprava nebo smazání data konce znovu otevře stejný úkol. Při prvním spuštění se takto dokončí jen dosud aktivní úkoly. Dokončené a zrušené se plošně nemění a druh úrazu se sám nepřepisuje.
+- Přepočet lhůt a dokončení úkolu Ověřit druh pracovního úrazu se spustí až po úspěšné migraci schématu. Když migrace selže, tyto kroky neproběhnou. Opakované spuštění už hotové kroky neopakuje.
+- Před těmito kroky se u existujících dat vytvoří úplná záloha včetně příloh, i když se schéma databáze nemění. Záloha se ověří ještě před první změnou. Když se ji nepodaří vytvořit nebo ověřit, kroky neproběhnou a příznaky jejich dokončení se nezapíší. Nová prázdná databáze se nezálohuje. Další spuštění už tuto zálohu nezakládá znovu a starší zálohy nepřepisuje. Předmigrační záloha při změně schématu zůstává.
+
+Úkoly
+
+- Automatické úkoly Termín ohlášení pracovního úrazu a Termín odeslání Záznamu o pracovním úrazu nelze ručně ukončit, změnit jim termín, zrušit ani smazat. Údaje řízené Knihou úrazů jsou v editoru jen pro čtení. Poznámku a další uživatelské údaje lze doplnit. Vyplnění nebo odstranění data splnění v Knize úrazů stav úkolu aktualizuje a uživatelskou poznámku nepřepíše.
+
+---
+
 # Verze 4.3.0
 
 Datum vydání:

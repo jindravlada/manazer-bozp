@@ -42,6 +42,7 @@ with patch.object(Path, "home", return_value=_TMP):
         OBLIGATION_AKTUALIZACE_ZAMESTNANEC,
         OBLIGATION_AKTUALIZACE_ZP,
         OBLIGATION_AKTUALIZACE_ZAZNAMU_PO_DPN,
+        OBLIGATION_CSSZ_USSZ_NEMOCENSKE,
         OBLIGATION_OO_OHLASENI,
         POST_DPN_OBLIGATION_KEYS,
         applicable_obligations,
@@ -117,6 +118,7 @@ class PuDpn2TestCase(unittest.TestCase):
             if item.key in POST_DPN_OBLIGATION_KEYS:
                 continue
             rows.append({"key": item.key, "datum": "2026-04-05"})
+        rows.append({"key": OBLIGATION_CSSZ_USSZ_NEMOCENSKE, "datum": "2026-04-10"})
         return rows
 
     def _summary(self, accident, rows=None, saved_data=None):
@@ -265,7 +267,11 @@ class PuDpn2TestCase(unittest.TestCase):
         )
         accident_service.update_accident(done_accident.id, dpn_do=None)
         kept = self._saved_data(done_accident.id)
-        self.assertTrue(dpn_record_update_is_done(dpn_record_update_from_saved_data(kept)))
+        kept_state = dpn_record_update_from_saved_data(kept)
+        self.assertTrue(kept_state["signed_record_done"])
+        self.assertEqual(kept_state["signed_record_date"], "2026-04-17")
+        self.assertNotIn("portal_suip_done", kept[DPN_RECORD_UPDATE_KEY])
+        self.assertNotIn("portal_suip_date", kept[DPN_RECORD_UPDATE_KEY])
         self.assertFalse(
             is_obligation_relevant(
                 accident_service.get_by_id(done_accident.id),
@@ -302,7 +308,11 @@ class PuDpn2TestCase(unittest.TestCase):
         dialog.close()
 
     def test_existing_union_only_zou_logic_unchanged(self) -> None:
-        accident = self._create(druh_urazu=KIND_UP_TO_3, dpn_do=None)
+        accident = self._create(
+            druh_urazu=KIND_UP_TO_3,
+            dpn_od=date(2026, 4, 18),
+            dpn_do=None,
+        )
         self.assertEqual(self._summary(accident, []), "waiting")
         done_rows = [{"key": OBLIGATION_OO_OHLASENI, "datum": "2026-04-02"}]
         self.assertEqual(self._summary(accident, done_rows), "done")

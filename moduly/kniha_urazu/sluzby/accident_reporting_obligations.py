@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any, Protocol
 
+from core.shared.working_days import add_czech_workdays
+
 
 class AccidentLike(Protocol):
     druh_urazu: str
@@ -14,6 +16,7 @@ class AccidentLike(Protocol):
 
 
 OBLIGATION_OO_OHLASENI = "oo_ohlaseni"
+OBLIGATION_OZNAMENI_ZAMESTNAVATELI_POSTIZENEHO = "oznameni_zamestnavateli_postizeneho"
 OBLIGATION_OIP_OBU_OHLASENI = "oip_obu_ohlaseni"
 OBLIGATION_POLICIE_OHLASENI = "policie_ohlaseni"
 OBLIGATION_ZP_OHLASENI = "zp_ohlaseni"
@@ -50,7 +53,13 @@ CATEGORY_PN_OVER_3 = "pn_over_3"
 CATEGORY_SERIOUS = "serious"
 CATEGORY_FATAL = "fatal"
 
+# Hodnota pole Situace na kartě úrazu. Shoduje se s nabídkou zapisovatele.
+SITUACE_CIZI_ZAMESTNANEC_NA_NASEM = "Úraz cizího zaměstnance na našem pracovišti"
+
 OBLIGATION_LABELS: dict[str, str] = {
+    OBLIGATION_OZNAMENI_ZAMESTNAVATELI_POSTIZENEHO: (
+        "Oznámení zaměstnavateli postiženého zaměstnance"
+    ),
     OBLIGATION_OO_OHLASENI: "Odborová organizace – ohlášení pracovního úrazu",
     OBLIGATION_OIP_OBU_OHLASENI: "OIP / OBÚ – ohlášení závažného nebo smrtelného pracovního úrazu",
     OBLIGATION_POLICIE_OHLASENI: "Policie ČR – ohlášení smrtelného pracovního úrazu / podezření na trestný čin",
@@ -289,6 +298,15 @@ def cssz_dpn_calendar_days(
     return (end - start).days + 1
 
 
+def is_cizi_zamestnanec_na_nasem_pracovisti(accident: AccidentLike | None) -> bool:
+    """Úraz zaměstnance jiného zaměstnavatele na našem pracovišti."""
+    if accident is None:
+        return False
+    return (
+        getattr(accident, "dalsi_zamestnavatel_typ", "") or ""
+    ).strip() == SITUACE_CIZI_ZAMESTNANEC_NA_NASEM
+
+
 def cssz_nemocenske_is_required(
     accident: AccidentLike | None,
     *,
@@ -296,6 +314,8 @@ def cssz_nemocenske_is_required(
 ) -> bool:
     """True, pokud DPN trvá nebo trvala déle než 14 kalendářních dnů."""
     if accident is None:
+        return False
+    if is_cizi_zamestnanec_na_nasem_pracovisti(accident):
         return False
     days = cssz_dpn_calendar_days(
         getattr(accident, "dpn_od", None),
@@ -408,6 +428,8 @@ def is_dpn_record_update_relevant(accident: AccidentLike | None) -> bool:
     """Aktualizace ZoÚ po DPN jen u úrazů se záznamem a vyplněným ``dpn_do``."""
     if accident is None:
         return False
+    if is_cizi_zamestnanec_na_nasem_pracovisti(accident):
+        return False
     if not is_dpn_ended(getattr(accident, "dpn_do", None)):
         return False
     return requires_accident_record(accident)
@@ -447,7 +469,7 @@ def dpn_signed_record_reminder_due(
     *,
     union_organization_active: bool | None = None,
 ) -> date | None:
-    """Interní termín: datum skutečného provedení aktualizace + 2 kalendářní dny."""
+    """Interní termín: datum z ohlašovacího řádku Portálu SÚIP + 2 kalendářní dny."""
     if not is_dpn_record_update_relevant(accident):
         return None
     overview = dpn_record_update_overview_from_saved_data(
@@ -460,9 +482,6 @@ def dpn_signed_record_reminder_due(
     if dpn_signed_record_is_ensured(overview):
         return None
     submitted = parse_saved_date(overview.get(DPN_RECORD_UPDATE_PORTAL_DATE))
-    if submitted is None:
-        stored = dpn_record_update_from_saved_data(saved_data)
-        submitted = parse_saved_date(stored.get(DPN_RECORD_UPDATE_PORTAL_DATE))
     if submitted is None:
         return None
     return submitted + timedelta(days=DPN_SIGNED_RECORD_REMINDER_CALENDAR_DAYS)
@@ -487,12 +506,18 @@ def dpn_distribution_reminder_due(
     *,
     union_organization_active: bool | None = None,
 ) -> date | None:
-    """Interní termín distribuce: datum zajištění podpisů + 2 kalendářní dny."""
+    """Interní termín distribuce: datum zajištění podpisů + 2 kalendářní dny.
+
+    Vzniká až po splněné aktualizaci na Portálu SÚIP a po zajištěném
+    podpisu s datem. Samotné podpisy bez portálu termín nestanoví.
+    """
     overview = dpn_record_update_overview_from_saved_data(
         accident,
         saved_data,
         union_organization_active=union_organization_active,
     )
+    if not dpn_record_update_is_submitted(overview):
+        return None
     if not dpn_signed_record_is_ensured(overview):
         return None
     signed = parse_saved_date(overview.get(DPN_RECORD_UPDATE_SIGNED_DATE))
@@ -605,6 +630,23 @@ def dpn_record_update_has_progress(state: dict[str, Any] | None) -> bool:
     )
 
 
+def signed_record_storage(state: dict[str, Any] | None) -> dict[str, Any]:
+    """Samostatná evidence podpisů. Provedení na portálu se sem neukládá."""
+    data = normalize_dpn_record_update(state)
+    return {
+        DPN_RECORD_UPDATE_SIGNED_DONE: data[DPN_RECORD_UPDATE_SIGNED_DONE],
+        DPN_RECORD_UPDATE_SIGNED_DATE: data[DPN_RECORD_UPDATE_SIGNED_DATE],
+    }
+
+
+def signed_record_has_progress(state: dict[str, Any] | None) -> bool:
+    data = signed_record_storage(state)
+    return bool(
+        data[DPN_RECORD_UPDATE_SIGNED_DONE]
+        or data[DPN_RECORD_UPDATE_SIGNED_DATE]
+    )
+
+
 def dpn_record_update_is_submitted(state: dict[str, Any] | None) -> bool:
     """Provedení / odeslání aktualizace (Portál SÚIP) – termínovaná povinnost Nadcházejících."""
     data = normalize_dpn_record_update(state)
@@ -640,23 +682,27 @@ def apply_dpn_record_update_to_saved_data(
     accident: AccidentLike | None,
     ui_state: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Idempotentní zápis stavu aktualizace ZoÚ. Nevyřízenou položku při odebrání ``dpn_do`` odstraní."""
+    """Zapíše jen zajištění podpisů.
+
+    Provedení a datum Portálu SÚIP se z karty neukládají. Bez výslovného
+    stavu karty se existující JSON nemění. Při odebrání konce DPN zůstane
+    evidence podpisů; samotná stará kopie portálu důvodem k ponechání není.
+    """
     data = dict(saved_data or {})
     existing = dpn_record_update_from_saved_data(data)
-    if not is_dpn_ended(getattr(accident, "dpn_do", None) if accident is not None else None):
-        if dpn_record_update_is_done(existing):
-            return data
-        data.pop(DPN_RECORD_UPDATE_KEY, None)
-        return data
+    ended = is_dpn_ended(
+        getattr(accident, "dpn_do", None) if accident is not None else None
+    )
     if ui_state is None:
-        return data
-    normalized = normalize_dpn_record_update(ui_state)
-    if not dpn_record_update_has_progress(normalized):
-        if dpn_record_update_is_done(existing):
+        if ended or signed_record_has_progress(existing):
             return data
         data.pop(DPN_RECORD_UPDATE_KEY, None)
         return data
-    data[DPN_RECORD_UPDATE_KEY] = normalized
+    signed = signed_record_storage(ui_state)
+    if not signed_record_has_progress(signed):
+        data.pop(DPN_RECORD_UPDATE_KEY, None)
+        return data
+    data[DPN_RECORD_UPDATE_KEY] = signed
     return data
 
 
@@ -831,6 +877,13 @@ def is_obligation_relevant(
     if not obligation_key:
         return False
 
+    # U cizího zaměstnance na našem pracovišti vzniká jen oznámení jeho
+    # zaměstnavateli. Ostatní povinnosti toho zaměstnavatele se nevyžadují.
+    if obligation_key == OBLIGATION_OZNAMENI_ZAMESTNAVATELI_POSTIZENEHO:
+        return is_cizi_zamestnanec_na_nasem_pracovisti(accident)
+    if is_cizi_zamestnanec_na_nasem_pracovisti(accident):
+        return False
+
     category = accident_category(accident)
     union_active = (
         employer_union_organization_active()
@@ -884,7 +937,8 @@ def is_obligation_relevant(
         return category == CATEGORY_FATAL
 
     if obligation_key == OBLIGATION_CSSZ_USSZ_NEMOCENSKE:
-        # ČSSZ/ÚSSZ není adresát NV 322/2025 Sb. – nesmí vstoupit do ZoÚ, úkolů ani matice záznamu.
+        # Není adresát NV 322/2025 Sb. Nepatří do matice záznamu, lhůt ani úkolů.
+        # Povinné neodeslané podklady řeší jen barva a souhrn ZoÚ.
         return False
 
     if obligation_key in ZAKONNA_POJISTOVNA_KEYS:
@@ -948,6 +1002,46 @@ def cssz_row_has_recorded_data(row: dict[str, Any] | None) -> bool:
     return False
 
 
+def obligation_row_has_substantive_entry(row: dict[str, Any] | None) -> bool:
+    """Datum, čas, upřesnění, lhůta nebo splnění. Samotný způsob sem nepatří."""
+    if not row:
+        return False
+    for flag in ("predano", "kompletni"):
+        value = row.get(flag)
+        if value is True or value == 1:
+            return True
+    datum = row.get("datum")
+    if isinstance(datum, datetime):
+        return True
+    if isinstance(datum, date):
+        return True
+    if isinstance(datum, str) and datum.strip():
+        return True
+    for field in ("cas", "upresneni", "lhuta"):
+        value = row.get(field)
+        if isinstance(value, str) and value.strip():
+            return True
+    return False
+
+
+def post_dpn_portal_default_method_only(row: dict[str, Any] | None) -> bool:
+    """Výchozí Portál SÚIP bez dalšího údaje není evidovaný úkon aktualizace."""
+    if not row:
+        return False
+    if obligation_key_from_row(row) != OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL:
+        return False
+    if str(row.get("zpusob") or "").strip() != METHOD_PORTAL_SUIP:
+        return False
+    return not obligation_row_has_substantive_entry(row)
+
+
+def post_dpn_row_is_historical_record(row: dict[str, Any] | None) -> bool:
+    """Skutečně vyplněná aktualizace po DPN. Samotný výchozí způsob nestačí."""
+    if not row or post_dpn_portal_default_method_only(row):
+        return False
+    return cssz_row_has_recorded_data(row)
+
+
 def cssz_saved_row(saved_data: dict[str, Any] | None) -> dict[str, Any]:
     return obligation_row_from_saved_data(saved_data, OBLIGATION_CSSZ_USSZ_NEMOCENSKE)
 
@@ -987,6 +1081,17 @@ def is_obligation_visible(
     saved_data: dict[str, Any] | None = None,
     record_duty_generation: str | None = None,
 ) -> bool:
+    if obligation_key == OBLIGATION_OZNAMENI_ZAMESTNAVATELI_POSTIZENEHO:
+        if is_cizi_zamestnanec_na_nasem_pracovisti(accident):
+            return True
+        return post_dpn_row_is_historical_record(row) or post_dpn_row_is_historical_record(
+            obligation_row_from_saved_data(saved_data, obligation_key)
+        )
+    if is_cizi_zamestnanec_na_nasem_pracovisti(accident):
+        # Nevyžadovat, ale neskrýt už evidovaný úkon. Data se nemažou.
+        return post_dpn_row_is_historical_record(row) or post_dpn_row_is_historical_record(
+            obligation_row_from_saved_data(saved_data, obligation_key)
+        )
     if obligation_key == OBLIGATION_CSSZ_USSZ_NEMOCENSKE:
         return is_cssz_nemocenske_visible(accident, row=row, saved_data=saved_data)
     if obligation_key == OBLIGATION_ZAKONNA_POJISTOVNA_HLASENI:
@@ -1011,9 +1116,9 @@ def is_obligation_visible(
         # Úraz bez DPN sekci nezobrazí ani kvůli starým řádkům. Data se nemažou.
         if not dpn_has_arisen(accident):
             return False
-        if cssz_row_has_recorded_data(row):
+        if post_dpn_row_is_historical_record(row):
             return True
-        return cssz_row_has_recorded_data(
+        return post_dpn_row_is_historical_record(
             obligation_row_from_saved_data(saved_data, obligation_key)
         )
     return is_obligation_relevant(
@@ -1230,13 +1335,11 @@ def resolve_record_duty_generation(
 
 
 def add_workdays(start_date: date, days: int) -> date:
-    result = start_date
-    added = 0
-    while added < days:
-        result = result + timedelta(days=1)
-        if result.weekday() < 5:
-            added += 1
-    return result
+    """Pracovní dny Knihy úrazů: pondělí–pátek mimo české státní a ostatní svátky.
+
+    Délka lhůty se nemění. Kalendářní termíny tuto funkci nepoužívají.
+    """
+    return add_czech_workdays(start_date, days)
 
 
 def obligation_notification_date(
@@ -1262,6 +1365,8 @@ def obligation_default_deadline(
     label: str = "",
     agenda: str = "",
 ) -> date | None:
+    if obligation_key == OBLIGATION_OZNAMENI_ZAMESTNAVATELI_POSTIZENEHO:
+        return None
     if obligation_key == OBLIGATION_CSSZ_USSZ_NEMOCENSKE or section == SECTION_NEMOCENSKE:
         return None
     if obligation_key == OBLIGATION_AKTUALIZACE_ZAZNAMU_PO_DPN:
@@ -1408,8 +1513,8 @@ def dpn_record_update_overview_from_saved_data(
 ) -> dict[str, Any]:
     """Souhrn záložky Po ukončení DPN.
 
-    Provedení aktualizace čte z Ohlašovací povinnosti (Portál SÚIP).
-    Podepsaný aktualizovaný záznam čte z evidovaného pole ``dpn_record_update``.
+    Provedení i datum Portálu SÚIP čte jen z ohlašovacího řádku.
+    Podepsaný aktualizovaný záznam čte ze samostatné evidence podpisů.
     """
     rows_by_key: dict[str, dict[str, Any]] = {}
     for row in obligation_rows_for_summary(
@@ -1423,10 +1528,8 @@ def dpn_record_update_overview_from_saved_data(
 
     portal_row = rows_by_key.get(OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL, {})
     portal_done = row_is_done(portal_row)
-    stored = dpn_record_update_from_saved_data(saved_data)
     portal_date = parse_saved_date(portal_row.get("datum")) if portal_row else None
-    if portal_date is None:
-        portal_date = parse_saved_date(stored.get(DPN_RECORD_UPDATE_PORTAL_DATE))
+    stored = dpn_record_update_from_saved_data(saved_data)
 
     return normalize_dpn_record_update(
         {
@@ -1470,8 +1573,6 @@ def obligations_summary_state(
         ),
         record_duty_generation=record_duty_generation,
     )
-    if not applicable:
-        return None
 
     rows_by_key: dict[str, dict[str, Any]] = {}
     for row in rows:
@@ -1485,9 +1586,36 @@ def obligations_summary_state(
         if obligation.key not in ZAKONNA_POJISTOVNA_KEYS
         and obligation.key != OBLIGATION_CSSZ_USSZ_NEMOCENSKE
     ]
+    if _cssz_required_unsent(
+        accident,
+        rows_by_key,
+        saved_data,
+        today,
+    ):
+        statuses.append("waiting")
 
+    if not statuses:
+        return None
     if "overdue" in statuses:
         return "overdue"
     if "waiting" in statuses:
         return "waiting"
     return "done"
+
+
+def _cssz_required_unsent(
+    accident: AccidentLike | None,
+    rows_by_key: dict[str, dict[str, Any]],
+    saved_data: dict[str, Any] | None,
+    today: date,
+) -> bool:
+    """Povinné a dosud neodeslané podklady k nemocenskému, bez vlastní lhůty."""
+    if not cssz_nemocenske_is_required(accident, today=today):
+        return False
+    row = rows_by_key.get(OBLIGATION_CSSZ_USSZ_NEMOCENSKE)
+    if row is None and saved_data is not None:
+        row = obligation_row_from_saved_data(
+            saved_data,
+            OBLIGATION_CSSZ_USSZ_NEMOCENSKE,
+        )
+    return cssz_row_ui_state(accident, row or {}, today=today) == "required"

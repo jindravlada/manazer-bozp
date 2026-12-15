@@ -562,14 +562,10 @@ class TabPoUkonceniDpn(QWidget):
         self.exam_deadline_label.setStyleSheet(BANNER_STYLE_DEADLINE)
 
     def get_dpn_record_update(self) -> dict:
-        return normalize_dpn_record_update(
-            {
-                DPN_RECORD_UPDATE_PORTAL_DONE: self.portal_suip_done.isChecked(),
-                DPN_RECORD_UPDATE_PORTAL_DATE: self.portal_suip_date.get_date(),
-                DPN_RECORD_UPDATE_SIGNED_DONE: self.signed_record_done.isChecked(),
-                DPN_RECORD_UPDATE_SIGNED_DATE: self.signed_record_date.get_date(),
-            }
-        )
+        return {
+            DPN_RECORD_UPDATE_SIGNED_DONE: self.signed_record_done.isChecked(),
+            DPN_RECORD_UPDATE_SIGNED_DATE: self.signed_record_date.get_date(),
+        }
 
     def load_dpn_record_update(self, state: dict | None) -> None:
         data = normalize_dpn_record_update(state) if state else empty_dpn_record_update()

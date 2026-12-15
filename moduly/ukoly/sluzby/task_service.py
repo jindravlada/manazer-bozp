@@ -34,6 +34,10 @@ class TaskDeleteBlocked(Exception):
         super().__init__("\n".join(self.reasons))
 
 
+class TaskReportingStateLocked(Exception):
+    """Ruční změna stavu automatického úkolu z ohlašovacích povinností."""
+
+
 class TaskService:
     def __init__(self):
         self.repository = TaskRepository()
@@ -170,6 +174,30 @@ class TaskService:
         if task is None:
             return None
 
+        if self._is_reporting_obligation_task(task):
+            self._reject_manual_reporting_state_change(
+                task,
+                title=title,
+                due_date=due_date,
+                completed=completed,
+                completed_date=completed_date,
+                requires_verification=requires_verification,
+                check_due_date=check_due_date,
+                checked_date=checked_date,
+                checked_by_id=checked_by_id,
+                canceled=canceled,
+            )
+            title = task.title
+            description = task.description or ""
+            due_date = task.due_date
+            completed = bool(task.completed)
+            completed_date = task.completed_date
+            requires_verification = bool(task.requires_verification)
+            check_due_date = task.check_due_date
+            checked_date = task.checked_date
+            checked_by_id = task.checked_by_id
+            canceled = bool(task.canceled)
+
         if completed and completed_date is None:
             completed_date = date.today()
 
@@ -204,6 +232,90 @@ class TaskService:
         self._resolve_linked_finding(saved, session=session)
         return saved
 
+    def apply_reporting_obligation_sync(
+        self,
+        task_id: int,
+        *,
+        title: str,
+        description: str,
+        due_date: date | None,
+        completed: bool,
+    ) -> Task | None:
+        """Zapíše stav z Knihy úrazů. Poznámku a ostatní uživatelská pole nemění."""
+        task = self.repository.get_by_id(task_id)
+        if task is None:
+            return None
+
+        task.title = title
+        task.description = description
+        task.due_date = due_date
+        task.completed = completed
+        task.canceled = False
+        task.requires_verification = False
+        task.check_due_date = None
+        task.checked_date = None
+        task.checked_by_id = None
+        task.checked_by_name = ""
+        if completed:
+            if task.completed_date is None:
+                task.completed_date = date.today()
+        else:
+            task.completed_date = None
+        self._sync_legacy_status(task)
+        saved = self.repository.update(task)
+        self._resolve_linked_finding(saved)
+        return saved
+
+    def _is_reporting_obligation_task(self, task: Task | None) -> bool:
+        if task is None:
+            return False
+        from moduly.kniha_urazu.sluzby.accident_reporting_task_service import (
+            is_accident_reporting_task_title,
+        )
+
+        return is_accident_reporting_task_title(task.title or "")
+
+    def _reporting_lock_message(self) -> str:
+        from moduly.kniha_urazu.sluzby.accident_reporting_task_service import (
+            REPORTING_TASK_EDITOR_INFO,
+        )
+
+        return REPORTING_TASK_EDITOR_INFO
+
+    def _reject_manual_reporting_state_change(
+        self,
+        task: Task,
+        *,
+        title: str,
+        due_date: date | None,
+        completed: bool,
+        completed_date: date | None,
+        requires_verification: bool,
+        check_due_date: date | None,
+        checked_date: date | None,
+        checked_by_id: int | None,
+        canceled: bool,
+    ) -> None:
+        incoming_completed_date = completed_date if completed else None
+        stored_completed_date = task.completed_date if task.completed else None
+        verification_changed = bool(requires_verification) != bool(task.requires_verification)
+        if requires_verification and task.requires_verification:
+            verification_changed = verification_changed or (
+                check_due_date != task.check_due_date
+                or checked_date != task.checked_date
+                or checked_by_id != task.checked_by_id
+            )
+        changed = (
+            (title or "").strip() != (task.title or "").strip()
+            or due_date != task.due_date
+            or bool(completed) != bool(task.completed)
+            or incoming_completed_date != stored_completed_date
+            or bool(canceled) != bool(task.canceled)
+            or verification_changed
+        )
+        if changed:
+            raise TaskReportingStateLocked(self._reporting_lock_message())
+
     @staticmethod
     def validate_remind_from(
         remind_from: date | None,
@@ -231,6 +343,8 @@ class TaskService:
         task = self.repository.get_by_id(task_id)
         if task is None:
             return False
+        if self._is_reporting_obligation_task(task):
+            raise TaskReportingStateLocked(self._reporting_lock_message())
 
         task.completed = True
         if task.completed_date is None:
@@ -248,6 +362,8 @@ class TaskService:
         task = self.repository.get_by_id(task_id)
         if task is None:
             return False
+        if self._is_reporting_obligation_task(task):
+            raise TaskReportingStateLocked(self._reporting_lock_message())
 
         task.completed = False
         task.completed_date = None
@@ -266,6 +382,8 @@ class TaskService:
         task = self.repository.get_by_id(task_id)
         if task is None:
             return False
+        if self._is_reporting_obligation_task(task):
+            raise TaskReportingStateLocked(self._reporting_lock_message())
 
         task.canceled = True
         self._sync_legacy_status(task)
@@ -301,6 +419,8 @@ class TaskService:
             return [TASK_NOT_FOUND_MESSAGE]
 
         reasons: list[str] = []
+        if self._is_reporting_obligation_task(task):
+            reasons.append(self._reporting_lock_message())
         if task.completed:
             reasons.append(TASK_COMPLETED_MESSAGE)
 

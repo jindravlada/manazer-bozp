@@ -132,7 +132,7 @@ class MuUzavreniVysetrovani1TestCase(unittest.TestCase):
         dialog.deleteLater()
 
     def test_version_stays(self) -> None:
-        self.assertEqual(APP_VERSION, "4.3.0")
+        self.assertEqual(APP_VERSION, "4.3.1")
 
     def test_new_file_closes_in_one_transaction(self) -> None:
         closed = mu_investigation_service.close_investigation(
@@ -477,7 +477,7 @@ class MuUzavreniVysetrovani1TestCase(unittest.TestCase):
         finally:
             self._dismiss(dialog)
 
-    def test_accident_book_follows_close_and_reopen(self) -> None:
+    def test_accident_book_stays_independent_of_close_and_reopen(self) -> None:
         accident = accident_service.create_accident(
             jmeno_prijmeni="Jana Malá",
             pracoviste="Lisovna",
@@ -493,12 +493,23 @@ class MuUzavreniVysetrovani1TestCase(unittest.TestCase):
         )
         page = VysetrovaniMuPage()
         closed = self._close(investigation)
-        page._sync_accident_closed_from_investigation(closed)
-        self.assertTrue(accident_service.get_by_id(accident.id).closed)
+        self.assertEqual(closed.status, MU_STATUS_DOKONCENO)
+        self.assertFalse(accident_service.get_by_id(accident.id).closed)
+
+        dialog = MuInvestigationDialog(page, investigation=closed)
+        dialog._was_saved = True
+        with patch("moduly.vysetrovani_mu.ui.vysetrovani_mu_page.exec_maximized"):
+            page._finish_investigation_editor(dialog)
+        self.assertFalse(accident_service.get_by_id(accident.id).closed)
+        self.assertEqual(
+            mu_investigation_service.get_by_id(investigation.id).status,
+            MU_STATUS_DOKONCENO,
+        )
 
         reopened = mu_investigation_service.reopen_investigation(investigation.id)
-        page._sync_accident_closed_from_investigation(reopened)
+        self.assertEqual(reopened.status, MU_STATUS_PROBIHA)
         self.assertFalse(accident_service.get_by_id(accident.id).closed)
+        dialog.deleteLater()
         page.deleteLater()
 
     def _select(self, page: VysetrovaniMuPage, investigation_id: int) -> None:

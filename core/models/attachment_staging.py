@@ -112,6 +112,7 @@ class PreparedAttachmentChanges:
     created_attachments: list = field(default_factory=list)
     copied_paths: list[Path] = field(default_factory=list)
     pending_unlink_paths: list[Path] = field(default_factory=list)
+    pending_unlink_stored_paths: list[str] = field(default_factory=list)
     unlink_warnings: list[str] = field(default_factory=list)
     finalized: bool = False
     rolled_back: bool = False

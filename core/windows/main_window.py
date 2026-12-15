@@ -769,7 +769,10 @@ class MainWindow(QMainWindow):
                 focus_child_id=metadata.get("child_id"),
             )
             return
-        if item_type == ITEM_TYPE_ACCIDENT_UPDATED_RECORD_DISTRIBUTION and entity_id is not None:
+        if item_type in {
+            ITEM_TYPE_ACCIDENT_UPDATED_RECORD_DISTRIBUTION,
+            ITEM_TYPE_ACCIDENT_DPN_RECORD_UPDATE,
+        } and entity_id is not None:
             metadata = getattr(item, "open_metadata", None) or {}
             self._open_accident_reporting_by_id(
                 int(entity_id),
@@ -777,7 +780,6 @@ class MainWindow(QMainWindow):
             )
             return
         if item_type in {
-            ITEM_TYPE_ACCIDENT_DPN_RECORD_UPDATE,
             ITEM_TYPE_ACCIDENT_EXTRAORDINARY_EXAM,
             ITEM_TYPE_ACCIDENT_SIGNED_RECORD,
         } and entity_id is not None:

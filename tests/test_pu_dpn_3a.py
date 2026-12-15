@@ -39,6 +39,7 @@ with patch.object(Path, "home", return_value=_TMP):
         OBLIGATION_AKTUALIZACE_OO,
         OBLIGATION_AKTUALIZACE_ZAMESTNANEC,
         OBLIGATION_AKTUALIZACE_ZP,
+        OBLIGATION_CSSZ_USSZ_NEMOCENSKE,
         OBLIGATION_OO_OHLASENI,
         OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU,
         OBLIGATION_ZAKONNA_POJISTOVNA_HLASENI,
@@ -141,7 +142,7 @@ class PuDpn3aTestCase(unittest.TestCase):
                 saved_data=saved_data,
                 union_organization_active=True,
             )
-        ]
+        ] + [{"key": OBLIGATION_CSSZ_USSZ_NEMOCENSKE, "datum": "2026-04-10"}]
 
     def _done_without_dpn(self, accident, saved_data=None) -> list[dict]:
         return [
@@ -152,7 +153,7 @@ class PuDpn3aTestCase(unittest.TestCase):
                 union_organization_active=True,
             )
             if item.key not in POST_DPN_OBLIGATION_KEYS
-        ]
+        ] + [{"key": OBLIGATION_CSSZ_USSZ_NEMOCENSKE, "datum": "2026-04-10"}]
 
     def _summary(self, accident, rows, saved_data=None):
         return obligations_summary_state(

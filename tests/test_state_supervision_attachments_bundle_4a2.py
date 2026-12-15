@@ -571,7 +571,7 @@ class StateSupervisionAttachmentsBundle4a2TestCase(unittest.TestCase):
         warn_staging.mark_for_removal(leftover.id)
         with patch.object(Path, "unlink", side_effect=OSError("denied")):
             with self.assertLogs(
-                "moduly.statni_dozor.sluzby.state_supervision_service",
+                "core.services.attachment_service",
                 level="WARNING",
             ) as logs:
                 warned = state_supervision_service.save_supervision_bundle(
@@ -593,8 +593,15 @@ class StateSupervisionAttachmentsBundle4a2TestCase(unittest.TestCase):
             )
         )
         self.assertTrue(leftover_path.is_file())
-        self.assertTrue(any(str(record.id) in message for message in logs.output))
-        self.assertTrue(any("denied" in message for message in logs.output))
+        self.assertTrue(
+            any(
+                "Nepodařilo se odstranit soubor přílohy" in message
+                and str(record.id) in message
+                and "varovani.txt" in message
+                and "denied" in message
+                for message in logs.output
+            )
+        )
 
     def test_repeated_staging_is_not_deduplicated(self) -> None:
         source = self._source("opakovat.txt", "once")

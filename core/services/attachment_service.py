@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import os
 import stat
+from dataclasses import dataclass
 from pathlib import Path
 
 import shutil
@@ -40,10 +41,22 @@ _IMAGE_SUFFIXES = {
     ".webp",
 }
 
+ATTACHMENT_FILE_DELETE_WARNING = (
+    "Příloha byla odebrána ze záznamu, soubor se nepodařilo smazat."
+)
+
 _FILENAME_DB_LIMIT = 255
 _FILENAME_BYTE_LIMIT = 255
 _ORIGINAL_PATH_LIMIT = 500
 _STORED_PATH_LIMIT = 500
+
+
+@dataclass(frozen=True)
+class AttachmentRemovalResult:
+    """Výsledek odebrání řádku. ``file_warning`` je text pro uživatele."""
+
+    removed: bool
+    file_warning: str = ""
 
 
 class AttachmentService:
@@ -112,9 +125,85 @@ class AttachmentService:
     def resolve_path(self, attachment) -> Path:
         return storage_service.attachment_absolute(attachment.stored_path)
 
-    def delete(self, attachment_id: int):
-        """Okamžitý DELETE DB řádku. Fyzický soubor se nemaže."""
-        return self.repository.delete(attachment_id)
+    def delete(self, attachment_id: int) -> AttachmentRemovalResult:
+        """Smaže řádek a až po úspěšném commitu nepoužívanou interní kopii.
+
+        Původní soubor v ``original_path`` se nikdy nemaže. Neplatná cesta
+        ani soubor mimo ``prilohy`` se nemaže. Když mazání kopie selže,
+        řádek už v evidenci není a ``file_warning`` nese text upozornění.
+        """
+        record = self.repository.get_by_id(int(attachment_id))
+        if record is None:
+            return AttachmentRemovalResult(
+                removed=bool(self.repository.delete(attachment_id))
+            )
+        stored_path = str(record.stored_path or "")
+        if not self.repository.delete(attachment_id):
+            return AttachmentRemovalResult(removed=False)
+        warning = self._release_unreferenced_internal_copy(stored_path) or ""
+        return AttachmentRemovalResult(removed=True, file_warning=warning)
+
+    def _release_unreferenced_internal_copy(self, stored_path: str) -> str | None:
+        """Po commitu smaže interní kopii, pokud na ni už nevede žádný řádek.
+
+        Čte všechny přílohy pod zámkem zápisu, aby souběžná nová vazba
+        stihla mazání zastavit. Původní soubor ani cestu mimo ``prilohy`` nesahá.
+        """
+        entry = _internal_entry(stored_path)
+        if entry is None:
+            logger.info(
+                "Interní kopie přílohy se nemaže, cesta není ve složce prilohy: %s",
+                stored_path,
+            )
+            return None
+
+        from core.database.session import get_session
+
+        session = get_session()
+        try:
+            engine = session.get_bind()
+        finally:
+            session.close()
+
+        dbapi = engine.raw_connection()
+        previous_isolation = dbapi.isolation_level
+        dbapi.isolation_level = None
+        cursor = dbapi.cursor()
+        try:
+            cursor.execute("BEGIN IMMEDIATE")
+            try:
+                cursor.execute("SELECT stored_path FROM attachments")
+                paths = [str(row[0] or "") for row in cursor.fetchall()]
+                if _stored_path_is_referenced(stored_path, paths):
+                    cursor.execute("COMMIT")
+                    return None
+                try:
+                    _unlink_internal_entry(entry)
+                except FileNotFoundError:
+                    cursor.execute("COMMIT")
+                    return None
+                except OSError as exc:
+                    logger.warning(
+                        "Nepodařilo se odstranit soubor přílohy %s: %s",
+                        entry,
+                        exc,
+                    )
+                    cursor.execute("COMMIT")
+                    return ATTACHMENT_FILE_DELETE_WARNING
+                cursor.execute("COMMIT")
+                return None
+            except Exception:
+                try:
+                    cursor.execute("ROLLBACK")
+                except Exception:
+                    logger.exception(
+                        "Uvolnění zámku po kontrole přílohy selhalo: %s",
+                        stored_path,
+                    )
+                raise
+        finally:
+            dbapi.isolation_level = previous_isolation
+            dbapi.close()
 
     def rebind_entity(
         self,
@@ -199,6 +288,7 @@ class AttachmentService:
             raise AttachmentStagingError("prepare_attachment_staging vyžaduje session.")
 
         pending_unlink: list[Path] = []
+        pending_stored: list[str] = []
         for attachment_id in list(staging.pending_remove_ids):
             record = self.repository.get_by_id(int(attachment_id), session=session)
             if record is None:
@@ -221,6 +311,7 @@ class AttachmentService:
                 )
             else:
                 pending_unlink.append(confined)
+                pending_stored.append(str(record.stored_path or ""))
 
         sources = [_validate_source_file(path) for path in staging.pending_add_paths]
 
@@ -282,6 +373,7 @@ class AttachmentService:
             created_attachments=created,
             copied_paths=copied_paths,
             pending_unlink_paths=pending_unlink,
+            pending_unlink_stored_paths=pending_stored,
         )
 
     def finalize_attachment_changes(
@@ -301,20 +393,25 @@ class AttachmentService:
             return list(prepared.unlink_warnings)
 
         warnings: list[str] = []
-        for path in list(prepared.pending_unlink_paths):
-            if not _is_under_attachments_root(path):
-                message = f"Cesta k odebrání přílohy je mimo adresář prilohy: {path}"
-                logger.warning(message)
-                warnings.append(message)
-                continue
-            try:
-                if path.is_symlink() or path.is_file():
-                    path.unlink()
-            except OSError as exc:
-                message = f"Nepodařilo se odstranit soubor přílohy {path}: {exc}"
-                logger.warning(message)
-                warnings.append(message)
-                break
+        stored_paths = list(prepared.pending_unlink_stored_paths)
+        if stored_paths:
+            for stored_path in stored_paths:
+                warning = self._release_unreferenced_internal_copy(stored_path)
+                if warning:
+                    warnings.append(warning)
+        else:
+            for path in list(prepared.pending_unlink_paths):
+                relative = _relative_stored_path(path)
+                if relative is None:
+                    message = (
+                        f"Cesta k odebrání přílohy je mimo adresář prilohy: {path}"
+                    )
+                    logger.warning(message)
+                    warnings.append(message)
+                    continue
+                warning = self._release_unreferenced_internal_copy(relative)
+                if warning:
+                    warnings.append(warning)
         prepared.unlink_warnings.extend(warnings)
         prepared.finalized = True
         return warnings
@@ -431,6 +528,104 @@ class AttachmentService:
 
 def _attachments_root() -> Path:
     return storage_service.attachments_dir.resolve()
+
+
+def _normalized_relative(stored_path: str) -> str | None:
+    """Jednotný relativní zápis. Neplatná nebo ven vedoucí cesta vrací None."""
+    raw = str(stored_path or "").strip().replace("\\", "/")
+    if not raw or "\x00" in raw:
+        return None
+    normalized = os.path.normpath(raw).replace("\\", "/")
+    if (
+        not normalized
+        or normalized in {".", ".."}
+        or normalized.startswith("../")
+        or normalized.startswith("/")
+        or normalized.startswith("//")
+    ):
+        return None
+    if len(normalized) >= 2 and normalized[0].isalpha() and normalized[1] == ":":
+        return None
+    if any(part in {"..", ""} for part in normalized.split("/")):
+        return None
+    return normalized
+
+
+def _same_internal_file(left: str, right: str) -> bool:
+    """Stejný soubor i při různém zápisu cesty nebo symbolickém odkazu uvnitř."""
+    root = _attachments_root()
+    left_resolved = resolve_confined_path(root, left)
+    right_resolved = resolve_confined_path(root, right)
+    if left_resolved is not None and left_resolved == right_resolved:
+        return True
+    left_text = _normalized_relative(left)
+    right_text = _normalized_relative(right)
+    return bool(left_text) and left_text == right_text
+
+
+def _stored_path_is_referenced(stored_path: str, others: list[str]) -> bool:
+    return any(_same_internal_file(stored_path, other) for other in others)
+
+
+def _internal_entry(stored_path: str) -> Path | None:
+    """Adresářová položka interní kopie. Symbolický odkaz ven odmítne."""
+    if resolve_confined_path(_attachments_root(), stored_path) is None:
+        return None
+    relative = _normalized_relative(stored_path)
+    if relative is None:
+        return None
+    root = _attachments_root()
+    entry = root.joinpath(*relative.split("/"))
+    try:
+        entry.relative_to(root)
+        parent = entry.parent.resolve()
+        parent.relative_to(root)
+    except (OSError, ValueError):
+        return None
+    if parent == root and entry == root:
+        return None
+    try:
+        entry.lstat()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return None
+    return entry
+
+
+def _unlink_internal_entry(entry: Path) -> None:
+    """Smaže položku ve ``prilohy``. U odkazu smaže odkaz, ne jeho cíl."""
+    root = _attachments_root()
+    try:
+        info = entry.lstat()
+    except FileNotFoundError:
+        return
+    if stat.S_ISLNK(info.st_mode):
+        try:
+            entry.relative_to(root)
+            entry.resolve().relative_to(root)
+        except (OSError, ValueError):
+            return
+        entry.unlink()
+        return
+    if not stat.S_ISREG(info.st_mode):
+        return
+    resolved = entry.resolve()
+    resolved.relative_to(root)
+    if resolved == root:
+        raise OSError("Kořen složky prilohy se nemaže.")
+    entry.unlink()
+
+
+def _relative_stored_path(path: Path) -> str | None:
+    """Relativní cesta jen pro soubor, který po vyřešení zůstane ve ``prilohy``."""
+    if not _is_under_attachments_root(path):
+        return None
+    try:
+        relative = path.resolve().relative_to(_attachments_root()).as_posix()
+    except (OSError, ValueError):
+        return None
+    return _normalized_relative(relative)
 
 
 def _require_entity_type(value: str) -> str:

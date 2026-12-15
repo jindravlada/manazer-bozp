@@ -453,4 +453,7 @@ class AccidentExtractUx2TestCase(unittest.TestCase):
         )
         zaverecna = zaverecna_zprava_service.generate_for_accident(accident)
         zaverecna_text = _odt_plain_text(_odt_content(zaverecna))
-        self.assertIn("Termín ohlášení pracovního úrazu", zaverecna_text)
+        self.assertIn("Den vzniku pracovněprávního vztahu", zaverecna_text)
+        self.assertNotIn("Délka zaměstnání", zaverecna_text)
+        self.assertNotIn("Termín ohlášení pracovního úrazu", zaverecna_text)
+        self.assertNotIn("Přijatá nápravná opatření", zaverecna_text)

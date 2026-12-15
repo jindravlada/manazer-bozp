@@ -37,6 +37,7 @@ with patch.object(Path, "home", return_value=_TMP):
     from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
         METHOD_PORTAL_SUIP,
         OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL,
+        OBLIGATION_CSSZ_USSZ_NEMOCENSKE,
         OBLIGATION_AKTUALIZACE_OO,
         OBLIGATION_AKTUALIZACE_POLICIE,
         OBLIGATION_AKTUALIZACE_ZAMESTNANEC,
@@ -151,13 +152,13 @@ class PuDpn3TestCase(unittest.TestCase):
             {"key": item.key, "datum": "2026-04-05"}
             for item in applicable_obligations(accident, saved_data=saved_data)
             if item.key not in POST_DPN_OBLIGATION_KEYS
-        ]
+        ] + [{"key": OBLIGATION_CSSZ_USSZ_NEMOCENSKE, "datum": "2026-04-10"}]
 
     def _done_all_rows(self, accident, saved_data=None) -> list[dict]:
         return [
             {"key": item.key, "datum": "2026-04-16"}
             for item in applicable_obligations(accident, saved_data=saved_data)
-        ]
+        ] + [{"key": OBLIGATION_CSSZ_USSZ_NEMOCENSKE, "datum": "2026-04-10"}]
 
     def _summary(self, accident, rows, saved_data=None, *, union_active=True):
         return obligations_summary_state(
@@ -422,7 +423,8 @@ class PuDpn3TestCase(unittest.TestCase):
                         "zpusob": METHOD_PORTAL_SUIP,
                     }
                 ]
-                + remaining,
+                + remaining
+                + [{"key": OBLIGATION_CSSZ_USSZ_NEMOCENSKE, "datum": "2026-04-10"}],
             },
         )
         all_rows = obligation_rows_for_summary(accident, saved)

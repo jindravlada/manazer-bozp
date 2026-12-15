@@ -1346,6 +1346,9 @@ def prepare_database_for_startup(
     except Exception:
         logger.exception("Open Data baseline RPP se nepodařilo dokončit")
 
+    from core.database.database_initializer import run_kniha_urazu_release_4_3_1_updates
+
+    run_kniha_urazu_release_4_3_1_updates()
     return result
 
 

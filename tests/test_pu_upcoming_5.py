@@ -50,6 +50,7 @@ with patch.object(Path, "home", return_value=_TMP):
         DPN_DISTRIBUTION_TITLES,
         DPN_RECORD_UPDATE_KEY,
         METHOD_PORTAL_SUIP,
+        OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL,
         OBLIGATION_AKTUALIZACE_OO,
         OBLIGATION_AKTUALIZACE_POLICIE,
         OBLIGATION_AKTUALIZACE_ZAMESTNANEC,
@@ -145,6 +146,13 @@ class PuUpcoming5TestCase(unittest.TestCase):
             "upresneni": "",
         }
 
+    def _mark_portal(self, accident, sent_on: date = date(2026, 9, 7)) -> dict:
+        return self._mark_row_done(
+            accident,
+            OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL,
+            sent_on,
+        )
+
     def _set_signed(self, accident, signed_on: date | None, *, done: bool = True) -> dict:
         saved = self._saved_data(accident.id)
         payload = dict(saved.get(DPN_RECORD_UPDATE_KEY) or {})
@@ -197,6 +205,14 @@ class PuUpcoming5TestCase(unittest.TestCase):
         accident = self._create()
         self._set_signed(accident, date(2026, 9, 9))
         saved = self._saved_data(accident.id)
+        self.assertIsNone(
+            dpn_distribution_reminder_due(
+                accident, saved, union_organization_active=True
+            )
+        )
+        self.assertEqual(_items(today=date(2026, 9, 10)), [])
+        self._mark_portal(accident)
+        saved = self._saved_data(accident.id)
         self.assertEqual(
             dpn_distribution_reminder_due(
                 accident, saved, union_organization_active=True
@@ -242,6 +258,7 @@ class PuUpcoming5TestCase(unittest.TestCase):
 
     def test_done_zp_hides_only_zp_employee_stays(self) -> None:
         accident = self._create()
+        self._mark_portal(accident)
         self._set_signed(accident, date(2026, 9, 9))
         self._mark_row_done(accident, OBLIGATION_AKTUALIZACE_ZP, date(2026, 9, 10))
         items = _items(today=date(2026, 9, 10))
@@ -252,6 +269,7 @@ class PuUpcoming5TestCase(unittest.TestCase):
 
     def test_recipients_disappear_independently(self) -> None:
         accident = self._create()
+        self._mark_portal(accident)
         self._set_signed(accident, date(2026, 9, 9))
         self.assertEqual(len(_items(today=date(2026, 9, 10))), 3)
 
@@ -270,6 +288,7 @@ class PuUpcoming5TestCase(unittest.TestCase):
 
     def test_already_done_before_signatures_does_not_appear_after(self) -> None:
         accident = self._create()
+        self._mark_portal(accident)
         self._mark_row_done(accident, OBLIGATION_AKTUALIZACE_ZAMESTNANEC, date(2026, 9, 7))
         self.assertEqual(_items(today=date(2026, 9, 8)), [])
         self._set_signed(accident, date(2026, 9, 9))
@@ -279,6 +298,7 @@ class PuUpcoming5TestCase(unittest.TestCase):
 
     def test_overdue_uses_existing_po_terminu(self) -> None:
         accident = self._create()
+        self._mark_portal(accident)
         self._set_signed(accident, date(2026, 9, 9))
         items = _items(today=date(2026, 9, 12))
         self.assertTrue(items)
@@ -288,6 +308,7 @@ class PuUpcoming5TestCase(unittest.TestCase):
 
     def test_reminders_panel_includes_from_signed_date(self) -> None:
         accident = self._create()
+        self._mark_portal(accident)
         self._set_signed(accident, date(2026, 9, 9))
         with patch(
             "moduly.kniha_urazu.sluzby.accident_reporting_obligations.employer_union_organization_active",
@@ -305,6 +326,7 @@ class PuUpcoming5TestCase(unittest.TestCase):
 
     def test_no_tasks_created(self) -> None:
         accident = self._create()
+        self._mark_portal(accident)
         self._set_signed(accident, date(2026, 9, 9))
         _items(today=date(2026, 9, 10))
         self.assertFalse(
@@ -317,6 +339,7 @@ class PuUpcoming5TestCase(unittest.TestCase):
 
     def test_opening_leads_to_reporting_obligations(self) -> None:
         accident = self._create()
+        self._mark_portal(accident)
         self._set_signed(accident, date(2026, 9, 9))
         item = next(
             row
@@ -343,6 +366,7 @@ class PuUpcoming5TestCase(unittest.TestCase):
 
     def test_police_appears_only_when_relevant(self) -> None:
         accident = self._create(podezreni_trestny_cin="ANO", jmeno_prijmeni="S TČ")
+        self._mark_portal(accident)
         self._set_signed(accident, date(2026, 9, 9))
         keys = {
             item.open_metadata.get("obligation_key")

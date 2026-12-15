@@ -51,7 +51,10 @@ from moduly.kniha_urazu.sluzby.accident_case_closure import (
     CASE_CLOSED_YES,
     CLOSURE_BLOCKED_TITLE,
     CLOSURE_DATE_LABEL,
+    UNFINISHED_INVESTIGATION_CLOSURE_QUESTION,
+    UNFINISHED_INVESTIGATION_CLOSURE_TITLE,
     evaluate_accident_case_closure,
+    has_unfinished_mu_investigation,
     is_saved_case_closed,
 )
 from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
@@ -64,6 +67,7 @@ from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
     OBLIGATION_CSSZ_USSZ_NEMOCENSKE,
     OBLIGATION_OIP_OBU_OHLASENI,
     OBLIGATION_OO_OHLASENI,
+    OBLIGATION_OZNAMENI_ZAMESTNAVATELI_POSTIZENEHO,
     OBLIGATION_VYHOTOVENI_ZASLANI_ZAZNAMU,
     OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU,
     OBLIGATION_ZAKONNA_POJISTOVNA_HLASENI,
@@ -87,10 +91,12 @@ from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
     is_dpn_ended,
     is_fatal_accident,
     is_investigation_before_accident,
+    is_obligation_relevant,
     is_row_visible,
     is_serious_or_fatal_accident,
     has_pn_over_3_days,
     obligation_default_deadline,
+    obligation_row_has_substantive_entry,
     obligation_definitions_for_accident,
     obligation_key_from_row,
     obligation_notification_date,
@@ -99,6 +105,7 @@ from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
     requires_accident_record,
     requires_police_obligation,
     resolve_record_duty_generation,
+    row_is_done,
     row_status,
     zakonna_row_ui_state,
     zakonna_together_checkbox_default,
@@ -152,6 +159,25 @@ class _ReportingEditorController(EditorDialogController):
             self.save_button.setEnabled(True)
         for button in self._extra_save_buttons:
             button.setEnabled(True)
+
+
+def unfinished_investigation_closure_box(parent=None) -> QMessageBox:
+    """Potvrzení administrativního uzavření při nedokončeném vyšetřování MU."""
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Question)
+    box.setWindowTitle(UNFINISHED_INVESTIGATION_CLOSURE_TITLE)
+    box.setText(UNFINISHED_INVESTIGATION_CLOSURE_QUESTION)
+    box.setStandardButtons(
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+    )
+    box.setDefaultButton(QMessageBox.StandardButton.No)
+    yes_button = box.button(QMessageBox.StandardButton.Yes)
+    no_button = box.button(QMessageBox.StandardButton.No)
+    if yes_button is not None:
+        yes_button.setText("Ano")
+    if no_button is not None:
+        no_button.setText("Ne")
+    return box
 
 
 class SetreniDialog(QDialog):
@@ -356,9 +382,14 @@ class SetreniDialog(QDialog):
         self._capture_baseline()
         return True
 
+    def _stored_case_closed_choice(self) -> bool:
+        saved = self._zajisteni_saved_data if isinstance(self._zajisteni_saved_data, dict) else {}
+        return str(saved.get("admin_pripad_uzavren") or "").strip().upper() == CASE_CLOSED_YES
+
     def _save_administrativa(self) -> None:
         if self.accident is None:
             return
+        previous_closed = self._stored_case_closed_choice()
         self._apply_case_closure_guard()
         merged = dict(self._zajisteni_saved_data)
         merged.update(self._administrativa_save_data())
@@ -367,7 +398,7 @@ class SetreniDialog(QDialog):
             json.dumps(merged, ensure_ascii=False),
         )
         closed = merged.get("admin_pripad_uzavren") == CASE_CLOSED_YES
-        if getattr(self.accident, "closed", False) != closed:
+        if closed != previous_closed:
             updated = accident_service.update_accident(self.accident.id, closed=closed)
             if updated is not None:
                 self.accident = updated
@@ -406,6 +437,17 @@ class SetreniDialog(QDialog):
         if self._was_case_closed():
             return
         self._apply_case_closure_guard(show_message=True)
+        if self._radio_choice_value(self.admin_pripad_uzavren) != CASE_CLOSED_YES:
+            return
+        self._confirm_unfinished_investigation_closure()
+
+    def _confirm_unfinished_investigation_closure(self) -> None:
+        accident_id = getattr(self.accident, "id", None)
+        if not has_unfinished_mu_investigation(accident_id):
+            return
+        answer = unfinished_investigation_closure_box(self).exec()
+        if answer != QMessageBox.StandardButton.Yes:
+            self._set_radio_choice(self.admin_pripad_uzavren, CASE_CLOSED_NO)
 
     def _apply_case_closure_guard(self, *, show_message: bool = True) -> None:
         if self._radio_choice_value(self.admin_pripad_uzavren) != CASE_CLOSED_YES:
@@ -2990,17 +3032,6 @@ class SetreniDialog(QDialog):
     def _requires_police_obligation(self):
         return requires_police_obligation(self.accident)
 
-    def _add_workdays(self, start_date, days):
-        if not start_date:
-            return None
-        result = start_date
-        added = 0
-        while added < days:
-            result = result + timedelta(days=1)
-            if result.weekday() < 5:
-                added += 1
-        return result
-
     def _first_day_next_month(self, date_value):
         if not date_value:
             return None
@@ -3071,7 +3102,35 @@ class SetreniDialog(QDialog):
             if key == OBLIGATION_VYHOTOVENI_ZASLANI_ZAZNAMU:
                 zpusob = zpusob or METHOD_PORTAL_SUIP
             elif key == OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL:
-                zpusob = zpusob or METHOD_PORTAL_SUIP
+                substantive = obligation_row_has_substantive_entry(
+                    {
+                        "predano": row["predano"].isChecked(),
+                        "kompletni": (
+                            row.get("kompletni").isChecked()
+                            if row.get("kompletni") is not None
+                            else False
+                        ),
+                        "datum": self._date_to_json(row["datum"]),
+                        "cas": row["cas"].text().strip(),
+                        "upresneni": row["upresneni"].text().strip(),
+                        "lhuta": (
+                            self._date_to_json(row["lhuta"])
+                            if row.get("lhuta") is not None
+                            else ""
+                        ),
+                    }
+                )
+                if (
+                    is_obligation_relevant(
+                        self.accident,
+                        key,
+                        saved_data=self._zajisteni_saved_data,
+                    )
+                    or substantive
+                ):
+                    zpusob = zpusob or METHOD_PORTAL_SUIP
+                else:
+                    zpusob = ""
             elif key == OBLIGATION_OIP_OBU_OHLASENI and oip_notice_uses_fixed_portal_suip(
                 self.accident
             ):
@@ -3093,44 +3152,58 @@ class SetreniDialog(QDialog):
 
     def _connect_admin_auto_dates(self):
         # Datum ohlášení bereme automaticky ze záložky Oznámení – Datum oznámení.
-        # Z něj se následně dopočítávají zákonné lhůty.
+        # Z něj se následně dopočítávají lhůty nesplněných povinností.
         if hasattr(self, "oznameni_datum"):
             try:
                 self.oznameni_datum.dateChanged.connect(self._refresh_admin_dates_from_oznameni)
             except Exception:
                 pass
+        for row in self._admin_deadline_rows():
+            predano = row.get("predano")
+            if predano is not None:
+                predano.toggled.connect(self._refresh_admin_dates_from_oznameni)
+            datum = row.get("datum")
+            if datum is not None:
+                try:
+                    datum.dateChanged.connect(self._refresh_admin_dates_from_oznameni)
+                except Exception:
+                    pass
         self._refresh_admin_dates_from_oznameni()
+
+    def _admin_deadline_rows(self):
+        return (
+            list(getattr(self, "admin_ohlaseni_rows", []))
+            + list(getattr(self, "admin_zaznam_rows", []))
+            + list(getattr(self, "admin_odeslani_rows", []))
+            + list(getattr(self, "admin_predani_rows", []))
+        )
 
     def _refresh_admin_dates_from_oznameni(self):
         oznameni_date = self._admin_notification_date()
         if not oznameni_date:
             return
 
-        # Ohlášení: pouze dopočítat lhůty. Datum/čas/způsob ohlášení
-        # vyplňuje uživatel až po skutečném provedení (ne označovat jako odesláno).
-        for row in getattr(self, "admin_ohlaseni_rows", []):
-            if row.get("lhuta") is not None:
-                deadline = self._admin_default_deadline(row)
-                if deadline:
-                    self._set_date_widget(row["lhuta"], deadline)
+        # Splněná povinnost si nechá uloženou lhůtu. Přepočet je jen pro
+        # nesplněnou relevantní povinnost. Datum provedení se sem neplní.
+        for row in self._admin_deadline_rows():
+            self._refresh_one_admin_deadline(row)
 
-        for row in getattr(self, "admin_zaznam_rows", []):
-            if row.get("lhuta") is not None:
-                deadline = self._admin_default_deadline(row)
-                if deadline:
-                    self._set_date_widget(row["lhuta"], deadline)
-
-        for row in getattr(self, "admin_odeslani_rows", []):
-            if row.get("lhuta") is not None:
-                deadline = self._admin_default_deadline(row)
-                if deadline:
-                    self._set_date_widget(row["lhuta"], deadline)
-
-        for row in getattr(self, "admin_predani_rows", []):
-            if row.get("lhuta") is not None:
-                deadline = self._admin_default_deadline(row)
-                if deadline:
-                    self._set_date_widget(row["lhuta"], deadline)
+    def _refresh_one_admin_deadline(self, row):
+        widget = row.get("lhuta")
+        if widget is None:
+            return
+        state = self._admin_row_state_dict(row)
+        if row_is_done(state):
+            return
+        if not is_obligation_relevant(
+            self.accident,
+            row.get("key") or "",
+            saved_data=self._zajisteni_saved_data,
+        ):
+            return
+        deadline = self._admin_default_deadline(row)
+        if deadline:
+            self._set_date_widget(widget, deadline)
 
     def _init_ohlasovaci_povinnosti_widgets(self):
         from core.widgets.thp_worker_selector import ThpWorkerSelector
@@ -3288,6 +3361,7 @@ class SetreniDialog(QDialog):
 
         if (
             key == OBLIGATION_CSSZ_USSZ_NEMOCENSKE
+            or key == OBLIGATION_OZNAMENI_ZAMESTNAVATELI_POSTIZENEHO
             or key in POST_DPN_OBLIGATION_KEYS
             or key in ZAKONNA_POJISTOVNA_KEYS
         ):
@@ -3298,7 +3372,7 @@ class SetreniDialog(QDialog):
         if row.get("lhuta") is not None:
             if data.get("lhuta"):
                 self._set_date_widget(row["lhuta"], data.get("lhuta"))
-            else:
+            elif not row_is_done(data):
                 default_lhuta = self._admin_default_deadline(row)
                 if default_lhuta:
                     self._set_date_widget(row["lhuta"], default_lhuta)
@@ -3455,6 +3529,9 @@ class SetreniDialog(QDialog):
             group = row.get("_group")
             scroll = getattr(self, "_ohlaseni_scroll", None)
             if group is not None and scroll is not None:
+                section = group.parentWidget()
+                if section is not None:
+                    scroll.ensureWidgetVisible(section)
                 scroll.ensureWidgetVisible(group)
             return
 

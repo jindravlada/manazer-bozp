@@ -13,8 +13,13 @@ from moduly.kniha_urazu.sluzby.accident_dpn_responsibility import (
 )
 from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
     apply_dpn_record_update_to_saved_data,
+    dpn_calendar_days,
     has_pn,
+    is_dpn_end_before_start,
+    is_dpn_end_in_future,
+    is_dpn_kind_mismatch,
     is_dpn_over_3_kind,
+    is_dpn_start_before_accident,
     is_dpn_up_to_3_kind,
     is_fatal_accident,
     is_serious_accident,
@@ -105,6 +110,7 @@ class AccidentService:
         saved.number = self._make_number(saved.id, saved.year)
         saved = self.repository.update(saved)
         self._create_verify_kind_task(saved)
+        self._sync_verify_kind_task(saved)
         self._stamp_combined_record_duty_generation(saved)
         self._sync_dpn_investigation_json(
             saved,
@@ -126,12 +132,16 @@ class AccidentService:
         self._enrich_workplace(data)
         self._sync_legacy_fields(data)
 
+        previous_dpn_do = accident.dpn_do
         for key, value in data.items():
             if hasattr(accident, key):
                 setattr(accident, key, value)
 
         saved = self.repository.update(accident)
-        self._resolve_verify_kind_task_if_needed(saved)
+        self._sync_verify_kind_task(
+            saved,
+            dpn_end_changed=saved.dpn_do != previous_dpn_do,
+        )
         self._sync_dpn_investigation_json(
             saved,
             dpn_record_update,
@@ -261,6 +271,66 @@ class AccidentService:
             return True
         return False
 
+    def confirmed_short_closed_dpn(
+        self,
+        accident: Accident,
+        *,
+        today: date | None = None,
+    ) -> bool:
+        """Ukončená DPN trvá 1–3 kalendářní dny a druh úrazu tomu odpovídá.
+
+        Neplatný interval, budoucí konec, chybějící datum nebo jiný druh
+        úkol nedokončí. Druh úrazu se tu nemění.
+        """
+        if accident is None:
+            return False
+        if self.should_resolve_verify_kind_task(accident):
+            return False
+        druh = getattr(accident, "druh_urazu", "") or ""
+        if not is_dpn_up_to_3_kind(druh):
+            return False
+        dpn_od = getattr(accident, "dpn_od", None)
+        dpn_do = getattr(accident, "dpn_do", None)
+        if dpn_od is None or dpn_do is None:
+            return False
+        if is_dpn_end_before_start(dpn_od, dpn_do):
+            return False
+        if is_dpn_end_in_future(dpn_do, today=today):
+            return False
+        if is_dpn_start_before_accident(dpn_od, getattr(accident, "accident_date", None)):
+            return False
+        days = dpn_calendar_days(dpn_od, dpn_do)
+        if days is None or days < 1 or days > 3:
+            return False
+        if is_dpn_kind_mismatch(druh, days):
+            return False
+        return True
+
+    def complete_active_verify_tasks_for_confirmed_short_dpn(self) -> int:
+        """Dokončí aktivní úkoly ověření druhu, kde krátká DPN už prokazatelně skončila.
+
+        Dokončené a zrušené úkoly nechá být. Druh úrazu, data DPN ani
+        uzavření případu nemění. Opakované spuštění už nic nezapíše.
+        """
+        from moduly.ukoly.sluzby.task_service import task_service
+
+        updated = 0
+        for task in task_service.get_all_tasks():
+            if task.completed or task.canceled:
+                continue
+            if (task.source_module or "") != ENTITY_ACCIDENT:
+                continue
+            if not is_verify_accident_kind_task_title(task.title or ""):
+                continue
+            if task.source_record_id is None:
+                continue
+            accident = self.get_by_id(task.source_record_id)
+            if accident is None or not self.confirmed_short_closed_dpn(accident):
+                continue
+            task_service.mark_completed(task.id)
+            updated += 1
+        return updated
+
     def _create_verify_kind_task(self, accident: Accident) -> None:
         if not self.should_create_verify_kind_task(accident):
             return
@@ -282,28 +352,77 @@ class AccidentService:
             requires_verification=False,
         )
 
-    def _resolve_verify_kind_task_if_needed(self, accident: Accident) -> None:
-        if not self.should_resolve_verify_kind_task(accident):
-            return
+    def _sync_verify_kind_task(
+        self,
+        accident: Accident,
+        *,
+        dpn_end_changed: bool = False,
+    ) -> None:
+        """Dokončí nebo znovu otevře stejný úkol podle druhu a délky DPN.
 
+        Změna druhu na delší, závažný nebo smrtelný úkol dokončí.
+        Platně ukončená DPN do tří dnů se shodným druhem také.
+        Oprava nebo smazání konce DPN, po které ověření znovu dává smysl,
+        aktivuje původní úkol. Nový se nezakládá.
+        """
+        if accident is None or getattr(accident, "id", None) is None:
+            return
+        if self.should_resolve_verify_kind_task(accident) or self.confirmed_short_closed_dpn(
+            accident
+        ):
+            self._complete_open_verify_kind_task(accident.id)
+            return
+        if not dpn_end_changed:
+            return
+        if not is_dpn_up_to_3_kind(getattr(accident, "druh_urazu", "") or ""):
+            return
+        self._reopen_completed_verify_kind_task(accident.id)
+
+    def _complete_open_verify_kind_task(self, accident_id: int) -> None:
         from moduly.ukoly.sluzby.task_service import task_service
 
-        open_task = self._find_open_verify_kind_task(accident.id)
+        open_task = self._find_open_verify_kind_task(accident_id)
         if open_task is None:
             return
         task_service.mark_completed(open_task.id)
 
-    def _find_open_verify_kind_task(self, accident_id: int):
+    def _reopen_completed_verify_kind_task(self, accident_id: int) -> None:
         from moduly.ukoly.sluzby.task_service import task_service
 
-        for task in task_service.repository.list_by_source(
-            source_module=ENTITY_ACCIDENT,
-            source_record_id=accident_id,
-        ):
+        if self._find_open_verify_kind_task(accident_id) is not None:
+            return
+        completed = self._find_completed_verify_kind_task(accident_id)
+        if completed is None:
+            return
+        task_service.reopen_task(completed.id)
+
+    def _find_completed_verify_kind_task(self, accident_id: int):
+        completed = [
+            task
+            for task in self._verify_kind_tasks(accident_id)
+            if task.completed and not task.canceled
+        ]
+        if not completed:
+            return None
+        return min(completed, key=lambda task: task.id or 0)
+
+    def _verify_kind_tasks(self, accident_id: int):
+        from moduly.ukoly.sluzby.task_service import task_service
+
+        return [
+            task
+            for task in task_service.repository.list_by_source(
+                source_module=ENTITY_ACCIDENT,
+                source_record_id=accident_id,
+            )
+            if is_verify_accident_kind_task_title(task.title)
+        ]
+
+    def _find_open_verify_kind_task(self, accident_id: int):
+        for task in self._verify_kind_tasks(accident_id):
             if task.completed or task.canceled:
                 continue
-            if is_verify_accident_kind_task_title(task.title):
-                return task
+            return task
         return None
 
     def _sync_legacy_fields(self, data: dict) -> None:

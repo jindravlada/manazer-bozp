@@ -10,7 +10,14 @@ _ZOU_TOOLTIP = (
 )
 _OP_TOOLTIP = (
     "Opatření:\n"
-    "🟥 počet úrazů, u kterých existuje alespoň jedno neukončené opatření"
+    "🟥 počet neukončených nápravných opatření\n"
+    "pracovních úrazů.\n"
+    "Patří sem opatření evidované přímo u úrazu\n"
+    "i opatření ze zjištění jeho vyšetřování.\n"
+    "Opatření splněné a čekající na kontrolu\n"
+    "účinnosti se počítá.\n"
+    "Dokončené, zrušené a administrativní úkoly\n"
+    "se nepočítají."
 )
 _SETRENI_TOOLTIP = (
     "Šetření:\n"
