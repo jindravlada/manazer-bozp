@@ -157,6 +157,9 @@ class AnonymizovanyPracovniUraz:
 
     Datum vzniku a obě data DPN zůstávají v původní podobě pro pozdější
     výpočty. Základní klasifikace z nich nečte uživatelské nastavení.
+
+    ``znama_delka_dpn`` je délka bez časového intervalu. Sama o sobě
+    neříká, že platí k rozhodnému dni. To se označuje jen kladně.
     """
 
     datum_vzniku: date | None
@@ -166,6 +169,8 @@ class AnonymizovanyPracovniUraz:
     bez_pracovni_neschopnosti: bool | None = None
     celkovy_pocet_zranenych: int | None = None
     zdroj: str | None = None
+    znama_delka_dpn: int | None = None
+    znama_delka_dpn_plati_k_rozhodnemu_dni: bool | None = None
 
     def __post_init__(self) -> None:
         _volitelne_datum(self.datum_vzniku, "Datum vzniku")
@@ -181,3 +186,15 @@ class AnonymizovanyPracovniUraz:
             )
         if self.celkovy_pocet_zranenych is not None:
             _cele_nezaporne(self.celkovy_pocet_zranenych, "Celkový počet zraněných")
+        if self.znama_delka_dpn is not None:
+            _cele_nezaporne(self.znama_delka_dpn, "Známá délka DPN")
+        if self.znama_delka_dpn_plati_k_rozhodnemu_dni not in (None, True):
+            raise ValueError(
+                "Použitelnost známé délky DPN k rozhodnému dni lze označit jen kladně. "
+                "Chybějící údaj se předává jako None."
+            )
+        if (
+            self.znama_delka_dpn_plati_k_rozhodnemu_dni is True
+            and self.znama_delka_dpn is None
+        ):
+            raise ValueError("Použitelnost známé délky DPN vyžaduje samotnou délku.")
