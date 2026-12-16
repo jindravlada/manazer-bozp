@@ -131,6 +131,7 @@ class AccidentService:
         dpn_employer_responsibility = data.pop("dpn_employer_responsibility", None)
         self._enrich_workplace(data)
         self._sync_legacy_fields(data)
+        self._overit_zmenu_obdobi(accident, data)
 
         previous_dpn_do = accident.dpn_do
         for key, value in data.items():
@@ -150,6 +151,33 @@ class AccidentService:
         )
         self._sync_reporting_tasks(saved)
         return saved
+
+    def _overit_zmenu_obdobi(self, accident: Accident, data: dict) -> None:
+        """Odmítne výsledný stav, který by rozbil uložená období. Nic nezapisuje."""
+        from moduly.kniha_urazu.sluzby.accident_episode_service import (
+            SLOUPCE_VAZBY_OBDOBI,
+            accident_episode_service,
+        )
+
+        if not any(
+            name in data and data[name] != getattr(accident, name)
+            for name in SLOUPCE_VAZBY_OBDOBI
+        ):
+            return
+        navrh = {
+            name: data[name] if name in data else getattr(accident, name)
+            for name in SLOUPCE_VAZBY_OBDOBI
+        }
+        accident_episode_service.overit_navrzene_udaje_urazu(
+            Accident(
+                id=accident.id,
+                year=accident.year,
+                number=accident.number or "",
+                accident_date=navrh["accident_date"],
+                dpn_od=navrh["dpn_od"],
+                dpn_do=navrh["dpn_do"],
+            )
+        )
 
     def _sync_reporting_tasks(self, accident: Accident) -> None:
         from moduly.kniha_urazu.sluzby.accident_reporting_task_service import (

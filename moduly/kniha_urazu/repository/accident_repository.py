@@ -22,7 +22,21 @@ class AccidentRepository:
             return accident
 
     def update(self, accident: Accident) -> Accident:
+        from moduly.kniha_urazu.sluzby.accident_episode_service import (
+            SLOUPCE_VAZBY_OBDOBI,
+            accident_episode_service,
+        )
+
         with get_session() as session:
+            stored = session.get(Accident, accident.id) if accident.id is not None else None
+            if stored is not None and any(
+                getattr(stored, name) != getattr(accident, name)
+                for name in SLOUPCE_VAZBY_OBDOBI
+            ):
+                accident_episode_service.overit_navrzene_udaje_urazu(
+                    accident,
+                    session=session,
+                )
             accident = session.merge(accident)
             session.commit()
             session.refresh(accident)

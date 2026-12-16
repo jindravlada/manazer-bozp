@@ -11,8 +11,8 @@ Pozdější známé ukončení je k rozhodnému dni ještě probíhající. Zah�
 až po rozhodném dni k němu nemá žádný den.
 
 Hospitalizace je podmnožinou DPN. Její dny se k délce DPN nepřičítají.
-Změna sloupců prvotní DPN jde stále přes uložení úrazu a tento servis ji
-zatím nehlídá.
+Uložení úrazu před změnou prvotní DPN nebo data úrazu volá
+``overit_navrzene_udaje_urazu``. Ta použije stejná pravidla a nic nezapisuje.
 """
 
 from __future__ import annotations
@@ -58,6 +58,10 @@ CHYBA_HOSPITALIZACE_PREKRYV = "Období hospitalizace se nesmějí překrývat."
 CHYBA_DPN_PRED_URAZEM = (
     "Zahájení opakované DPN nesmí předcházet datu pracovního úrazu."
 )
+CHYBA_PRVOTNI_PRED_URAZEM = (
+    "Zahájení prvotní DPN nesmí předcházet datu pracovního úrazu."
+)
+SLOUPCE_VAZBY_OBDOBI = ("dpn_od", "dpn_do", "accident_date")
 CHYBA_DPN_PRED_PRVOTNI = "Opakovaná DPN nesmí časově předcházet prvotní DPN."
 CHYBA_HOSPITALIZACE_STAV = (
     "Při evidované hospitalizaci nelze stav změnit na Ne nebo Nezjištěno."
@@ -517,6 +521,21 @@ def _hospitalizace_je_uvnitr(
     return False
 
 
+def _zahajeni_pred_urazem(zahajeni: date, accident: Accident) -> bool:
+    return accident.accident_date is not None and zahajeni < accident.accident_date
+
+
+def _probiha(
+    zahajeni: date,
+    ukonceni: date | None,
+    rozhodny: date | None,
+) -> bool:
+    """Bez rozhodného dne je probíhající jen období, které nemá uložené ukončení."""
+    if rozhodny is None:
+        return ukonceni is None
+    return _je_probihajici(zahajeni, ukonceni, rozhodny)
+
+
 def _overit_chronologii_opakovane(
     accident: Accident,
     intervaly: list[_Interval],
@@ -534,7 +553,7 @@ def _overit_chronologii_opakovane(
             continue
         zahajeni = interval.zahajeni
         assert zahajeni is not None
-        if accident.accident_date is not None and zahajeni < accident.accident_date:
+        if _zahajeni_pred_urazem(zahajeni, accident):
             raise ObdobiChyba(CHYBA_DPN_PRED_URAZEM)
         if (
             prvotni is not None
@@ -548,20 +567,20 @@ def _overit_jednu_hospitalizaci_vuci_dpn(
     accident: Accident,
     hospitalizace: _Interval,
     dpn_intervaly: list[_Interval],
-    rozhodny: date,
+    rozhodny: date | None,
 ) -> None:
     zahajeni = hospitalizace.zahajeni
     if zahajeni is None:
         raise ObdobiChyba(CHYBA_BEZ_ZAHAJENI)
-    if accident.accident_date is not None and zahajeni < accident.accident_date:
+    if _zahajeni_pred_urazem(zahajeni, accident):
         raise ObdobiChyba(CHYBA_HOSPITALIZACE_PRED_URAZEM)
     platne, _neplatna = _rozdelit(dpn_intervaly)
     dpn_probiha = any(
         interval.zahajeni is not None
-        and _je_probihajici(interval.zahajeni, interval.ukonceni, rozhodny)
+        and _probiha(interval.zahajeni, interval.ukonceni, rozhodny)
         for interval in platne
     )
-    if _je_probihajici(zahajeni, hospitalizace.ukonceni, rozhodny) and not dpn_probiha:
+    if _probiha(zahajeni, hospitalizace.ukonceni, rozhodny) and not dpn_probiha:
         raise ObdobiChyba(CHYBA_HOSPITALIZACE_BEZ_DPN)
     if not _hospitalizace_je_uvnitr(
         zahajeni,
@@ -575,7 +594,7 @@ def _overit_hospitalizace_vuci_dpn(
     accident: Accident,
     hospitalizace: list[_Interval],
     dpn_intervaly: list[_Interval],
-    rozhodny: date,
+    rozhodny: date | None,
     *,
     zmena_dpn: bool,
 ) -> None:
@@ -589,8 +608,8 @@ def _overit_hospitalizace_vuci_dpn(
                 dpn_intervaly,
                 rozhodny,
             )
-        except ObdobiChyba:
-            if zmena_dpn:
+        except ObdobiChyba as chyba:
+            if zmena_dpn and str(chyba) != CHYBA_HOSPITALIZACE_PRED_URAZEM:
                 raise ObdobiChyba(CHYBA_DPN_HOSPITALIZACE) from None
             raise
 
@@ -665,8 +684,63 @@ def _hospitalizace_perioda(
     return period
 
 
+def _overit_prvotni_vuci_urazu(
+    accident: Accident,
+    prvotni: _Interval | None,
+) -> None:
+    if prvotni is None or not prvotni.platny or prvotni.zahajeni is None:
+        return
+    if _zahajeni_pred_urazem(prvotni.zahajeni, accident):
+        raise ObdobiChyba(CHYBA_PRVOTNI_PRED_URAZEM)
+
+
+def _overit_navrzene_udaje(session, accident: Accident) -> None:
+    """Ověří navržené sloupce proti uloženým obdobím. Do databáze nezapisuje."""
+    if accident.id is None:
+        return
+    opakovane = list(
+        session.scalars(
+            select(AccidentDpnPeriod)
+            .where(AccidentDpnPeriod.accident_id == accident.id)
+            .order_by(AccidentDpnPeriod.poradi, AccidentDpnPeriod.id)
+        ).all()
+    )
+    hospitalizace = _nacti_hospitalizace(session, accident.id)
+    if not opakovane and not hospitalizace:
+        return
+    intervaly: list[_Interval] = []
+    prvotni = _prvotni_interval(accident)
+    if prvotni is not None:
+        intervaly.append(prvotni)
+    intervaly.extend(_interval_dpn(row) for row in opakovane)
+    if opakovane and prvotni is None:
+        raise ObdobiChyba(CHYBA_DPN_BEZ_PRVOTNI)
+    if intervaly:
+        _overit_soubor_dpn(intervaly, accident)
+    _overit_prvotni_vuci_urazu(accident, prvotni)
+    _overit_hospitalizace_vuci_dpn(
+        accident,
+        [_interval_hospitalizace(row) for row in hospitalizace],
+        intervaly,
+        None,
+        zmena_dpn=True,
+    )
+
+
 class AccidentEpisodeService:
     """Čtení a zápis období DPN a hospitalizací jednoho úrazu."""
+
+    def overit_navrzene_udaje_urazu(self, accident: Accident, session=None) -> None:
+        """Ověří výsledné sloupce prvotní DPN a data úrazu. Nic neukládá.
+
+        Úraz bez opakované DPN a bez hospitalizace ponechá beze změny pravidel,
+        která platila před evidencí období.
+        """
+        if session is not None:
+            _overit_navrzene_udaje(session, accident)
+            return
+        with _transaction() as owned:
+            _overit_navrzene_udaje(owned, accident)
 
     def nacist_dpn(self, accident_id: int, *, rozhodny_den: date) -> PrehledDpn:
         rozhodny = _rozhodny_den(rozhodny_den)

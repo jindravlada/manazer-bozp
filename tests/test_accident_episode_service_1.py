@@ -11,7 +11,7 @@ import shutil
 import sqlite3
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -27,6 +27,7 @@ from moduly.kniha_urazu.sluzby.accident_episode_service import (
     CHYBA_DPN_POSLEDNI,
     CHYBA_DPN_PRED_PRVOTNI,
     CHYBA_DPN_PRED_URAZEM,
+    CHYBA_PRVOTNI_PRED_URAZEM,
     CHYBA_DPN_PREDCHOZI_NEUKONCENA,
     CHYBA_DPN_PREKRYV,
     CHYBA_EVIDENCE,
@@ -684,6 +685,286 @@ class AccidentEpisodeServiceTest(unittest.TestCase):
         self.assertEqual(hospitalizace.obdobi[0].delka, 6)
         self.assertEqual(dpn_po.celkova_delka_k_rozhodnemu_dni, 14)
 
+    def test_platna_zmena_prvotni_dpn(self) -> None:
+        accident_id = self._accident(
+            accident_date=date(2026, 1, 1),
+            dpn_od=date(2026, 1, 1),
+            dpn_do=date(2026, 1, 31),
+        )
+        rozhodny = date(2026, 3, 31)
+        self.service.pridat_opakovane_dpn(
+            accident_id,
+            date(2026, 2, 10),
+            date(2026, 2, 12),
+            rozhodny_den=rozhodny,
+        )
+        self.service.pridat_hospitalizaci(
+            accident_id,
+            date(2026, 1, 18),
+            date(2026, 1, 23),
+            rozhodny_den=rozhodny,
+        )
+        from moduly.kniha_urazu.sluzby.accident_service import accident_service
+
+        saved = accident_service.update_accident(
+            accident_id,
+            dpn_do=date(2026, 1, 25),
+        )
+        self.assertEqual(saved.dpn_od, date(2026, 1, 1))
+        self.assertEqual(saved.dpn_do, date(2026, 1, 25))
+        self.assertEqual(self._pocet("accident_dpn_periods"), 1)
+        self.assertEqual(self._pocet("accident_hospitalizations"), 1)
+        self.assertEqual(
+            self.service.nacist_dpn(accident_id, rozhodny_den=rozhodny)
+            .celkova_delka_k_rozhodnemu_dni,
+            25 + 3,
+        )
+
+    def test_prodlouzeni_prvotni_dpn_do_opakovane_se_odmitne(self) -> None:
+        accident_id = self._obdobi_pro_zmenu()
+        from moduly.kniha_urazu.sluzby.accident_service import accident_service
+
+        with self.assertRaises(ObdobiChyba) as chyba:
+            accident_service.update_accident(accident_id, dpn_do=date(2026, 1, 22))
+        self.assertEqual(str(chyba.exception), CHYBA_DPN_PREKRYV)
+        self.assertEqual(self._udaje_urazu(accident_id)[1:], ("2026-01-01", "2026-01-10"))
+
+    def test_posun_prvotni_dpn_za_opakovanou_se_odmitne(self) -> None:
+        accident_id = self._obdobi_pro_zmenu()
+        from moduly.kniha_urazu.sluzby.accident_service import accident_service
+
+        with self.assertRaises(ObdobiChyba) as chyba:
+            accident_service.update_accident(
+                accident_id,
+                dpn_od=date(2026, 1, 27),
+                dpn_do=date(2026, 1, 30),
+            )
+        self.assertEqual(str(chyba.exception), CHYBA_DPN_PRED_PRVOTNI)
+        self.assertEqual(
+            self._udaje_urazu(accident_id),
+            ("2026-01-01", "2026-01-01", "2026-01-10"),
+        )
+
+    def test_zkraceni_dpn_nesmi_odkryt_hospitalizaci(self) -> None:
+        accident_id = self._accident(
+            accident_date=date(2026, 1, 12),
+            dpn_od=date(2026, 1, 12),
+            dpn_do=date(2026, 1, 25),
+        )
+        self.service.pridat_hospitalizaci(
+            accident_id,
+            date(2026, 1, 18),
+            date(2026, 1, 23),
+            rozhodny_den=date(2026, 1, 31),
+        )
+        from moduly.kniha_urazu.sluzby.accident_service import accident_service
+
+        with self.assertRaises(ObdobiChyba) as chyba:
+            accident_service.update_accident(accident_id, dpn_do=date(2026, 1, 20))
+        self.assertEqual(str(chyba.exception), CHYBA_DPN_HOSPITALIZACE)
+        self.assertEqual(self._udaje_urazu(accident_id)[2], "2026-01-25")
+        self.assertEqual(self._pocet("accident_hospitalizations"), 1)
+
+    def test_uzavreni_dpn_pri_probihajici_hospitalizaci(self) -> None:
+        accident_id = self._accident(
+            accident_date=date(2026, 1, 1),
+            dpn_od=date(2026, 1, 1),
+            dpn_do=None,
+        )
+        self.service.pridat_hospitalizaci(
+            accident_id,
+            date(2026, 1, 2),
+            None,
+            rozhodny_den=date(2026, 1, 31),
+        )
+        from moduly.kniha_urazu.sluzby.accident_service import accident_service
+
+        with self.assertRaises(ObdobiChyba) as chyba:
+            accident_service.update_accident(accident_id, dpn_do=date(2026, 1, 20))
+        self.assertEqual(str(chyba.exception), CHYBA_DPN_HOSPITALIZACE)
+        self.assertIsNone(self._udaje_urazu(accident_id)[2])
+
+    def test_odstraneni_prvotni_dpn_pri_opakovane(self) -> None:
+        accident_id = self._obdobi_pro_zmenu()
+        from moduly.kniha_urazu.sluzby.accident_service import accident_service
+
+        with self.assertRaises(ObdobiChyba) as chyba:
+            accident_service.update_accident(accident_id, dpn_od=None, dpn_do=None)
+        self.assertEqual(str(chyba.exception), CHYBA_DPN_BEZ_PRVOTNI)
+        self.assertEqual(self._udaje_urazu(accident_id)[1], "2026-01-01")
+        self.assertEqual(self._pocet("accident_dpn_periods"), 1)
+
+    def test_otevreni_prvotni_dpn_pri_dalsi_dpn(self) -> None:
+        accident_id = self._obdobi_pro_zmenu()
+        from moduly.kniha_urazu.sluzby.accident_service import accident_service
+
+        with self.assertRaises(ObdobiChyba) as chyba:
+            accident_service.update_accident(accident_id, dpn_do=None)
+        self.assertEqual(str(chyba.exception), CHYBA_DPN_POSLEDNI)
+        self.assertEqual(self._udaje_urazu(accident_id)[2], "2026-01-10")
+
+    def test_zmena_data_urazu_vuci_obdobim(self) -> None:
+        accident_id = self._obdobi_pro_zmenu()
+        from moduly.kniha_urazu.sluzby.accident_service import accident_service
+
+        saved = accident_service.update_accident(
+            accident_id,
+            accident_date=date(2026, 1, 1),
+        )
+        self.assertEqual(saved.accident_date, date(2026, 1, 1))
+        posun = accident_service.update_accident(
+            accident_id,
+            accident_date=date(2025, 12, 20),
+        )
+        self.assertEqual(posun.accident_date, date(2025, 12, 20))
+        with self.assertRaises(ObdobiChyba) as prvotni:
+            accident_service.update_accident(
+                accident_id,
+                accident_date=date(2026, 1, 6),
+            )
+        self.assertEqual(str(prvotni.exception), CHYBA_PRVOTNI_PRED_URAZEM)
+        with self.assertRaises(ObdobiChyba) as opakovana:
+            accident_service.update_accident(
+                accident_id,
+                accident_date=date(2026, 1, 21),
+            )
+        self.assertEqual(str(opakovana.exception), CHYBA_DPN_PRED_URAZEM)
+        self.assertEqual(self._udaje_urazu(accident_id)[0], "2025-12-20")
+
+    def test_soucasna_zmena_data_urazu_a_prvotni_dpn(self) -> None:
+        accident_id = self._accident(
+            accident_date=date(2026, 1, 1),
+            dpn_od=date(2026, 1, 1),
+            dpn_do=date(2026, 1, 20),
+        )
+        rozhodny = date(2026, 3, 31)
+        self.service.pridat_opakovane_dpn(
+            accident_id,
+            date(2026, 1, 25),
+            date(2026, 1, 28),
+            rozhodny_den=rozhodny,
+        )
+        self.service.pridat_hospitalizaci(
+            accident_id,
+            date(2026, 1, 5),
+            date(2026, 1, 8),
+            rozhodny_den=rozhodny,
+        )
+        from moduly.kniha_urazu.sluzby.accident_service import accident_service
+
+        saved = accident_service.update_accident(
+            accident_id,
+            accident_date=date(2026, 1, 4),
+            dpn_od=date(2026, 1, 4),
+        )
+        self.assertEqual(saved.accident_date, date(2026, 1, 4))
+        self.assertEqual(saved.dpn_od, date(2026, 1, 4))
+        self.assertEqual(saved.dpn_do, date(2026, 1, 20))
+        with self.assertRaises(ObdobiChyba) as chyba:
+            accident_service.update_accident(
+                accident_id,
+                accident_date=date(2026, 1, 6),
+                dpn_od=date(2026, 1, 6),
+            )
+        self.assertEqual(str(chyba.exception), CHYBA_HOSPITALIZACE_PRED_URAZEM)
+        self.assertEqual(
+            self._udaje_urazu(accident_id),
+            ("2026-01-04", "2026-01-04", "2026-01-20"),
+        )
+        self.assertEqual(self._pocet("accident_hospitalizations"), 1)
+
+    def test_odmitnuty_zapis_zachova_navazne_udaje(self) -> None:
+        accident_id = self._obdobi_pro_zmenu()
+        self._evidence(accident_id, None, 1)
+        self._json_setreni(accident_id)
+        self._ukol(accident_id)
+        puvodni_json = self._json_setreni_text(accident_id)
+        from moduly.kniha_urazu.sluzby.accident_service import accident_service
+
+        with self.assertRaises(ObdobiChyba):
+            accident_service.update_accident(
+                accident_id,
+                dpn_do=date(2026, 1, 22),
+                jmeno_prijmeni="Změna se nesmí uložit",
+                dpn_record_update={"signed_record_done": True},
+            )
+        self.assertEqual(
+            self._udaje_urazu(accident_id),
+            ("2026-01-01", "2026-01-01", "2026-01-10"),
+        )
+        self.assertEqual(self._jmeno(accident_id), "Jan Novák")
+        self.assertEqual(self._pocet("accident_dpn_periods"), 1)
+        self.assertEqual(self._pocet("accident_dpn_record_updates"), 1)
+        self.assertEqual(self._pocet("accident_dpn_care_returns"), 1)
+        self.assertEqual(self._json_setreni_text(accident_id), puvodni_json)
+        self.assertEqual(self._pocet("tasks"), 1)
+        self.assertEqual(self._termin_ukolu(accident_id), "2026-02-01")
+
+    def test_zpetna_kompatibilita_urazu_bez_obdobi(self) -> None:
+        from moduly.kniha_urazu.sluzby.accident_service import accident_service
+
+        accident_id = self._accident(
+            accident_date=date(2026, 1, 10),
+            dpn_od=date(2026, 1, 1),
+            dpn_do=date(2026, 1, 5),
+        )
+        saved = accident_service.update_accident(
+            accident_id,
+            accident_date=date(2026, 3, 1),
+            dpn_od=date(2026, 2, 1),
+            dpn_do=None,
+        )
+        self.assertEqual(saved.accident_date, date(2026, 3, 1))
+        self.assertEqual(saved.dpn_od, date(2026, 2, 1))
+        self.assertIsNone(saved.dpn_do)
+        neplatny = accident_service.update_accident(
+            accident_id,
+            dpn_od=date(2026, 4, 10),
+            dpn_do=date(2026, 4, 1),
+        )
+        self.assertEqual(neplatny.dpn_do, date(2026, 4, 1))
+        prazdna = accident_service.update_accident(
+            accident_id,
+            dpn_od=None,
+            dpn_do=None,
+        )
+        self.assertIsNone(prazdna.dpn_od)
+        self.assertIsNone(prazdna.dpn_do)
+        vytvoreny = accident_service.create_accident(
+            jmeno_prijmeni="Eva Nováková",
+            year=2026,
+            accident_date=date(2026, 5, 1),
+            dpn_od=date(2026, 5, 2),
+            dpn_do=date(2026, 5, 4),
+        )
+        self.assertEqual(vytvoreny.dpn_od, date(2026, 5, 2))
+        self.assertEqual(vytvoreny.dpn_do, date(2026, 5, 4))
+
+    def test_jina_zmena_u_urazu_s_obdobimi_zustava_povolena(self) -> None:
+        accident_id = self._obdobi_pro_zmenu()
+        from moduly.kniha_urazu.sluzby.accident_service import accident_service
+
+        saved = accident_service.update_accident(
+            accident_id,
+            jmeno_prijmeni="Jiný Novák",
+            dpn_od=date(2026, 1, 1),
+            dpn_do=date(2026, 1, 10),
+            accident_date=date(2026, 1, 1),
+        )
+        self.assertEqual(saved.jmeno_prijmeni, "Jiný Novák")
+        self.assertEqual(self._pocet("accident_dpn_periods"), 1)
+
+    def test_primy_zapis_repository_neobejde_validaci(self) -> None:
+        accident_id = self._obdobi_pro_zmenu()
+        from moduly.kniha_urazu.sluzby.accident_service import accident_service
+
+        accident = accident_service.get_by_id(accident_id)
+        accident.dpn_do = date(2026, 1, 22)
+        with self.assertRaises(ObdobiChyba) as chyba:
+            accident_service.repository.update(accident)
+        self.assertEqual(str(chyba.exception), CHYBA_DPN_PREKRYV)
+        self.assertEqual(self._udaje_urazu(accident_id)[2], "2026-01-10")
+
     def test_neplatna_prvotni_dpn_nema_vypocitanou_delku(self) -> None:
         accident_id = self._accident(dpn_od=date(2026, 1, 10), dpn_do=date(2026, 1, 1))
         prehled = self.service.nacist_dpn(accident_id, rozhodny_den=date(2026, 1, 31))
@@ -762,6 +1043,67 @@ class AccidentEpisodeServiceTest(unittest.TestCase):
             ).fetchone()[0]
         finally:
             connection.close()
+
+    def _obdobi_pro_zmenu(self) -> int:
+        accident_id = self._accident(
+            accident_date=date(2026, 1, 1),
+            dpn_od=date(2026, 1, 1),
+            dpn_do=date(2026, 1, 10),
+        )
+        self.service.pridat_opakovane_dpn(
+            accident_id,
+            date(2026, 1, 20),
+            date(2026, 1, 25),
+            rozhodny_den=date(2026, 3, 31),
+        )
+        return accident_id
+
+    def _ukol(self, accident_id: int) -> None:
+        from moduly.ukoly.modely.task import Task
+
+        with self.session.transaction() as session:
+            session.add(
+                Task(
+                    title="Původní úkol",
+                    due_date=date(2026, 2, 1),
+                    source_module="kniha_urazu",
+                    source_record_id=accident_id,
+                    created_at=datetime(2026, 1, 2, 8, 0),
+                    updated_at=datetime(2026, 1, 2, 8, 0),
+                )
+            )
+
+    def _jmeno(self, accident_id: int) -> str:
+        connection = sqlite3.connect(str(self.database))
+        try:
+            return connection.execute(
+                "SELECT jmeno_prijmeni FROM accidents WHERE id = ?",
+                (accident_id,),
+            ).fetchone()[0]
+        finally:
+            connection.close()
+
+    def _udaje_urazu(self, accident_id: int) -> tuple[str | None, str | None, str | None]:
+        connection = sqlite3.connect(str(self.database))
+        try:
+            row = connection.execute(
+                "SELECT accident_date, dpn_od, dpn_do FROM accidents WHERE id = ?",
+                (accident_id,),
+            ).fetchone()
+        finally:
+            connection.close()
+        return row[0], row[1], row[2]
+
+    def _termin_ukolu(self, accident_id: int) -> str | None:
+        connection = sqlite3.connect(str(self.database))
+        try:
+            row = connection.execute(
+                "SELECT due_date FROM tasks WHERE source_record_id = ?",
+                (accident_id,),
+            ).fetchone()
+        finally:
+            connection.close()
+        return None if row is None else row[0]
 
     def _dpn_sloupce(self, accident_id: int) -> tuple[str | None, str | None]:
         connection = sqlite3.connect(str(self.database))
