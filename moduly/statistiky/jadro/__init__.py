@@ -40,6 +40,17 @@ from moduly.statistiky.jadro.vypocet import (
     klasifikovat_pracovni_uraz,
     spocitat_absolutni_ukazatele,
 )
+from moduly.statistiky.jadro.ltif import (
+    DUVOD_NULOVE_HODINY,
+    METODIKA_LTIFR_A,
+    METODIKA_LTIFR_B,
+    METODIKA_LTISR_A,
+    METODIKA_LTISR_B,
+    VYCHOZI_KOEFICIENT_LTIF,
+    UkazatelLtif,
+    UkazateleLtif,
+    spocitat_ltif,
+)
 from moduly.statistiky.jadro.dny_dpn import (
     DUVOD_CHYBEJICI_UDAJE_DPN,
     DUVOD_DELKA_BEZ_POTVRZENE_POUZITELNOSTI,
@@ -116,4 +127,13 @@ __all__ = [
     "VysledekPoctuDnu",
     "spocitat_dny_dpn",
     "spocitat_dny_od_posledniho_urazu",
+    "DUVOD_NULOVE_HODINY",
+    "METODIKA_LTIFR_A",
+    "METODIKA_LTIFR_B",
+    "METODIKA_LTISR_A",
+    "METODIKA_LTISR_B",
+    "VYCHOZI_KOEFICIENT_LTIF",
+    "UkazatelLtif",
+    "UkazateleLtif",
+    "spocitat_ltif",
 ]
