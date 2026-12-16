@@ -5,6 +5,15 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from core.database.base import Base
 
+STAV_HOSPITALIZACE_NEZJISTENO = "Nezjištěno"
+STAV_HOSPITALIZACE_NE = "Ne"
+STAV_HOSPITALIZACE_ANO = "Ano"
+STAVY_HOSPITALIZACE = (
+    STAV_HOSPITALIZACE_NEZJISTENO,
+    STAV_HOSPITALIZACE_NE,
+    STAV_HOSPITALIZACE_ANO,
+)
+
 
 class Accident(Base):
     """
@@ -70,6 +79,12 @@ class Accident(Base):
     cz_isco_nazev: Mapped[str] = mapped_column(String(250), default="")
     dpn_od: Mapped[date | None] = mapped_column(Date, nullable=True)
     dpn_do: Mapped[date | None] = mapped_column(Date, nullable=True)
+    stav_hospitalizace: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default=STAV_HOSPITALIZACE_NEZJISTENO,
+        server_default=STAV_HOSPITALIZACE_NEZJISTENO,
+    )
 
     # Úraz
     druh_urazu: Mapped[str] = mapped_column(String(80), default="")

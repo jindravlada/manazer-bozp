@@ -101,6 +101,14 @@ def initialize_database() -> None:
     )
     from moduly.nastaveni.modely.exposed_group import ExposedGroup  # noqa: F401
     from moduly.kniha_urazu.modely.accident import Accident  # noqa: F401
+    from moduly.kniha_urazu.modely.accident_dpn_evidence import (  # noqa: F401
+        AccidentDpnCareReturn,
+        AccidentDpnRecordUpdate,
+    )
+    from moduly.kniha_urazu.modely.accident_dpn_period import AccidentDpnPeriod  # noqa: F401
+    from moduly.kniha_urazu.modely.accident_hospitalization import (  # noqa: F401
+        AccidentHospitalization,
+    )
     from moduly.kniha_urazu.modely.investigation import AccidentInvestigation  # noqa: F401
     from moduly.vysetrovani_mu.modely.mu_investigation import MuInvestigation  # noqa: F401
     from moduly.proverky.modely.bozp_annual_report import BozpAnnualReport  # noqa: F401
@@ -914,9 +922,211 @@ def _ensure_accident_columns() -> None:
     for column_name, column_sql in additions.items():
         if column_name not in columns:
             _add_column("accidents", column_sql)
+    _ensure_hospitalization_status_column()
     from moduly.kniha_urazu.modely.accident import Accident
 
     _ensure_mapped_columns(Accident)
+    _ensure_accident_episode_guards()
+
+
+def _ensure_hospitalization_status_column() -> None:
+    """Doplní stav hospitalizace. Existující úrazy dostanou Nezjištěno.
+
+    Vyplněná DPN ani ostatní sloupce se nemění. Opakované spuštění
+    přepisuje jen prázdnou hodnotu.
+    """
+    if not _table_exists("accidents"):
+        return
+    from moduly.kniha_urazu.modely.accident import STAV_HOSPITALIZACE_NEZJISTENO
+
+    if "stav_hospitalizace" not in _table_columns("accidents"):
+        _add_column(
+            "accidents",
+            "stav_hospitalizace VARCHAR(20) NOT NULL "
+            f"DEFAULT '{STAV_HOSPITALIZACE_NEZJISTENO}'",
+        )
+    with _db_engine().connect() as connection:
+        connection.execute(
+            text(
+                "UPDATE accidents SET stav_hospitalizace = :default_status "
+                "WHERE stav_hospitalizace IS NULL OR stav_hospitalizace = ''"
+            ),
+            {"default_status": STAV_HOSPITALIZACE_NEZJISTENO},
+        )
+        connection.commit()
+
+
+def _episode_guard_trigger(
+    name: str,
+    event: str,
+    table: str,
+    condition: str,
+    message: str,
+) -> str:
+    """BEFORE spouštěč. Zpráva nesmí obsahovat apostrof, RAISE ji vkládá doslovně."""
+    return f"""
+        CREATE TRIGGER IF NOT EXISTS {name}
+        BEFORE {event} ON {table}
+        FOR EACH ROW
+        WHEN {condition}
+        BEGIN
+            SELECT RAISE(ABORT, '{message}');
+        END
+    """
+
+
+def _episode_integrity_triggers() -> tuple[str, ...]:
+    """Vazby nových tabulek. Platí při vložení i změně a cizí klíče nezapínají.
+
+    Prázdné ``period_id`` je prvotní DPN ve sloupcích úrazu. Vyplněné musí
+    mířit na období téhož úrazu. Přesun období k jinému úrazu se odmítne,
+    dokud na ně vede aktualizace nebo péče.
+    """
+    accident_missing = (
+        "NOT EXISTS (SELECT 1 FROM accidents WHERE id = NEW.accident_id)"
+    )
+    period_missing = (
+        "NEW.period_id IS NOT NULL AND NOT EXISTS ("
+        "SELECT 1 FROM accident_dpn_periods WHERE id = NEW.period_id)"
+    )
+    period_foreign = (
+        "NEW.period_id IS NOT NULL AND EXISTS ("
+        "SELECT 1 FROM accident_dpn_periods WHERE id = NEW.period_id) "
+        "AND NOT EXISTS (SELECT 1 FROM accident_dpn_periods "
+        "WHERE id = NEW.period_id AND accident_id = NEW.accident_id)"
+    )
+    evidence_would_split = (
+        "EXISTS (SELECT 1 FROM accident_dpn_record_updates "
+        "WHERE period_id = OLD.id AND accident_id <> NEW.accident_id) "
+        "OR EXISTS (SELECT 1 FROM accident_dpn_care_returns "
+        "WHERE period_id = OLD.id AND accident_id <> NEW.accident_id)"
+    )
+    accident_rules = (
+        (
+            "accident_dpn_periods",
+            "Období DPN nelze přiřadit k neexistujícímu úrazu.",
+        ),
+        (
+            "accident_hospitalizations",
+            "Hospitalizaci nelze přiřadit k neexistujícímu úrazu.",
+        ),
+        (
+            "accident_dpn_record_updates",
+            "Aktualizaci záznamu nelze přiřadit k neexistujícímu úrazu.",
+        ),
+        (
+            "accident_dpn_care_returns",
+            "Evidenci péče nelze přiřadit k neexistujícímu úrazu.",
+        ),
+    )
+    evidence_rules = (
+        (
+            "accident_dpn_record_updates",
+            "Aktualizaci záznamu",
+        ),
+        (
+            "accident_dpn_care_returns",
+            "Evidenci péče",
+        ),
+    )
+    statements: list[str] = []
+    for table, message in accident_rules:
+        for event in ("INSERT", "UPDATE"):
+            statements.append(
+                _episode_guard_trigger(
+                    f"{table}_accident_{event.lower()}",
+                    event,
+                    table,
+                    accident_missing,
+                    message,
+                )
+            )
+    for table, label in evidence_rules:
+        for event in ("INSERT", "UPDATE"):
+            statements.append(
+                _episode_guard_trigger(
+                    f"{table}_missing_period_{event.lower()}",
+                    event,
+                    table,
+                    period_missing,
+                    f"{label} nelze přiřadit k neexistujícímu období DPN.",
+                )
+            )
+            statements.append(
+                _episode_guard_trigger(
+                    f"{table}_foreign_period_{event.lower()}",
+                    event,
+                    table,
+                    period_foreign,
+                    f"{label} nelze přiřadit k období DPN jiného úrazu.",
+                )
+            )
+    statements.append(
+        _episode_guard_trigger(
+            "accident_dpn_periods_foreign_evidence_update",
+            "UPDATE OF accident_id",
+            "accident_dpn_periods",
+            evidence_would_split,
+            "Období DPN nelze přesunout k jinému úrazu, "
+            "dokud k němu patří aktualizace nebo péče.",
+        )
+    )
+    return tuple(statements)
+
+
+def _ensure_accident_episode_guards() -> None:
+    """Spouštěče vazeb. Cizí klíče SQLite v provozu zapnuté nejsou."""
+    if not _table_exists("accidents"):
+        return
+    from moduly.kniha_urazu.modely.accident import STAVY_HOSPITALIZACE
+
+    allowed = ", ".join(f"'{value}'" for value in STAVY_HOSPITALIZACE)
+    guard = f"""
+        WHEN NEW.stav_hospitalizace IS NULL
+          OR NEW.stav_hospitalizace NOT IN ({allowed})
+        BEGIN
+            SELECT RAISE(ABORT, 'Neplatný stav hospitalizace.');
+        END
+    """
+    statements = (
+        f"""
+        CREATE TRIGGER IF NOT EXISTS accidents_stav_hospitalizace_insert
+        BEFORE INSERT ON accidents
+        FOR EACH ROW
+        {guard}
+        """,
+        f"""
+        CREATE TRIGGER IF NOT EXISTS accidents_stav_hospitalizace_update
+        BEFORE UPDATE ON accidents
+        FOR EACH ROW
+        {guard}
+        """,
+        """
+        CREATE TRIGGER IF NOT EXISTS accidents_delete_episodes
+        BEFORE DELETE ON accidents
+        FOR EACH ROW
+        BEGIN
+            DELETE FROM accident_dpn_record_updates WHERE accident_id = OLD.id;
+            DELETE FROM accident_dpn_care_returns WHERE accident_id = OLD.id;
+            DELETE FROM accident_dpn_periods WHERE accident_id = OLD.id;
+            DELETE FROM accident_hospitalizations WHERE accident_id = OLD.id;
+        END
+        """,
+        """
+        CREATE TRIGGER IF NOT EXISTS accident_dpn_periods_delete_evidence
+        BEFORE DELETE ON accident_dpn_periods
+        FOR EACH ROW
+        BEGIN
+            DELETE FROM accident_dpn_record_updates WHERE period_id = OLD.id;
+            DELETE FROM accident_dpn_care_returns WHERE period_id = OLD.id;
+        END
+        """,
+        *_episode_integrity_triggers(),
+    )
+    with _db_engine().connect() as connection:
+        for statement in statements:
+            connection.execute(text(statement))
+        connection.commit()
 
 
 def _ensure_investigation_columns() -> None:

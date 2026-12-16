@@ -30,6 +30,10 @@ RELEASE_431_UPDATE_BACKUP_STATE_KEY = "release_4_3_1_update_backup"
 _HISTORICAL_USER_TABLES = (
     "accidents",
     "accident_investigations",
+    "accident_dpn_periods",
+    "accident_hospitalizations",
+    "accident_dpn_record_updates",
+    "accident_dpn_care_returns",
     "tasks",
     "employers",
     "persons",
