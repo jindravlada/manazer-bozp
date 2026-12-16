@@ -181,7 +181,14 @@ class OpakovaneDpnUiTest(unittest.TestCase):
             )
             akce = uraz.dpn_akce_row.layout()
             self.assertEqual(akce.indexOf(tlacitko), 0)
-            self.assertIsNotNone(akce.itemAt(1).spacerItem())
+            self.assertGreater(akce.indexOf(uraz.stav_hospitalizace), 0)
+            self.assertEqual(uraz.stav_hospitalizace.currentText(), "Nezjištěno")
+            self.assertTrue(
+                any(
+                    akce.itemAt(index).spacerItem() is not None
+                    for index in range(akce.count())
+                )
+            )
             self.assertIn("Délka prvotní DPN", uraz.dpn_duration_label.text())
             self.assertNotIn("Pracovní neschopnost celkem", uraz.dpn_duration_label.text())
             self.assertFalse(uraz.dpn_celkem_label.isVisible())

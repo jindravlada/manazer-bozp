@@ -399,11 +399,26 @@ class TabOpakovaneDpn(QWidget):
                 dpn_od=self._dpn_od(),
                 dpn_do=self._dpn_do(),
                 opakovane=kandidat,
+                hospitalizace=self._navrh_hospitalizace(),
+                stav_hospitalizace=self._stav_hospitalizace(),
             )
         except ObdobiChyba as chyba:
             QMessageBox.warning(self, "Opakovaná DPN", str(chyba))
             return False
         return True
+
+    def _navrh_hospitalizace(self):
+        tab = getattr(self.window(), "tab_hospitalizace", None)
+        if tab is None:
+            return None
+        return tab.export_navrhu()
+
+    def _stav_hospitalizace(self) -> str | None:
+        tab = getattr(self.window(), "tab_uraz_widget", None)
+        combo = getattr(tab, "stav_hospitalizace", None)
+        if combo is None:
+            return None
+        return combo.currentText()
 
     def _accident_date(self) -> date | None:
         dialog = self.window()

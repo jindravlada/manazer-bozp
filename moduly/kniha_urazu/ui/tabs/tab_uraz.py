@@ -2,6 +2,7 @@ from datetime import date
 
 from PySide6.QtWidgets import (
     QButtonGroup,
+    QComboBox,
     QFormLayout,
     QHBoxLayout,
     QLabel,
@@ -19,6 +20,10 @@ from core.widgets.code_selector import CodeSelector
 from core.widgets.date_edit import DateEdit
 from core.widgets.multi_code_selector import MultiCodeSelector
 from core.widgets.nullable_date_edit import NullableDateEdit
+from moduly.kniha_urazu.modely.accident import (
+    STAV_HOSPITALIZACE_NEZJISTENO,
+    STAVY_HOSPITALIZACE,
+)
 from moduly.kniha_urazu.services.ciselnik_service import kniha_urazu_ciselnik_service
 from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
     ACCIDENT_DATE_DELAY_WARNING,
@@ -91,6 +96,12 @@ class TabUraz(QWidget):
         celkem_font.setBold(True)
         self.dpn_celkem_label.setFont(celkem_font)
         self.dpn_celkem_label.setVisible(False)
+        self.hospitalizace_celkem_label = QLabel()
+        self.hospitalizace_celkem_label.setObjectName("InfoText")
+        hospitalizace_font = self.hospitalizace_celkem_label.font()
+        hospitalizace_font.setBold(True)
+        self.hospitalizace_celkem_label.setFont(hospitalizace_font)
+        self.hospitalizace_celkem_label.setVisible(False)
 
         self.druh_urazu_info_label = QLabel()
         self.druh_urazu_info_label.setObjectName("InfoText")
@@ -170,14 +181,25 @@ class TabUraz(QWidget):
         duration_layout.setSpacing(24)
         duration_layout.addWidget(self.dpn_duration_label)
         duration_layout.addWidget(self.dpn_celkem_label)
+        duration_layout.addWidget(self.hospitalizace_celkem_label)
         duration_layout.addStretch()
 
         self.dpn_akce_row = QWidget()
         akce_layout = QHBoxLayout(self.dpn_akce_row)
         akce_layout.setContentsMargins(0, 0, 0, 0)
         akce_layout.setSpacing(8)
+        self.stav_hospitalizace = QComboBox()
+        for stav in STAVY_HOSPITALIZACE:
+            self.stav_hospitalizace.addItem(stav)
+        self.stav_hospitalizace.setCurrentText(STAV_HOSPITALIZACE_NEZJISTENO)
+        self.stav_hospitalizace.setSizePolicy(
+            QSizePolicy.Policy.Fixed,
+            QSizePolicy.Policy.Fixed,
+        )
         akce_layout.addWidget(self.pridat_dalsi_dpn_button)
-        # Vpravo zůstává místo pro budoucí ovládání hospitalizace.
+        akce_layout.addSpacing(16)
+        akce_layout.addWidget(QLabel("Hospitalizace:"))
+        akce_layout.addWidget(self.stav_hospitalizace)
         akce_layout.addStretch(1)
 
         form.addRow(self.dpn_range_row)
@@ -263,6 +285,17 @@ class TabUraz(QWidget):
             return
         self.dpn_celkem_label.setText(f"DPN celkem: {_text_dnu(dnu)}")
         self.dpn_celkem_label.setVisible(True)
+
+    def nastav_hospitalizaci_celkem(self, *, zobrazit: bool, dnu: int | None) -> None:
+        """Dny hospitalizace už jsou v délce DPN, proto se k ní nepřičítají."""
+        if not zobrazit:
+            self.hospitalizace_celkem_label.clear()
+            self.hospitalizace_celkem_label.setVisible(False)
+            return
+        self.hospitalizace_celkem_label.setText(
+            f"Z toho hospitalizace celkem: {_text_dnu(dnu)}"
+        )
+        self.hospitalizace_celkem_label.setVisible(True)
 
     def _refresh_dpn_duration(self) -> None:
         days = dpn_calendar_days(self.dpn_od.get_date(), self.dpn_do.get_date())
@@ -377,6 +410,8 @@ class TabUraz(QWidget):
             "misto_urazu": self.misto_urazu.toPlainText().strip(),
             "popis_urazoveho_deje": self.popis_urazoveho_deje.toPlainText().strip(),
             "druh_a_rozsah_zraneni": "",
+            "stav_hospitalizace": self.stav_hospitalizace.currentText()
+            or STAV_HOSPITALIZACE_NEZJISTENO,
         }
 
     def load_data(self, accident):
@@ -399,6 +434,11 @@ class TabUraz(QWidget):
         self.cinnost_pri_urazu.set_value(accident.cinnost_pri_urazu or "")
         self.misto_urazu.setPlainText(accident.misto_urazu or "")
         self.popis_urazoveho_deje.setPlainText(accident.popis_urazoveho_deje or "")
+        stav = getattr(accident, "stav_hospitalizace", "") or STAV_HOSPITALIZACE_NEZJISTENO
+        index = self.stav_hospitalizace.findText(stav)
+        self.stav_hospitalizace.blockSignals(True)
+        self.stav_hospitalizace.setCurrentIndex(0 if index < 0 else index)
+        self.stav_hospitalizace.blockSignals(False)
         self._refresh_dpn_duration()
         self.refresh_dpn_kind_warning(getattr(accident, "druh_urazu", "") or "")
         self.refresh_date_and_kind_hints()

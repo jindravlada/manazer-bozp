@@ -743,14 +743,29 @@ class NavrhOpakovaneDpn:
 
 
 @dataclass(frozen=True)
+class NavrhHospitalizace:
+    """Jedna hospitalizace v návrhu editoru.
+
+    ``period_id`` ponechává existující záznam. Nové období má ``None``.
+    ``odstranit`` označuje smazání až při uložení.
+    """
+
+    period_id: int | None
+    zahajeni: date | None
+    ukonceni: date | None
+    odstranit: bool = False
+
+
+@dataclass(frozen=True)
 class ZmenyObdobi:
     """Změny období v jedné transakci uložení úrazu.
 
-    Hospitalizace se v další etapě doplní dalším seznamem a zápisem
-    před commitem, bez druhé transakce.
+    ``None`` znamená, že se příslušná evidence v této transakci nemění.
+    Prázdný seznam je návrh bez období a uložené řádky odstraní.
     """
 
-    opakovane_dpn: tuple[NavrhOpakovaneDpn, ...] = ()
+    opakovane_dpn: tuple[NavrhOpakovaneDpn, ...] | None = None
+    hospitalizace: tuple[NavrhHospitalizace, ...] | None = None
 
 
 def _nosic_udaju(
@@ -758,8 +773,9 @@ def _nosic_udaju(
     accident_date: date | None,
     dpn_od: date | None,
     dpn_do: date | None,
+    stav_hospitalizace: str | None = None,
 ) -> Accident:
-    return Accident(
+    nosic = Accident(
         id=accident_id,
         year=2000,
         number="",
@@ -767,6 +783,9 @@ def _nosic_udaju(
         dpn_od=dpn_od,
         dpn_do=dpn_do,
     )
+    if stav_hospitalizace:
+        nosic.stav_hospitalizace = stav_hospitalizace
+    return nosic
 
 
 def _polozka_navrhu(polozka: NavrhOpakovaneDpn | dict) -> NavrhOpakovaneDpn:
@@ -842,54 +861,148 @@ def _intervaly_navrhu(
     return intervaly
 
 
+def _polozka_hospitalizace(polozka: NavrhHospitalizace | dict) -> NavrhHospitalizace:
+    if isinstance(polozka, NavrhHospitalizace):
+        return polozka
+    if not isinstance(polozka, dict):
+        raise ObdobiChyba(CHYBA_HOSPITALIZACE_NENALEZENA)
+    return NavrhHospitalizace(
+        period_id=polozka.get("period_id"),
+        zahajeni=polozka.get("zahajeni"),
+        ukonceni=polozka.get("ukonceni"),
+        odstranit=bool(polozka.get("odstranit")),
+    )
+
+
+def _normalizuj_navrh_hospitalizace(
+    hospitalizace: list[NavrhHospitalizace | dict],
+) -> list[NavrhHospitalizace]:
+    navrh: list[NavrhHospitalizace] = []
+    for polozka in hospitalizace:
+        zaznam = _polozka_hospitalizace(polozka)
+        zahajeni = _datum_obdobi(zaznam.zahajeni, zahajeni=True)
+        ukonceni = _datum_obdobi(zaznam.ukonceni, zahajeni=False)
+        if not zaznam.odstranit:
+            _overit_zadany_interval(zahajeni, ukonceni)
+        navrh.append(
+            NavrhHospitalizace(
+                period_id=zaznam.period_id,
+                zahajeni=zahajeni,
+                ukonceni=ukonceni,
+                odstranit=zaznam.odstranit,
+            )
+        )
+    return navrh
+
+
+def _intervaly_hospitalizace_navrhu(
+    navrh: list[NavrhHospitalizace],
+) -> list[_Interval]:
+    return [
+        _Interval(
+            "hospitalizace",
+            polozka.period_id,
+            None,
+            polozka.zahajeni,
+            polozka.ukonceni,
+        )
+        for polozka in navrh
+        if not polozka.odstranit
+    ]
+
+
+def _overit_stav_hospitalizace(stav: str | None, pocet_obdobi: int) -> None:
+    if stav is None:
+        return
+    if not stav:
+        stav = STAV_HOSPITALIZACE_NEZJISTENO
+    if stav not in STAVY_HOSPITALIZACE:
+        raise ObdobiChyba(CHYBA_STAV)
+    if pocet_obdobi and stav in (
+        STAV_HOSPITALIZACE_NE,
+        STAV_HOSPITALIZACE_NEZJISTENO,
+    ):
+        raise ObdobiChyba(CHYBA_HOSPITALIZACE_STAV)
+
+
 def _overit_navrh_v_session(
     session,
     accident: Accident,
-    navrh: list[NavrhOpakovaneDpn],
+    navrh: list[NavrhOpakovaneDpn] | None,
+    navrh_hospitalizace: list[NavrhHospitalizace] | None = None,
+    *,
+    zmena_dpn: bool = True,
 ) -> None:
     stored = _ulozene_dpn(session, accident.id)
-    stored_ids = {row.id for row in stored}
-    kept_ids = {
-        polozka.period_id
-        for polozka in navrh
-        if not polozka.odstranit and polozka.period_id is not None
-    }
-    for polozka in navrh:
-        if polozka.period_id is None:
-            continue
-        if polozka.period_id not in stored_ids:
-            raise ObdobiChyba(CHYBA_DPN_NENALEZENO)
-    potvrzene = {
-        polozka.period_id
-        for polozka in navrh
-        if polozka.odstranit
-        and polozka.potvrdit_odstraneni_evidence
-        and polozka.period_id is not None
-    }
-    for row in stored:
-        if row.id in kept_ids:
-            continue
-        if _ma_evidenci(session, row.id) and row.id not in potvrzene:
-            raise ObdobiChyba(CHYBA_EVIDENCE)
-    hospitalizace = (
-        _nacti_hospitalizace(session, accident.id) if accident.id is not None else []
-    )
-    ponechane = [polozka for polozka in navrh if not polozka.odstranit]
+    if navrh is not None:
+        stored_ids = {row.id for row in stored}
+        kept_ids = {
+            polozka.period_id
+            for polozka in navrh
+            if not polozka.odstranit and polozka.period_id is not None
+        }
+        for polozka in navrh:
+            if polozka.period_id is None:
+                continue
+            if polozka.period_id not in stored_ids:
+                raise ObdobiChyba(CHYBA_DPN_NENALEZENO)
+        potvrzene = {
+            polozka.period_id
+            for polozka in navrh
+            if polozka.odstranit
+            and polozka.potvrdit_odstraneni_evidence
+            and polozka.period_id is not None
+        }
+        for row in stored:
+            if row.id in kept_ids:
+                continue
+            if _ma_evidenci(session, row.id) and row.id not in potvrzene:
+                raise ObdobiChyba(CHYBA_EVIDENCE)
+        ponechane = [polozka for polozka in navrh if not polozka.odstranit]
+        intervaly = _intervaly_navrhu(accident, navrh)
+    else:
+        ponechane = stored
+        intervaly = _nacti_dpn_intervaly(session, accident) if accident.id else []
+        if not accident.id:
+            prvotni = _prvotni_interval(accident)
+            if prvotni is not None:
+                intervaly = [prvotni]
+    if navrh_hospitalizace is None:
+        ulozena = (
+            _nacti_hospitalizace(session, accident.id) if accident.id is not None else []
+        )
+        hospitalizace = [_interval_hospitalizace(row) for row in ulozena]
+        pocet_hospitalizaci = len(ulozena)
+    else:
+        ulozena = (
+            _nacti_hospitalizace(session, accident.id) if accident.id is not None else []
+        )
+        ulozena_id = {row.id for row in ulozena}
+        for polozka in navrh_hospitalizace:
+            if polozka.period_id is None:
+                continue
+            if polozka.period_id not in ulozena_id:
+                raise ObdobiChyba(CHYBA_HOSPITALIZACE_NENALEZENA)
+        hospitalizace = _intervaly_hospitalizace_navrhu(navrh_hospitalizace)
+        pocet_hospitalizaci = len(hospitalizace)
+    if navrh_hospitalizace is not None or pocet_hospitalizaci:
+        _overit_stav_hospitalizace(accident.stav_hospitalizace, pocet_hospitalizaci)
     if not ponechane and not hospitalizace:
         return
-    intervaly = _intervaly_navrhu(accident, navrh)
     if ponechane and _prvotni_interval(accident) is None:
         raise ObdobiChyba(CHYBA_DPN_BEZ_PRVOTNI)
     if intervaly:
         _overit_soubor_dpn(intervaly, accident)
     _overit_prvotni_vuci_urazu(accident, _prvotni_interval(accident))
-    _overit_hospitalizace_vuci_dpn(
-        accident,
-        [_interval_hospitalizace(row) for row in hospitalizace],
-        intervaly,
-        None,
-        zmena_dpn=True,
-    )
+    if hospitalizace:
+        _overit_hospitalizace(hospitalizace)
+        _overit_hospitalizace_vuci_dpn(
+            accident,
+            hospitalizace,
+            intervaly,
+            None,
+            zmena_dpn=zmena_dpn,
+        )
 
 
 def _zapsat_navrh_dpn(
@@ -927,21 +1040,105 @@ def _zapsat_navrh_dpn(
     session.flush()
 
 
-def _aplikovat_navrh_hospitalizaci(session, accident: Accident, zmeny: ZmenyObdobi) -> None:
-    """Místo pro hospitalizace v další etapě, stále v transakci uložení úrazu.
+def _zapsat_navrh_hospitalizaci(
+    session,
+    accident: Accident,
+    navrh: list[NavrhHospitalizace],
+) -> None:
+    """Zapíše rozdíl hospitalizací. Existující řádky aktualizuje a nemění jejich id."""
+    stored = {row.id: row for row in _nacti_hospitalizace(session, accident.id)}
+    kept = [polozka for polozka in navrh if not polozka.odstranit]
+    kept_ids = {polozka.period_id for polozka in kept if polozka.period_id is not None}
+    for row_id, row in stored.items():
+        if row_id not in kept_ids:
+            session.delete(row)
+    session.flush()
+    for polozka in kept:
+        if polozka.period_id is None:
+            continue
+        row = stored[polozka.period_id]
+        row.zahajeni = polozka.zahajeni
+        row.ukonceni = polozka.ukonceni
+    poradi = _dalsi_poradi(session, AccidentHospitalization, accident.id)
+    for polozka in kept:
+        if polozka.period_id is not None:
+            continue
+        session.add(
+            AccidentHospitalization(
+                accident_id=accident.id,
+                poradi=poradi,
+                zahajeni=polozka.zahajeni,
+                ukonceni=polozka.ukonceni,
+            )
+        )
+        poradi += 1
+    session.flush()
 
-    Zápis má běžet až po úpravě DPN, aby navázal na jejich výsledný stav.
-    Chyba v této metodě vrátí i změny DPN. Teď se hospitalizace nezapisují.
+
+def _navrh_dpn_odpovida(
+    stored: list[AccidentDpnPeriod],
+    navrh: list[NavrhOpakovaneDpn],
+) -> bool:
+    ponechane = [polozka for polozka in navrh if not polozka.odstranit]
+    if len(ponechane) != len(stored):
+        return False
+    ulozena = {row.id: row for row in stored}
+    for polozka in ponechane:
+        if polozka.period_id is None:
+            return False
+        row = ulozena.get(polozka.period_id)
+        if row is None or row.zahajeni != polozka.zahajeni or row.ukonceni != polozka.ukonceni:
+            return False
+    return True
+
+
+def _dpn_se_meni(session, accident: Accident, navrh: list[NavrhOpakovaneDpn] | None) -> bool:
+    """Rozliší změnu DPN od samotného zápisu hospitalizace.
+
+    Nový úraz ještě žádnou uloženou DPN nemění. U existujícího úrazu se
+    sledují datum úrazu, prvotní DPN a návrh opakovaných období.
     """
-    del session, accident, zmeny
+    from sqlalchemy import inspect
+
+    stav = inspect(accident)
+    if stav.pending or stav.transient:
+        return False
+    for sloupec in ("dpn_od", "dpn_do", "accident_date"):
+        if stav.attrs[sloupec].history.has_changes():
+            return True
+    if navrh is None:
+        return False
+    return not _navrh_dpn_odpovida(_ulozene_dpn(session, accident.id), navrh)
 
 
 def aplikovat_zmeny_obdobi(session, accident: Accident, zmeny: ZmenyObdobi) -> None:
-    """Ověří a zapíše období v transakci volajícího."""
-    navrh = _normalizuj_navrh(list(zmeny.opakovane_dpn))
-    _overit_navrh_v_session(session, accident, navrh)
-    _zapsat_navrh_dpn(session, accident, navrh)
-    _aplikovat_navrh_hospitalizaci(session, accident, zmeny)
+    """Ověří a zapíše období DPN a hospitalizací v transakci volajícího.
+
+    Odstranění poslední hospitalizace nemění stav hospitalizace.
+    """
+    if not accident.stav_hospitalizace:
+        accident.stav_hospitalizace = STAV_HOSPITALIZACE_NEZJISTENO
+    navrh = (
+        None
+        if zmeny.opakovane_dpn is None
+        else _normalizuj_navrh(list(zmeny.opakovane_dpn))
+    )
+    navrh_hospitalizace = (
+        None
+        if zmeny.hospitalizace is None
+        else _normalizuj_navrh_hospitalizace(list(zmeny.hospitalizace))
+    )
+    _overit_navrh_v_session(
+        session,
+        accident,
+        navrh,
+        navrh_hospitalizace,
+        zmena_dpn=_dpn_se_meni(session, accident, navrh),
+    )
+    if navrh is not None:
+        _zapsat_navrh_dpn(session, accident, navrh)
+    if navrh_hospitalizace is not None:
+        _zapsat_navrh_hospitalizaci(session, accident, navrh_hospitalizace)
 
 
 class AccidentEpisodeService:
@@ -992,6 +1189,43 @@ class AccidentEpisodeService:
             celkova_delka_k_rozhodnemu_dni=celkem,
         )
 
+    def prehled_navrhu_hospitalizace(
+        self,
+        *,
+        accident_id: int | None,
+        stav_hospitalizace: str | None,
+        hospitalizace: list[NavrhHospitalizace | dict],
+        rozhodny_den: date,
+    ) -> PrehledHospitalizace:
+        """Přehled návrhu hospitalizací. Do databáze nezapisuje a chybu nehlásí."""
+        rozhodny = _rozhodny_den(rozhodny_den)
+        navrh = [
+            _polozka_hospitalizace(polozka)
+            for polozka in hospitalizace
+            if not _polozka_hospitalizace(polozka).odstranit
+        ]
+        obdobi, souvisla, neplatna, prekryv, celkem = _sestavit(
+            _intervaly_hospitalizace_navrhu(navrh),
+            rozhodny,
+        )
+        nejdelsi = None
+        if celkem is not None:
+            nejdelsi = max(
+                (span.delka_k_rozhodnemu_dni for span in souvisla),
+                default=0,
+            )
+        return PrehledHospitalizace(
+            accident_id=accident_id or 0,
+            rozhodny_den=rozhodny,
+            stav=stav_hospitalizace or STAV_HOSPITALIZACE_NEZJISTENO,
+            obdobi=obdobi,
+            souvisla_obdobi=souvisla,
+            neplatna_obdobi=neplatna,
+            prekryv=prekryv,
+            celkova_delka_k_rozhodnemu_dni=celkem,
+            nejdelsi_souvisla_delka_k_rozhodnemu_dni=nejdelsi,
+        )
+
     def overit_navrh_opakovane_dpn(
         self,
         *,
@@ -1000,12 +1234,61 @@ class AccidentEpisodeService:
         dpn_od: date | None,
         dpn_do: date | None,
         opakovane: list[NavrhOpakovaneDpn | dict],
+        hospitalizace: list[NavrhHospitalizace | dict] | None = None,
+        stav_hospitalizace: str | None = None,
     ) -> None:
-        """Ověří návrh proti pravidlům a uloženým hospitalizacím. Nic nezapisuje."""
+        """Ověří návrh DPN. Předaný seznam hospitalizací má přednost před uloženým."""
         navrh = _normalizuj_navrh(opakovane)
-        nosic = _nosic_udaju(accident_id, accident_date, dpn_od, dpn_do)
+        navrh_hospitalizace = (
+            None
+            if hospitalizace is None
+            else _normalizuj_navrh_hospitalizace(hospitalizace)
+        )
+        nosic = _nosic_udaju(
+            accident_id,
+            accident_date,
+            dpn_od,
+            dpn_do,
+            stav_hospitalizace,
+        )
         with _transaction() as session:
-            _overit_navrh_v_session(session, nosic, navrh)
+            _overit_navrh_v_session(
+                session,
+                nosic,
+                navrh,
+                navrh_hospitalizace,
+                zmena_dpn=True,
+            )
+
+    def overit_navrh_hospitalizace(
+        self,
+        *,
+        accident_id: int | None,
+        accident_date: date | None,
+        dpn_od: date | None,
+        dpn_do: date | None,
+        stav_hospitalizace: str | None,
+        opakovane: list[NavrhOpakovaneDpn | dict],
+        hospitalizace: list[NavrhHospitalizace | dict],
+    ) -> None:
+        """Ověří návrh hospitalizací proti návrhu DPN. Nic nezapisuje."""
+        navrh = _normalizuj_navrh(opakovane)
+        navrh_hospitalizace = _normalizuj_navrh_hospitalizace(hospitalizace)
+        nosic = _nosic_udaju(
+            accident_id,
+            accident_date,
+            dpn_od,
+            dpn_do,
+            stav_hospitalizace,
+        )
+        with _transaction() as session:
+            _overit_navrh_v_session(
+                session,
+                nosic,
+                navrh,
+                navrh_hospitalizace,
+                zmena_dpn=False,
+            )
 
     def ma_evidenci_dpn(self, period_id: int) -> bool:
         with _transaction() as session:

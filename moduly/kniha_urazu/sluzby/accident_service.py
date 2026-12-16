@@ -31,6 +31,7 @@ VERIFY_ACCIDENT_KIND_TASK_TITLE_PREFIX = "Ověřit druh pracovního úrazu"
 # Úkol vytvářet jen při zápisu do 3 kalendářních dnů od data úrazu (zpoždění 0–3).
 VERIFY_KIND_TASK_MAX_RECORDING_DELAY_DAYS = 3
 _BEZ_NAVRHU_OBDOBI = object()
+_BEZ_HOSPITALIZACE = object()
 
 
 def verify_accident_kind_task_title(number: str) -> str:
@@ -94,7 +95,9 @@ class AccidentService:
 
     def create_accident(self, **data):
         data.pop("opakovane_dpn_rozpracovano", None)
+        data.pop("hospitalizace_rozpracovano", None)
         navrh_obdobi = data.pop("opakovane_dpn", _BEZ_NAVRHU_OBDOBI)
+        navrh_hospitalizace = data.pop("hospitalizace", _BEZ_HOSPITALIZACE)
         dpn_record_update = data.pop("dpn_record_update", None)
         dpn_care_return = data.pop("dpn_care_return", None)
         dpn_employer_responsibility = data.pop("dpn_employer_responsibility", None)
@@ -109,12 +112,19 @@ class AccidentService:
         if accident.investigation_started_at is None:
             accident.investigation_started_at = datetime.now()
 
-        if navrh_obdobi is _BEZ_NAVRHU_OBDOBI:
+        if (
+            navrh_obdobi is _BEZ_NAVRHU_OBDOBI
+            and navrh_hospitalizace is _BEZ_HOSPITALIZACE
+        ):
             saved = self.repository.add(accident)
             saved.number = self._make_number(saved.id, saved.year)
             saved = self.repository.update(saved)
         else:
-            saved = self._zapis_novy_uraz_s_obdobimi(accident, navrh_obdobi)
+            saved = self._zapis_novy_uraz_s_obdobimi(
+                accident,
+                navrh_obdobi,
+                navrh_hospitalizace,
+            )
         self._dokonci_novy_uraz(
             saved,
             dpn_record_update,
@@ -129,15 +139,21 @@ class AccidentService:
             return None
 
         data.pop("opakovane_dpn_rozpracovano", None)
+        data.pop("hospitalizace_rozpracovano", None)
         navrh_obdobi = data.pop("opakovane_dpn", _BEZ_NAVRHU_OBDOBI)
+        navrh_hospitalizace = data.pop("hospitalizace", _BEZ_HOSPITALIZACE)
         dpn_record_update = data.pop("dpn_record_update", None)
         dpn_care_return = data.pop("dpn_care_return", None)
         dpn_employer_responsibility = data.pop("dpn_employer_responsibility", None)
         self._enrich_workplace(data)
         self._sync_legacy_fields(data)
 
-        if navrh_obdobi is _BEZ_NAVRHU_OBDOBI:
+        if (
+            navrh_obdobi is _BEZ_NAVRHU_OBDOBI
+            and navrh_hospitalizace is _BEZ_HOSPITALIZACE
+        ):
             self._overit_zmenu_obdobi(accident, data)
+            self._overit_stav_hospitalizace(accident_id, data)
             previous_dpn_do = accident.dpn_do
             for key, value in data.items():
                 if hasattr(accident, key):
@@ -148,6 +164,7 @@ class AccidentService:
                 accident_id,
                 data,
                 navrh_obdobi,
+                navrh_hospitalizace,
             )
             if saved is None:
                 return None
@@ -199,17 +216,18 @@ class AccidentService:
         )
         self._sync_reporting_tasks(saved)
 
-    def _zapis_novy_uraz_s_obdobimi(self, accident: Accident, navrh_obdobi) -> Accident:
+    def _zapis_novy_uraz_s_obdobimi(
+        self,
+        accident: Accident,
+        navrh_obdobi,
+        navrh_hospitalizace,
+    ) -> Accident:
         from core.database.session import transaction
         from moduly.kniha_urazu.sluzby.accident_episode_service import (
-            ZmenyObdobi,
-            _polozka_navrhu,
             aplikovat_zmeny_obdobi,
         )
 
-        zmeny = ZmenyObdobi(
-            opakovane_dpn=tuple(_polozka_navrhu(polozka) for polozka in navrh_obdobi)
-        )
+        zmeny = self._zmeny_obdobi(navrh_obdobi, navrh_hospitalizace)
         with transaction() as session:
             session.add(accident)
             session.flush()
@@ -226,17 +244,14 @@ class AccidentService:
         accident_id: int,
         data: dict,
         navrh_obdobi,
+        navrh_hospitalizace,
     ):
         from core.database.session import transaction
         from moduly.kniha_urazu.sluzby.accident_episode_service import (
-            ZmenyObdobi,
-            _polozka_navrhu,
             aplikovat_zmeny_obdobi,
         )
 
-        zmeny = ZmenyObdobi(
-            opakovane_dpn=tuple(_polozka_navrhu(polozka) for polozka in navrh_obdobi)
-        )
+        zmeny = self._zmeny_obdobi(navrh_obdobi, navrh_hospitalizace)
         with transaction() as session:
             accident = session.get(Accident, accident_id)
             if accident is None:
@@ -248,6 +263,44 @@ class AccidentService:
             aplikovat_zmeny_obdobi(session, accident, zmeny)
         saved = self.repository.get_by_id(accident_id)
         return saved, previous_dpn_do
+
+    def _zmeny_obdobi(self, navrh_obdobi, navrh_hospitalizace):
+        from moduly.kniha_urazu.sluzby.accident_episode_service import (
+            ZmenyObdobi,
+            _polozka_hospitalizace,
+            _polozka_navrhu,
+        )
+
+        opakovane = None
+        if navrh_obdobi is not _BEZ_NAVRHU_OBDOBI:
+            opakovane = tuple(_polozka_navrhu(polozka) for polozka in navrh_obdobi)
+        hospitalizace = None
+        if navrh_hospitalizace is not _BEZ_HOSPITALIZACE:
+            hospitalizace = tuple(
+                _polozka_hospitalizace(polozka) for polozka in navrh_hospitalizace
+            )
+        return ZmenyObdobi(opakovane_dpn=opakovane, hospitalizace=hospitalizace)
+
+    def _overit_stav_hospitalizace(self, accident_id: int, data: dict) -> None:
+        from moduly.kniha_urazu.sluzby.accident_episode_service import (
+            _overit_stav_hospitalizace,
+        )
+        from moduly.kniha_urazu.modely.accident_hospitalization import (
+            AccidentHospitalization,
+        )
+        from sqlalchemy import func, select
+
+        from core.database.session import get_session
+
+        if "stav_hospitalizace" not in data:
+            return
+        with get_session() as session:
+            pocet = session.scalar(
+                select(func.count())
+                .select_from(AccidentHospitalization)
+                .where(AccidentHospitalization.accident_id == accident_id)
+            )
+        _overit_stav_hospitalizace(data.get("stav_hospitalizace"), int(pocet or 0))
 
     def _overit_zmenu_obdobi(self, accident: Accident, data: dict) -> None:
         """Odmítne výsledný stav, který by rozbil uložená období. Nic nezapisuje."""

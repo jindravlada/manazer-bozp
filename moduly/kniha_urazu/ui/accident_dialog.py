@@ -67,6 +67,16 @@ from moduly.kniha_urazu.sluzby.breath_alcohol import (
     is_extreme_breath_alcohol,
 )
 from moduly.kniha_urazu.ui.tabs.tab_dalsi import TabDalsiUdaje
+from moduly.kniha_urazu.modely.accident import (
+    STAV_HOSPITALIZACE_ANO,
+    STAV_HOSPITALIZACE_NE,
+    STAV_HOSPITALIZACE_NEZJISTENO,
+)
+from moduly.kniha_urazu.sluzby.accident_episode_service import CHYBA_HOSPITALIZACE_STAV
+from moduly.kniha_urazu.ui.tabs.tab_hospitalizace import (
+    TAB_HOSPITALIZACE,
+    TabHospitalizace,
+)
 from moduly.kniha_urazu.ui.tabs.tab_opakovane_dpn import (
     TAB_OPAKOVANE_DPN,
     TabOpakovaneDpn,
@@ -163,6 +173,7 @@ class AccidentDialog(QDialog):
         self.tab_zamestnanec_widget = TabZamestnanec()
         self.tab_uraz_widget = TabUraz()
         self.tab_opakovane_dpn = TabOpakovaneDpn()
+        self.tab_hospitalizace = TabHospitalizace()
         self.tab_pracoviste_widget = TabPracoviste()
         self.tab_dalsi_widget = TabDalsiUdaje()
         self.tab_svedci_widget = TabSvedci()
@@ -178,6 +189,9 @@ class AccidentDialog(QDialog):
         self.tabs.addTab(wrap_in_scroll_area(self.tab_opakovane_dpn), TAB_OPAKOVANE_DPN)
         self._opakovane_index = self.tabs.count() - 1
         self.tabs.setTabVisible(self._opakovane_index, False)
+        self.tabs.addTab(wrap_in_scroll_area(self.tab_hospitalizace), TAB_HOSPITALIZACE)
+        self._hospitalizace_index = self.tabs.count() - 1
+        self.tabs.setTabVisible(self._hospitalizace_index, False)
         self.tabs.addTab(wrap_in_scroll_area(self.tab_pracoviste_widget), "Pracoviště")
         self.tabs.addTab(wrap_in_scroll_area(self.tab_dalsi_widget), "Další údaje")
         self.tabs.addTab(wrap_in_scroll_area(self.tab_attachments_widget), "Přílohy")
@@ -328,6 +342,9 @@ class AccidentDialog(QDialog):
         if not self.tab_opakovane_dpn.dokonci_rozpracovane():
             self.tabs.setCurrentIndex(self._opakovane_index)
             return False
+        if not self.tab_hospitalizace.dokonci_rozpracovane():
+            self.tabs.setCurrentIndex(self._hospitalizace_index)
+            return False
 
         if self._on_persist is not None:
             try:
@@ -373,6 +390,7 @@ class AccidentDialog(QDialog):
         accident_id = getattr(self.accident, "id", None)
         if accident_id is not None:
             self.tab_opakovane_dpn.nacti_ulozena(int(accident_id))
+            self.tab_hospitalizace.nacti_ulozena(int(accident_id))
         self._obnov_zalozku_opakovane_dpn()
         self._capture_baseline()
 
@@ -720,6 +738,10 @@ class AccidentDialog(QDialog):
         self.tab_uraz_widget.accident_date.dateChanged.connect(self._obnov_zalozku_opakovane_dpn)
         self.tab_uraz_widget.pridat_dalsi_dpn_button.clicked.connect(self._zahajit_dalsi_dpn)
         self.tab_opakovane_dpn.zmeneno.connect(self._obnov_zalozku_opakovane_dpn)
+        self.tab_uraz_widget.stav_hospitalizace.currentTextChanged.connect(
+            self._zmenit_stav_hospitalizace
+        )
+        self.tab_hospitalizace.zmeneno.connect(self._obnov_hospitalizaci)
 
     def _workplace_changed(self):
         pass
@@ -756,11 +778,47 @@ class AccidentDialog(QDialog):
             zobrazit=self.tab_opakovane_dpn.ma_opakovane_obdobi(),
             dnu=prehled.celkova_delka_k_rozhodnemu_dni,
         )
+        self._obnov_hospitalizaci()
         viditelna = self.tab_opakovane_dpn.ma_zobrazit_zalozku()
         byla_aktualni = self.tabs.currentIndex() == self._opakovane_index
         self.tabs.setTabVisible(self._opakovane_index, viditelna)
         if not viditelna and (
             byla_aktualni or self.tabs.currentIndex() == self._opakovane_index
+        ):
+            for index in range(self.tabs.count()):
+                if self.tabs.tabText(index) == "Údaje o úrazu":
+                    self.tabs.setCurrentIndex(index)
+                    break
+
+    def _zmenit_stav_hospitalizace(self, stav: str) -> None:
+        if (
+            stav in (STAV_HOSPITALIZACE_NE, STAV_HOSPITALIZACE_NEZJISTENO)
+            and self.tab_hospitalizace.ma_obdobi()
+        ):
+            combo = self.tab_uraz_widget.stav_hospitalizace
+            combo.blockSignals(True)
+            combo.setCurrentText(STAV_HOSPITALIZACE_ANO)
+            combo.blockSignals(False)
+            QMessageBox.warning(self, "Hospitalizace", CHYBA_HOSPITALIZACE_STAV)
+            return
+        if stav != STAV_HOSPITALIZACE_ANO and not self.tab_hospitalizace.ma_obdobi():
+            self.tab_hospitalizace.zrusit_formular(hlasit=False)
+        self._obnov_hospitalizaci()
+        if stav == STAV_HOSPITALIZACE_ANO:
+            self.tabs.setCurrentIndex(self._hospitalizace_index)
+
+    def _obnov_hospitalizaci(self, *_args) -> None:
+        prehled = self.tab_hospitalizace.obnov_prehled(rozhodny_den=date.today())
+        self.tab_uraz_widget.nastav_hospitalizaci_celkem(
+            zobrazit=self.tab_hospitalizace.ma_obdobi(),
+            dnu=prehled.celkova_delka_k_rozhodnemu_dni,
+        )
+        stav = self.tab_uraz_widget.stav_hospitalizace.currentText()
+        viditelna = stav == STAV_HOSPITALIZACE_ANO or self.tab_hospitalizace.ma_zobrazit_zalozku()
+        byla_aktualni = self.tabs.currentIndex() == self._hospitalizace_index
+        self.tabs.setTabVisible(self._hospitalizace_index, viditelna)
+        if not viditelna and (
+            byla_aktualni or self.tabs.currentIndex() == self._hospitalizace_index
         ):
             for index in range(self.tabs.count()):
                 if self.tabs.tabText(index) == "Údaje o úrazu":
@@ -781,6 +839,7 @@ class AccidentDialog(QDialog):
         self.tab_dalsi_widget.load_data(accident)
         self.tab_svedci_widget.load_data(accident)
         self.tab_opakovane_dpn.nacti_ulozena(getattr(accident, "id", None))
+        self.tab_hospitalizace.nacti_ulozena(getattr(accident, "id", None))
         self._load_dpn_record_update(accident)
 
         for name in self._field_names():
@@ -871,4 +930,6 @@ class AccidentDialog(QDialog):
         )
         data["opakovane_dpn"] = self.tab_opakovane_dpn.export_navrhu()
         data["opakovane_dpn_rozpracovano"] = self.tab_opakovane_dpn.stav_formulare()
+        data["hospitalizace"] = self.tab_hospitalizace.export_navrhu()
+        data["hospitalizace_rozpracovano"] = self.tab_hospitalizace.stav_formulare()
         return data
