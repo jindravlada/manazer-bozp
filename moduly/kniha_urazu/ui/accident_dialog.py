@@ -67,6 +67,10 @@ from moduly.kniha_urazu.sluzby.breath_alcohol import (
     is_extreme_breath_alcohol,
 )
 from moduly.kniha_urazu.ui.tabs.tab_dalsi import TabDalsiUdaje
+from moduly.kniha_urazu.ui.tabs.tab_opakovane_dpn import (
+    TAB_OPAKOVANE_DPN,
+    TabOpakovaneDpn,
+)
 from moduly.kniha_urazu.ui.tabs.tab_po_ukonceni_dpn import (
     TAB_PO_UKONCENI_DPN,
     TabPoUkonceniDpn,
@@ -158,6 +162,7 @@ class AccidentDialog(QDialog):
         self.tab_podatel_widget = TabZapisovatelZamestnavatel()
         self.tab_zamestnanec_widget = TabZamestnanec()
         self.tab_uraz_widget = TabUraz()
+        self.tab_opakovane_dpn = TabOpakovaneDpn()
         self.tab_pracoviste_widget = TabPracoviste()
         self.tab_dalsi_widget = TabDalsiUdaje()
         self.tab_svedci_widget = TabSvedci()
@@ -170,6 +175,9 @@ class AccidentDialog(QDialog):
         self.tabs.addTab(wrap_in_scroll_area(self.tab_podatel_widget), "Zapisovatel")
         self.tabs.addTab(wrap_in_scroll_area(self.tab_zamestnanec_widget), "Zaměstnanec")
         self.tabs.addTab(wrap_in_scroll_area(self.tab_uraz_widget), "Údaje o úrazu")
+        self.tabs.addTab(wrap_in_scroll_area(self.tab_opakovane_dpn), TAB_OPAKOVANE_DPN)
+        self._opakovane_index = self.tabs.count() - 1
+        self.tabs.setTabVisible(self._opakovane_index, False)
         self.tabs.addTab(wrap_in_scroll_area(self.tab_pracoviste_widget), "Pracoviště")
         self.tabs.addTab(wrap_in_scroll_area(self.tab_dalsi_widget), "Další údaje")
         self.tabs.addTab(wrap_in_scroll_area(self.tab_attachments_widget), "Přílohy")
@@ -223,6 +231,7 @@ class AccidentDialog(QDialog):
         # Widgety (číselníky, zaměstnavatel ze nastavení) se mohou dopočítat až při zobrazení.
         if not self._baseline_after_show:
             self._baseline_after_show = True
+            self._obnov_zalozku_opakovane_dpn()
             self._capture_baseline()
 
     @property
@@ -316,6 +325,9 @@ class AccidentDialog(QDialog):
             return False
         if not self._confirm_injury_date_change():
             return False
+        if not self.tab_opakovane_dpn.dokonci_rozpracovane():
+            self.tabs.setCurrentIndex(self._opakovane_index)
+            return False
 
         if self._on_persist is not None:
             try:
@@ -358,6 +370,10 @@ class AccidentDialog(QDialog):
 
     def _finish_saved_form(self) -> None:
         self.tab_uraz_widget.commit_injury_date_baseline()
+        accident_id = getattr(self.accident, "id", None)
+        if accident_id is not None:
+            self.tab_opakovane_dpn.nacti_ulozena(int(accident_id))
+        self._obnov_zalozku_opakovane_dpn()
         self._capture_baseline()
 
     def _validate_tabs(self) -> bool:
@@ -699,6 +715,11 @@ class AccidentDialog(QDialog):
         self.tab_uraz_widget.dpn_do.dateChanged.connect(self._refresh_dpn_kind_warning)
         self.tab_uraz_widget.dpn_od.dateChanged.connect(self._refresh_po_ukonceni_dpn)
         self.tab_uraz_widget.dpn_do.dateChanged.connect(self._refresh_po_ukonceni_dpn)
+        self.tab_uraz_widget.dpn_od.dateChanged.connect(self._obnov_zalozku_opakovane_dpn)
+        self.tab_uraz_widget.dpn_do.dateChanged.connect(self._obnov_zalozku_opakovane_dpn)
+        self.tab_uraz_widget.accident_date.dateChanged.connect(self._obnov_zalozku_opakovane_dpn)
+        self.tab_uraz_widget.pridat_dalsi_dpn_button.clicked.connect(self._zahajit_dalsi_dpn)
+        self.tab_opakovane_dpn.zmeneno.connect(self._obnov_zalozku_opakovane_dpn)
 
     def _workplace_changed(self):
         pass
@@ -706,12 +727,45 @@ class AccidentDialog(QDialog):
     def _refresh_logic(self):
         self._refresh_dpn_kind_warning()
         self._refresh_po_ukonceni_dpn()
+        self._obnov_zalozku_opakovane_dpn()
         self.tab_uraz_widget.refresh_date_and_kind_hints()
 
     def _refresh_dpn_kind_warning(self, *_args) -> None:
         self.tab_uraz_widget.refresh_dpn_kind_warning(
             self.tab_uraz_widget.druh_urazu.value()
         )
+
+    def _zahajit_dalsi_dpn(self) -> None:
+        self.tab_opakovane_dpn.zahajit_pridavani()
+        self.tabs.setCurrentIndex(self._opakovane_index)
+
+    def _obnov_zalozku_opakovane_dpn(self, *_args) -> None:
+        uraz = self.tab_uraz_widget
+        dpn_od = uraz.dpn_od.get_date()
+        dpn_do = uraz.dpn_do.get_date()
+        povoleno = self.tab_opakovane_dpn.lze_pridat(dpn_od, dpn_do)
+        uraz.pridat_dalsi_dpn_button.setEnabled(povoleno)
+        self.tab_opakovane_dpn.nastav_pridavani(povoleno)
+        prehled = self.tab_opakovane_dpn.obnov_prehled(
+            accident_date=uraz.get_accident_date(),
+            dpn_od=dpn_od,
+            dpn_do=dpn_do,
+            rozhodny_den=date.today(),
+        )
+        uraz.nastav_dpn_celkem(
+            zobrazit=self.tab_opakovane_dpn.ma_opakovane_obdobi(),
+            dnu=prehled.celkova_delka_k_rozhodnemu_dni,
+        )
+        viditelna = self.tab_opakovane_dpn.ma_zobrazit_zalozku()
+        byla_aktualni = self.tabs.currentIndex() == self._opakovane_index
+        self.tabs.setTabVisible(self._opakovane_index, viditelna)
+        if not viditelna and (
+            byla_aktualni or self.tabs.currentIndex() == self._opakovane_index
+        ):
+            for index in range(self.tabs.count()):
+                if self.tabs.tabText(index) == "Údaje o úrazu":
+                    self.tabs.setCurrentIndex(index)
+                    break
 
     def _refresh_po_ukonceni_dpn(self, *_args) -> None:
         self.tab_po_ukonceni_dpn_widget.set_from_dpn_range(
@@ -726,6 +780,7 @@ class AccidentDialog(QDialog):
         self.tab_pracoviste_widget.load_data(accident)
         self.tab_dalsi_widget.load_data(accident)
         self.tab_svedci_widget.load_data(accident)
+        self.tab_opakovane_dpn.nacti_ulozena(getattr(accident, "id", None))
         self._load_dpn_record_update(accident)
 
         for name in self._field_names():
@@ -735,6 +790,7 @@ class AccidentDialog(QDialog):
 
         self._refresh_dpn_kind_warning()
         self._refresh_po_ukonceni_dpn()
+        self._obnov_zalozku_opakovane_dpn()
         self.tab_uraz_widget.refresh_date_and_kind_hints()
 
     def _load_dpn_record_update(self, accident) -> None:
@@ -813,4 +869,6 @@ class AccidentDialog(QDialog):
         data["dpn_employer_responsibility"] = (
             self.tab_po_ukonceni_dpn_widget.get_dpn_employer_responsibility()
         )
+        data["opakovane_dpn"] = self.tab_opakovane_dpn.export_navrhu()
+        data["opakovane_dpn_rozpracovano"] = self.tab_opakovane_dpn.stav_formulare()
         return data

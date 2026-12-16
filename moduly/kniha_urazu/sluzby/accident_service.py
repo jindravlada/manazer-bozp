@@ -30,6 +30,7 @@ from moduly.nastaveni.sluzby.settings_service import settings_service
 VERIFY_ACCIDENT_KIND_TASK_TITLE_PREFIX = "Ověřit druh pracovního úrazu"
 # Úkol vytvářet jen při zápisu do 3 kalendářních dnů od data úrazu (zpoždění 0–3).
 VERIFY_KIND_TASK_MAX_RECORDING_DELAY_DAYS = 3
+_BEZ_NAVRHU_OBDOBI = object()
 
 
 def verify_accident_kind_task_title(number: str) -> str:
@@ -92,6 +93,8 @@ class AccidentService:
         )
 
     def create_accident(self, **data):
+        data.pop("opakovane_dpn_rozpracovano", None)
+        navrh_obdobi = data.pop("opakovane_dpn", _BEZ_NAVRHU_OBDOBI)
         dpn_record_update = data.pop("dpn_record_update", None)
         dpn_care_return = data.pop("dpn_care_return", None)
         dpn_employer_responsibility = data.pop("dpn_employer_responsibility", None)
@@ -106,9 +109,64 @@ class AccidentService:
         if accident.investigation_started_at is None:
             accident.investigation_started_at = datetime.now()
 
-        saved = self.repository.add(accident)
-        saved.number = self._make_number(saved.id, saved.year)
-        saved = self.repository.update(saved)
+        if navrh_obdobi is _BEZ_NAVRHU_OBDOBI:
+            saved = self.repository.add(accident)
+            saved.number = self._make_number(saved.id, saved.year)
+            saved = self.repository.update(saved)
+        else:
+            saved = self._zapis_novy_uraz_s_obdobimi(accident, navrh_obdobi)
+        self._dokonci_novy_uraz(
+            saved,
+            dpn_record_update,
+            dpn_care_return,
+            dpn_employer_responsibility,
+        )
+        return saved
+
+    def update_accident(self, accident_id: int, **data):
+        accident = self.repository.get_by_id(accident_id)
+        if accident is None:
+            return None
+
+        data.pop("opakovane_dpn_rozpracovano", None)
+        navrh_obdobi = data.pop("opakovane_dpn", _BEZ_NAVRHU_OBDOBI)
+        dpn_record_update = data.pop("dpn_record_update", None)
+        dpn_care_return = data.pop("dpn_care_return", None)
+        dpn_employer_responsibility = data.pop("dpn_employer_responsibility", None)
+        self._enrich_workplace(data)
+        self._sync_legacy_fields(data)
+
+        if navrh_obdobi is _BEZ_NAVRHU_OBDOBI:
+            self._overit_zmenu_obdobi(accident, data)
+            previous_dpn_do = accident.dpn_do
+            for key, value in data.items():
+                if hasattr(accident, key):
+                    setattr(accident, key, value)
+            saved = self.repository.update(accident)
+        else:
+            saved, previous_dpn_do = self._zapis_zmenu_urazu_s_obdobimi(
+                accident_id,
+                data,
+                navrh_obdobi,
+            )
+            if saved is None:
+                return None
+        self._dokonci_zmenu_urazu(
+            saved,
+            previous_dpn_do=previous_dpn_do,
+            dpn_record_update=dpn_record_update,
+            dpn_care_return=dpn_care_return,
+            dpn_employer_responsibility=dpn_employer_responsibility,
+        )
+        return saved
+
+    def _dokonci_novy_uraz(
+        self,
+        saved: Accident,
+        dpn_record_update,
+        dpn_care_return,
+        dpn_employer_responsibility,
+    ) -> None:
         self._create_verify_kind_task(saved)
         self._sync_verify_kind_task(saved)
         self._stamp_combined_record_duty_generation(saved)
@@ -119,26 +177,16 @@ class AccidentService:
             dpn_employer_responsibility,
         )
         self._sync_reporting_tasks(saved)
-        return saved
 
-    def update_accident(self, accident_id: int, **data):
-        accident = self.repository.get_by_id(accident_id)
-        if accident is None:
-            return None
-
-        dpn_record_update = data.pop("dpn_record_update", None)
-        dpn_care_return = data.pop("dpn_care_return", None)
-        dpn_employer_responsibility = data.pop("dpn_employer_responsibility", None)
-        self._enrich_workplace(data)
-        self._sync_legacy_fields(data)
-        self._overit_zmenu_obdobi(accident, data)
-
-        previous_dpn_do = accident.dpn_do
-        for key, value in data.items():
-            if hasattr(accident, key):
-                setattr(accident, key, value)
-
-        saved = self.repository.update(accident)
+    def _dokonci_zmenu_urazu(
+        self,
+        saved: Accident,
+        *,
+        previous_dpn_do,
+        dpn_record_update,
+        dpn_care_return,
+        dpn_employer_responsibility,
+    ) -> None:
         self._sync_verify_kind_task(
             saved,
             dpn_end_changed=saved.dpn_do != previous_dpn_do,
@@ -150,7 +198,56 @@ class AccidentService:
             dpn_employer_responsibility,
         )
         self._sync_reporting_tasks(saved)
+
+    def _zapis_novy_uraz_s_obdobimi(self, accident: Accident, navrh_obdobi) -> Accident:
+        from core.database.session import transaction
+        from moduly.kniha_urazu.sluzby.accident_episode_service import (
+            ZmenyObdobi,
+            _polozka_navrhu,
+            aplikovat_zmeny_obdobi,
+        )
+
+        zmeny = ZmenyObdobi(
+            opakovane_dpn=tuple(_polozka_navrhu(polozka) for polozka in navrh_obdobi)
+        )
+        with transaction() as session:
+            session.add(accident)
+            session.flush()
+            accident.number = self._make_number(accident.id, accident.year)
+            aplikovat_zmeny_obdobi(session, accident, zmeny)
+            accident_id = accident.id
+        saved = self.repository.get_by_id(accident_id)
+        if saved is None:
+            raise RuntimeError("Uložený pracovní úraz se nepodařilo znovu načíst.")
         return saved
+
+    def _zapis_zmenu_urazu_s_obdobimi(
+        self,
+        accident_id: int,
+        data: dict,
+        navrh_obdobi,
+    ):
+        from core.database.session import transaction
+        from moduly.kniha_urazu.sluzby.accident_episode_service import (
+            ZmenyObdobi,
+            _polozka_navrhu,
+            aplikovat_zmeny_obdobi,
+        )
+
+        zmeny = ZmenyObdobi(
+            opakovane_dpn=tuple(_polozka_navrhu(polozka) for polozka in navrh_obdobi)
+        )
+        with transaction() as session:
+            accident = session.get(Accident, accident_id)
+            if accident is None:
+                return None, None
+            previous_dpn_do = accident.dpn_do
+            for key, value in data.items():
+                if hasattr(accident, key):
+                    setattr(accident, key, value)
+            aplikovat_zmeny_obdobi(session, accident, zmeny)
+        saved = self.repository.get_by_id(accident_id)
+        return saved, previous_dpn_do
 
     def _overit_zmenu_obdobi(self, accident: Accident, data: dict) -> None:
         """Odmítne výsledný stav, který by rozbil uložená období. Nic nezapisuje."""

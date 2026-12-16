@@ -727,6 +727,223 @@ def _overit_navrzene_udaje(session, accident: Accident) -> None:
     )
 
 
+@dataclass(frozen=True)
+class NavrhOpakovaneDpn:
+    """Jedno opakované období v návrhu editoru.
+
+    ``period_id`` ponechává existující záznam. Nové období má ``None``.
+    ``odstranit`` označuje smazání až při uložení, bez nového vytvoření řádku.
+    """
+
+    period_id: int | None
+    zahajeni: date | None
+    ukonceni: date | None
+    odstranit: bool = False
+    potvrdit_odstraneni_evidence: bool = False
+
+
+@dataclass(frozen=True)
+class ZmenyObdobi:
+    """Změny období v jedné transakci uložení úrazu.
+
+    Hospitalizace se v další etapě doplní dalším seznamem a zápisem
+    před commitem, bez druhé transakce.
+    """
+
+    opakovane_dpn: tuple[NavrhOpakovaneDpn, ...] = ()
+
+
+def _nosic_udaju(
+    accident_id: int | None,
+    accident_date: date | None,
+    dpn_od: date | None,
+    dpn_do: date | None,
+) -> Accident:
+    return Accident(
+        id=accident_id,
+        year=2000,
+        number="",
+        accident_date=accident_date,
+        dpn_od=dpn_od,
+        dpn_do=dpn_do,
+    )
+
+
+def _polozka_navrhu(polozka: NavrhOpakovaneDpn | dict) -> NavrhOpakovaneDpn:
+    if isinstance(polozka, NavrhOpakovaneDpn):
+        return polozka
+    if not isinstance(polozka, dict):
+        raise ObdobiChyba(CHYBA_DPN_NENALEZENO)
+    return NavrhOpakovaneDpn(
+        period_id=polozka.get("period_id"),
+        zahajeni=polozka.get("zahajeni"),
+        ukonceni=polozka.get("ukonceni"),
+        odstranit=bool(polozka.get("odstranit")),
+        potvrdit_odstraneni_evidence=bool(
+            polozka.get("potvrdit_odstraneni_evidence")
+        ),
+    )
+
+
+def _normalizuj_navrh(
+    opakovane: list[NavrhOpakovaneDpn | dict],
+) -> list[NavrhOpakovaneDpn]:
+    navrh: list[NavrhOpakovaneDpn] = []
+    for polozka in opakovane:
+        zaznam = _polozka_navrhu(polozka)
+        zahajeni = _datum_obdobi(zaznam.zahajeni, zahajeni=True)
+        ukonceni = _datum_obdobi(zaznam.ukonceni, zahajeni=False)
+        if not zaznam.odstranit:
+            _overit_zadany_interval(zahajeni, ukonceni)
+        navrh.append(
+            NavrhOpakovaneDpn(
+                period_id=zaznam.period_id,
+                zahajeni=zahajeni,
+                ukonceni=ukonceni,
+                odstranit=zaznam.odstranit,
+                potvrdit_odstraneni_evidence=zaznam.potvrdit_odstraneni_evidence,
+            )
+        )
+    return navrh
+
+
+def _ulozene_dpn(session, accident_id: int | None) -> list[AccidentDpnPeriod]:
+    if accident_id is None:
+        return []
+    return list(
+        session.scalars(
+            select(AccidentDpnPeriod)
+            .where(AccidentDpnPeriod.accident_id == accident_id)
+            .order_by(AccidentDpnPeriod.poradi, AccidentDpnPeriod.id)
+        ).all()
+    )
+
+
+def _intervaly_navrhu(
+    accident: Accident,
+    navrh: list[NavrhOpakovaneDpn],
+) -> list[_Interval]:
+    intervaly: list[_Interval] = []
+    prvotni = _prvotni_interval(accident)
+    if prvotni is not None:
+        intervaly.append(prvotni)
+    for polozka in navrh:
+        if polozka.odstranit:
+            continue
+        intervaly.append(
+            _Interval(
+                ZDROJ_OPAKOVANE,
+                polozka.period_id,
+                None,
+                polozka.zahajeni,
+                polozka.ukonceni,
+            )
+        )
+    return intervaly
+
+
+def _overit_navrh_v_session(
+    session,
+    accident: Accident,
+    navrh: list[NavrhOpakovaneDpn],
+) -> None:
+    stored = _ulozene_dpn(session, accident.id)
+    stored_ids = {row.id for row in stored}
+    kept_ids = {
+        polozka.period_id
+        for polozka in navrh
+        if not polozka.odstranit and polozka.period_id is not None
+    }
+    for polozka in navrh:
+        if polozka.period_id is None:
+            continue
+        if polozka.period_id not in stored_ids:
+            raise ObdobiChyba(CHYBA_DPN_NENALEZENO)
+    potvrzene = {
+        polozka.period_id
+        for polozka in navrh
+        if polozka.odstranit
+        and polozka.potvrdit_odstraneni_evidence
+        and polozka.period_id is not None
+    }
+    for row in stored:
+        if row.id in kept_ids:
+            continue
+        if _ma_evidenci(session, row.id) and row.id not in potvrzene:
+            raise ObdobiChyba(CHYBA_EVIDENCE)
+    hospitalizace = (
+        _nacti_hospitalizace(session, accident.id) if accident.id is not None else []
+    )
+    ponechane = [polozka for polozka in navrh if not polozka.odstranit]
+    if not ponechane and not hospitalizace:
+        return
+    intervaly = _intervaly_navrhu(accident, navrh)
+    if ponechane and _prvotni_interval(accident) is None:
+        raise ObdobiChyba(CHYBA_DPN_BEZ_PRVOTNI)
+    if intervaly:
+        _overit_soubor_dpn(intervaly, accident)
+    _overit_prvotni_vuci_urazu(accident, _prvotni_interval(accident))
+    _overit_hospitalizace_vuci_dpn(
+        accident,
+        [_interval_hospitalizace(row) for row in hospitalizace],
+        intervaly,
+        None,
+        zmena_dpn=True,
+    )
+
+
+def _zapsat_navrh_dpn(
+    session,
+    accident: Accident,
+    navrh: list[NavrhOpakovaneDpn],
+) -> None:
+    """Zapíše rozdíl návrhu. Existující řádky aktualizuje a nemění jejich id."""
+    stored = {row.id: row for row in _ulozene_dpn(session, accident.id)}
+    kept = [polozka for polozka in navrh if not polozka.odstranit]
+    kept_ids = {polozka.period_id for polozka in kept if polozka.period_id is not None}
+    for row_id, row in stored.items():
+        if row_id not in kept_ids:
+            session.delete(row)
+    session.flush()
+    for polozka in kept:
+        if polozka.period_id is None:
+            continue
+        row = stored[polozka.period_id]
+        row.zahajeni = polozka.zahajeni
+        row.ukonceni = polozka.ukonceni
+    poradi = _dalsi_poradi(session, AccidentDpnPeriod, accident.id)
+    for polozka in kept:
+        if polozka.period_id is not None:
+            continue
+        session.add(
+            AccidentDpnPeriod(
+                accident_id=accident.id,
+                poradi=poradi,
+                zahajeni=polozka.zahajeni,
+                ukonceni=polozka.ukonceni,
+            )
+        )
+        poradi += 1
+    session.flush()
+
+
+def _aplikovat_navrh_hospitalizaci(session, accident: Accident, zmeny: ZmenyObdobi) -> None:
+    """Místo pro hospitalizace v další etapě, stále v transakci uložení úrazu.
+
+    Zápis má běžet až po úpravě DPN, aby navázal na jejich výsledný stav.
+    Chyba v této metodě vrátí i změny DPN. Teď se hospitalizace nezapisují.
+    """
+    del session, accident, zmeny
+
+
+def aplikovat_zmeny_obdobi(session, accident: Accident, zmeny: ZmenyObdobi) -> None:
+    """Ověří a zapíše období v transakci volajícího."""
+    navrh = _normalizuj_navrh(list(zmeny.opakovane_dpn))
+    _overit_navrh_v_session(session, accident, navrh)
+    _zapsat_navrh_dpn(session, accident, navrh)
+    _aplikovat_navrh_hospitalizaci(session, accident, zmeny)
+
+
 class AccidentEpisodeService:
     """Čtení a zápis období DPN a hospitalizací jednoho úrazu."""
 
@@ -741,6 +958,58 @@ class AccidentEpisodeService:
             return
         with _transaction() as owned:
             _overit_navrzene_udaje(owned, accident)
+
+    def prehled_navrhu_dpn(
+        self,
+        *,
+        accident_id: int | None,
+        accident_date: date | None,
+        dpn_od: date | None,
+        dpn_do: date | None,
+        opakovane: list[NavrhOpakovaneDpn | dict],
+        rozhodny_den: date,
+    ) -> PrehledDpn:
+        """Přehled návrhu pro tabulku. Do databáze nezapisuje a chybu nehlásí."""
+        rozhodny = _rozhodny_den(rozhodny_den)
+        nosic = _nosic_udaju(accident_id, accident_date, dpn_od, dpn_do)
+        navrh = []
+        for polozka in opakovane:
+            zaznam = _polozka_navrhu(polozka)
+            if zaznam.odstranit:
+                continue
+            navrh.append(zaznam)
+        obdobi, souvisla, neplatna, prekryv, celkem = _sestavit(
+            _intervaly_navrhu(nosic, navrh),
+            rozhodny,
+        )
+        return PrehledDpn(
+            accident_id=accident_id or 0,
+            rozhodny_den=rozhodny,
+            obdobi=obdobi,
+            souvisla_obdobi=souvisla,
+            neplatna_obdobi=neplatna,
+            prekryv=prekryv,
+            celkova_delka_k_rozhodnemu_dni=celkem,
+        )
+
+    def overit_navrh_opakovane_dpn(
+        self,
+        *,
+        accident_id: int | None,
+        accident_date: date | None,
+        dpn_od: date | None,
+        dpn_do: date | None,
+        opakovane: list[NavrhOpakovaneDpn | dict],
+    ) -> None:
+        """Ověří návrh proti pravidlům a uloženým hospitalizacím. Nic nezapisuje."""
+        navrh = _normalizuj_navrh(opakovane)
+        nosic = _nosic_udaju(accident_id, accident_date, dpn_od, dpn_do)
+        with _transaction() as session:
+            _overit_navrh_v_session(session, nosic, navrh)
+
+    def ma_evidenci_dpn(self, period_id: int) -> bool:
+        with _transaction() as session:
+            return _ma_evidenci(session, period_id)
 
     def nacist_dpn(self, accident_id: int, *, rozhodny_den: date) -> PrehledDpn:
         rozhodny = _rozhodny_den(rozhodny_den)

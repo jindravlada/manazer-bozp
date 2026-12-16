@@ -78,12 +78,13 @@ class AccidentKindInfoMovePhase96hTestCase(unittest.TestCase):
                 if field is not None and field.widget() is not None:
                     widget = field.widget()
                     break
-            if widget is uraz.dpn_duration_label:
+            if widget is uraz.dpn_duration_row:
                 duration_row = row
             if widget is uraz.druh_urazu_info_label:
                 info_row = row
         self.assertGreaterEqual(duration_row, 0)
-        self.assertEqual(info_row, duration_row + 1)
+        self.assertEqual(info_row, duration_row + 2)
+        self.assertIs(uraz.dpn_duration_label.parentWidget(), uraz.dpn_duration_row)
 
     def test_fatal_info_under_dpn(self) -> None:
         uraz = TabUraz()

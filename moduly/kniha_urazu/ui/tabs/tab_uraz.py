@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPushButton,
     QRadioButton,
     QSizePolicy,
     QSpinBox,
@@ -84,6 +85,12 @@ class TabUraz(QWidget):
 
         self.dpn_duration_label = QLabel()
         self.dpn_duration_label.setObjectName("InfoText")
+        self.dpn_celkem_label = QLabel()
+        self.dpn_celkem_label.setObjectName("InfoText")
+        celkem_font = self.dpn_celkem_label.font()
+        celkem_font.setBold(True)
+        self.dpn_celkem_label.setFont(celkem_font)
+        self.dpn_celkem_label.setVisible(False)
 
         self.druh_urazu_info_label = QLabel()
         self.druh_urazu_info_label.setObjectName("InfoText")
@@ -151,8 +158,31 @@ class TabUraz(QWidget):
         form.addRow("Podezření na trestný čin:", tc_layout)
         form.addRow(self.accident_datetime_row)
         form.addRow(self.accident_date_delay_warning)
+        self.pridat_dalsi_dpn_button = QPushButton("Přidat další DPN")
+        self.pridat_dalsi_dpn_button.setEnabled(False)
+        self.pridat_dalsi_dpn_button.setSizePolicy(
+            QSizePolicy.Policy.Fixed,
+            QSizePolicy.Policy.Fixed,
+        )
+        self.dpn_duration_row = QWidget()
+        duration_layout = QHBoxLayout(self.dpn_duration_row)
+        duration_layout.setContentsMargins(0, 0, 0, 0)
+        duration_layout.setSpacing(24)
+        duration_layout.addWidget(self.dpn_duration_label)
+        duration_layout.addWidget(self.dpn_celkem_label)
+        duration_layout.addStretch()
+
+        self.dpn_akce_row = QWidget()
+        akce_layout = QHBoxLayout(self.dpn_akce_row)
+        akce_layout.setContentsMargins(0, 0, 0, 0)
+        akce_layout.setSpacing(8)
+        akce_layout.addWidget(self.pridat_dalsi_dpn_button)
+        # Vpravo zůstává místo pro budoucí ovládání hospitalizace.
+        akce_layout.addStretch(1)
+
         form.addRow(self.dpn_range_row)
-        form.addRow(self.dpn_duration_label)
+        form.addRow(self.dpn_duration_row)
+        form.addRow(self.dpn_akce_row)
         form.addRow(self.druh_urazu_info_label)
         form.addRow(self.dpn_kind_warning_label)
         self._add_required_row(form, "Druh zranění:", self.druh_zraneni)
@@ -225,13 +255,18 @@ class TabUraz(QWidget):
         self._refresh_accident_date_delay_warning()
         self.refresh_dpn_kind_warning()
 
+    def nastav_dpn_celkem(self, *, zobrazit: bool, dnu: int | None) -> None:
+        """Součet všech DPN v návrhu. Bez opakovaného období se nezobrazuje."""
+        if not zobrazit:
+            self.dpn_celkem_label.clear()
+            self.dpn_celkem_label.setVisible(False)
+            return
+        self.dpn_celkem_label.setText(f"DPN celkem: {_text_dnu(dnu)}")
+        self.dpn_celkem_label.setVisible(True)
+
     def _refresh_dpn_duration(self) -> None:
         days = dpn_calendar_days(self.dpn_od.get_date(), self.dpn_do.get_date())
-        if days is None:
-            text = "—"
-        else:
-            text = f"{days} dní"
-        self.dpn_duration_label.setText(f"Pracovní neschopnost celkem: {text}")
+        self.dpn_duration_label.setText(f"Délka prvotní DPN: {_text_dnu(days)}")
         self.refresh_dpn_kind_warning()
 
     def refresh_dpn_kind_warning(self, druh_urazu: str | None = None) -> None:
@@ -367,3 +402,9 @@ class TabUraz(QWidget):
         self._refresh_dpn_duration()
         self.refresh_dpn_kind_warning(getattr(accident, "druh_urazu", "") or "")
         self.refresh_date_and_kind_hints()
+
+
+def _text_dnu(dnu: int | None) -> str:
+    if dnu is None:
+        return "—"
+    return f"{dnu} dní"
