@@ -40,6 +40,19 @@ from moduly.statistiky.jadro.vypocet import (
     klasifikovat_pracovni_uraz,
     spocitat_absolutni_ukazatele,
 )
+from moduly.statistiky.jadro.profil import (
+    DUVOD_HISTORIE_NEUPOZNI_PRAVIDLO,
+    DUVOD_NELZE_VYLOUCIT_DEN_VZNIKU,
+    METODA_DNU_DPN_A,
+    METODA_DNU_DPN_B,
+    NEOMEZENA_DELKA_DPN,
+    STANDARDNI_STATISTIKA,
+    NeomezenaDelkaDpn,
+    OtiskStatistickehoProfilu,
+    StatistickyProfil,
+    VysledekPodleProfilu,
+    spocitat_podle_profilu,
+)
 from moduly.statistiky.jadro.ltif import (
     DUVOD_NULOVE_HODINY,
     METODIKA_LTIFR_A,
@@ -136,4 +149,15 @@ __all__ = [
     "UkazatelLtif",
     "UkazateleLtif",
     "spocitat_ltif",
+    "DUVOD_HISTORIE_NEUPOZNI_PRAVIDLO",
+    "DUVOD_NELZE_VYLOUCIT_DEN_VZNIKU",
+    "METODA_DNU_DPN_A",
+    "METODA_DNU_DPN_B",
+    "NEOMEZENA_DELKA_DPN",
+    "STANDARDNI_STATISTIKA",
+    "NeomezenaDelkaDpn",
+    "OtiskStatistickehoProfilu",
+    "StatistickyProfil",
+    "VysledekPodleProfilu",
+    "spocitat_podle_profilu",
 ]
