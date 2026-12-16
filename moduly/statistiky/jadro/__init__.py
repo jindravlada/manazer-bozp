@@ -12,9 +12,12 @@ from moduly.statistiky.jadro.druhy import (
     DRUH_ZAVAZNY,
 )
 from moduly.statistiky.jadro.modely import (
+    STAV_HOSPITALIZACE_ANO,
+    STAV_HOSPITALIZACE_NE,
     ZDROJ_HISTORICKY,
     ZDROJ_KNIHA_URAZU,
     AnonymizovanyPracovniUraz,
+    Hospitalizace,
     MesicniStatistickyVstup,
     SledovaneObdobi,
 )
@@ -39,6 +42,22 @@ from moduly.statistiky.jadro.vypocet import (
     KlasifikacePracovnihoUrazu,
     klasifikovat_pracovni_uraz,
     spocitat_absolutni_ukazatele,
+)
+from moduly.statistiky.jadro.hospitalizace import (
+    DUVOD_DELKA_HOSPITALIZACE_BEZ_POTVRZENI,
+    DUVOD_HOSPITALIZACE_BEZ_DELKY,
+    DUVOD_HISTORICKA_DELKA_HOSPITALIZACE_BEZ_ROZLOZENI,
+    DUVOD_NELZE_VYLOUCIT_DEN_HOSPITALIZACE,
+    DUVOD_NEPLATNY_INTERVAL_HOSPITALIZACE,
+    DUVOD_NEZNAMA_HOSPITALIZACE,
+    DUVOD_NEZNAMY_STAV_HISTORICKE_HOSPITALIZACE,
+    DUVOD_PRUBEZNA_HOSPITALIZACE,
+    DUVOD_ROZPOR_HOSPITALIZACE,
+    DUVOD_VICENASOBNA_HISTORICKA_DELKA,
+    METODA_DNU_HOSPITALIZACE_A,
+    METODA_DNU_HOSPITALIZACE_B,
+    VysledekHospitalizace,
+    spocitat_hospitalizaci,
 )
 from moduly.statistiky.jadro.profil import (
     DUVOD_HISTORIE_NEUPOZNI_PRAVIDLO,
@@ -92,6 +111,9 @@ from moduly.statistiky.jadro.dny_dpn import (
 __all__ = [
     "AbsolutniUkazateleUrazovosti",
     "AnonymizovanyPracovniUraz",
+    "Hospitalizace",
+    "STAV_HOSPITALIZACE_ANO",
+    "STAV_HOSPITALIZACE_NE",
     "DRUH_BEZ_PRACOVNI_NESCHOPNOSTI",
     "DRUH_S_DPN_DELSI_NEZ_3",
     "DRUH_S_DPN_NEPRESAHUJICI_3",
@@ -160,4 +182,18 @@ __all__ = [
     "StatistickyProfil",
     "VysledekPodleProfilu",
     "spocitat_podle_profilu",
+    "DUVOD_DELKA_HOSPITALIZACE_BEZ_POTVRZENI",
+    "DUVOD_HOSPITALIZACE_BEZ_DELKY",
+    "DUVOD_HISTORICKA_DELKA_HOSPITALIZACE_BEZ_ROZLOZENI",
+    "DUVOD_NELZE_VYLOUCIT_DEN_HOSPITALIZACE",
+    "DUVOD_NEPLATNY_INTERVAL_HOSPITALIZACE",
+    "DUVOD_NEZNAMA_HOSPITALIZACE",
+    "DUVOD_NEZNAMY_STAV_HISTORICKE_HOSPITALIZACE",
+    "DUVOD_PRUBEZNA_HOSPITALIZACE",
+    "DUVOD_ROZPOR_HOSPITALIZACE",
+    "DUVOD_VICENASOBNA_HISTORICKA_DELKA",
+    "METODA_DNU_HOSPITALIZACE_A",
+    "METODA_DNU_HOSPITALIZACE_B",
+    "VysledekHospitalizace",
+    "spocitat_hospitalizaci",
 ]

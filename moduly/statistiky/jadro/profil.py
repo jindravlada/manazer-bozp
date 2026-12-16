@@ -41,6 +41,12 @@ from moduly.statistiky.jadro.dny_dpn import (
     _vysledek,
     spocitat_dny_dpn,
 )
+from moduly.statistiky.jadro.hospitalizace import (
+    METODA_DNU_HOSPITALIZACE_A,
+    METODA_DNU_HOSPITALIZACE_B,
+    VysledekHospitalizace,
+    spocitat_hospitalizaci,
+)
 from moduly.statistiky.jadro.ltif import (
     METODIKA_LTIFR_A,
     METODIKA_LTIFR_B,
@@ -67,6 +73,7 @@ from moduly.statistiky.jadro.vypocet import klasifikovat_pracovni_uraz
 METODA_DNU_DPN_A = "a"
 METODA_DNU_DPN_B = "b"
 _METODY_DNU = frozenset({METODA_DNU_DPN_A, METODA_DNU_DPN_B})
+_METODY_HOSPITALIZACE = frozenset({METODA_DNU_HOSPITALIZACE_A, METODA_DNU_HOSPITALIZACE_B})
 _ROZSAHY = frozenset(
     {
         ROZSAH_VSECHNY_DPN,
@@ -96,6 +103,9 @@ _PARAMETRY = (
     "maximalni_delka_dpn",
     "metoda_dnu_dpn",
     "rozsah_dpn",
+    "minimalni_delka_hospitalizace",
+    "zahrnout_den_vzniku_hospitalizace",
+    "metoda_dnu_hospitalizace",
 )
 
 
@@ -123,6 +133,9 @@ class OtiskStatistickehoProfilu:
     maximalni_delka_dpn: int | NeomezenaDelkaDpn
     metoda_dnu_dpn: str
     rozsah_dpn: str
+    minimalni_delka_hospitalizace: int
+    zahrnout_den_vzniku_hospitalizace: bool
+    metoda_dnu_hospitalizace: str
 
 
 class StatistickyProfil:
@@ -150,6 +163,9 @@ class StatistickyProfil:
         maximalni_delka_dpn: int | NeomezenaDelkaDpn = NEOMEZENA_DELKA_DPN,
         metoda_dnu_dpn: str = METODA_DNU_DPN_A,
         rozsah_dpn: str = ROZSAH_VSECHNY_DPN,
+        minimalni_delka_hospitalizace: int = 1,
+        zahrnout_den_vzniku_hospitalizace: bool = True,
+        metoda_dnu_hospitalizace: str = METODA_DNU_HOSPITALIZACE_A,
         nemenny: bool = False,
     ) -> None:
         object.__setattr__(self, "_hotovy", False)
@@ -168,6 +184,9 @@ class StatistickyProfil:
                 maximalni_delka_dpn=maximalni_delka_dpn,
                 metoda_dnu_dpn=metoda_dnu_dpn,
                 rozsah_dpn=rozsah_dpn,
+                minimalni_delka_hospitalizace=minimalni_delka_hospitalizace,
+                zahrnout_den_vzniku_hospitalizace=zahrnout_den_vzniku_hospitalizace,
+                metoda_dnu_hospitalizace=metoda_dnu_hospitalizace,
             )
         )
         object.__setattr__(self, "nemenny", bool(nemenny))
@@ -203,6 +222,9 @@ class StatistickyProfil:
             maximalni_delka_dpn=self.maximalni_delka_dpn,
             metoda_dnu_dpn=self.metoda_dnu_dpn,
             rozsah_dpn=self.rozsah_dpn,
+            minimalni_delka_hospitalizace=self.minimalni_delka_hospitalizace,
+            zahrnout_den_vzniku_hospitalizace=self.zahrnout_den_vzniku_hospitalizace,
+            metoda_dnu_hospitalizace=self.metoda_dnu_hospitalizace,
         )
 
     def _uloz(self, parametry: dict[str, object]) -> None:
@@ -219,6 +241,7 @@ class VysledekPodleProfilu:
     ltifr: UkazatelLtif
     ltisr: UkazatelLtif
     metodicke_dny: VysledekPoctuDnu
+    hospitalizace: VysledekHospitalizace
 
 
 def spocitat_podle_profilu(
@@ -285,6 +308,14 @@ def spocitat_podle_profilu(
             citatel_chybi=dny.stav == STAV_NEUPLNY and dny.hodnota is None,
         ),
         metodicke_dny=dny,
+        hospitalizace=spocitat_hospitalizaci(
+            urazy,
+            obdobi,
+            rozhodny_den=rozhodny_den,
+            minimalni_delka=otisk.minimalni_delka_hospitalizace,
+            zahrnout_den_vzniku=otisk.zahrnout_den_vzniku_hospitalizace,
+            metoda=otisk.metoda_dnu_hospitalizace,
+        ),
     )
 
 
@@ -701,6 +732,19 @@ def _overit_parametry(**parametry: object) -> dict[str, object]:
         "maximalni_delka_dpn": _maximalni_delka(parametry["maximalni_delka_dpn"]),
         "metoda_dnu_dpn": _vyber(parametry["metoda_dnu_dpn"], _METODY_DNU, "Metoda výpočtu dnů DPN"),
         "rozsah_dpn": _vyber(parametry["rozsah_dpn"], _ROZSAHY, "Rozsah započítávaných DPN"),
+        "minimalni_delka_hospitalizace": _kladna_delka(
+            parametry["minimalni_delka_hospitalizace"],
+            "Minimální délka hospitalizace",
+        ),
+        "zahrnout_den_vzniku_hospitalizace": _logicka(
+            parametry["zahrnout_den_vzniku_hospitalizace"],
+            "Zahrnutí dne vzniku do hospitalizace",
+        ),
+        "metoda_dnu_hospitalizace": _vyber(
+            parametry["metoda_dnu_hospitalizace"],
+            _METODY_HOSPITALIZACE,
+            "Metoda výpočtu dnů hospitalizace",
+        ),
     }
 
 

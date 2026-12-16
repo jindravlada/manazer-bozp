@@ -27,6 +27,10 @@ ZDROJ_KNIHA_URAZU = "kniha_urazu"
 ZDROJ_HISTORICKY = "historicky"
 _ZNAMA_ZDROJE = frozenset({ZDROJ_KNIHA_URAZU, ZDROJ_HISTORICKY})
 
+STAV_HOSPITALIZACE_ANO = "ano"
+STAV_HOSPITALIZACE_NE = "ne"
+_STAVY_HOSPITALIZACE = frozenset({STAV_HOSPITALIZACE_ANO, STAV_HOSPITALIZACE_NE})
+
 
 def _zdroj(value: str | None) -> str | None:
     if value is None:
@@ -144,6 +148,38 @@ def _prumerny_pocet_zamestnancu(value: Decimal | int | str) -> Decimal:
 
 
 @dataclass(frozen=True, slots=True)
+class Hospitalizace:
+    """Jedna hospitalizace v důsledku jednoho pracovního úrazu.
+
+    Obě data mohou chybět. ``znama_delka`` je pak délka bez intervalu a sama
+    neříká, že platí k rozhodnému dni. Druh úrazu se do těchto polí nepřenáší.
+    """
+
+    zahajeni: date | None = None
+    ukonceni: date | None = None
+    znama_delka: int | None = None
+    znama_delka_plati_k_rozhodnemu_dni: bool | None = None
+
+    def __post_init__(self) -> None:
+        _volitelne_datum(self.zahajeni, "Začátek hospitalizace")
+        _volitelne_datum(self.ukonceni, "Konec hospitalizace")
+        if self.znama_delka is not None:
+            _cele_nezaporne(self.znama_delka, "Známá délka hospitalizace")
+        if self.znama_delka_plati_k_rozhodnemu_dni not in (None, True):
+            raise ValueError(
+                "Použitelnost známé délky hospitalizace k rozhodnému dni "
+                "lze označit jen kladně. Chybějící údaj se předává jako None."
+            )
+        if (
+            self.znama_delka_plati_k_rozhodnemu_dni is True
+            and self.znama_delka is None
+        ):
+            raise ValueError(
+                "Použitelnost známé délky hospitalizace vyžaduje samotnou délku."
+            )
+
+
+@dataclass(frozen=True, slots=True)
 class AnonymizovanyPracovniUraz:
     """Jeden evidovaný případ úrazu jedné osoby.
 
@@ -160,6 +196,10 @@ class AnonymizovanyPracovniUraz:
 
     ``znama_delka_dpn`` je délka bez časového intervalu. Sama o sobě
     neříká, že platí k rozhodnému dni. To se označuje jen kladně.
+
+    ``stav_hospitalizace`` je None, dokud není potvrzena hospitalizace
+    nebo její absence. Samotný druh závažného úrazu ani chybějící seznam
+    hospitalizací tuto absenci nepotvrzují.
     """
 
     datum_vzniku: date | None
@@ -171,6 +211,8 @@ class AnonymizovanyPracovniUraz:
     zdroj: str | None = None
     znama_delka_dpn: int | None = None
     znama_delka_dpn_plati_k_rozhodnemu_dni: bool | None = None
+    stav_hospitalizace: str | None = None
+    hospitalizace: tuple[Hospitalizace, ...] = ()
 
     def __post_init__(self) -> None:
         _volitelne_datum(self.datum_vzniku, "Datum vzniku")
@@ -198,3 +240,27 @@ class AnonymizovanyPracovniUraz:
             and self.znama_delka_dpn is None
         ):
             raise ValueError("Použitelnost známé délky DPN vyžaduje samotnou délku.")
+        object.__setattr__(self, "stav_hospitalizace", _stav_hospitalizace(self.stav_hospitalizace))
+        object.__setattr__(self, "hospitalizace", _seznam_hospitalizaci(self.hospitalizace))
+
+
+def _stav_hospitalizace(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if type(value) is not str or value not in _STAVY_HOSPITALIZACE:
+        raise ValueError(
+            "Stav hospitalizace musí být potvrzená hospitalizace, "
+            "potvrzená absence, nebo None pro neznámý stav."
+        )
+    return value
+
+
+def _seznam_hospitalizaci(
+    value: tuple[Hospitalizace, ...] | list[Hospitalizace],
+) -> tuple[Hospitalizace, ...]:
+    if type(value) not in (tuple, list):
+        raise TypeError("Hospitalizace úrazu musí být seznam záznamů.")
+    for polozka in value:
+        if type(polozka) is not Hospitalizace:
+            raise TypeError("Položka hospitalizace musí být Hospitalizace.")
+    return tuple(value)
