@@ -69,14 +69,15 @@ class SledovaneObdobi:
 class MesicniStatistickyVstup:
     """Měsíční vstup pro relativní ukazatele za celou organizaci.
 
-    Průměrný počet zaměstnanců má nejvýše dvě desetinná místa.
-    Hodnota 0 je známá nula, ne chybějící údaj.
+    Počet zaměstnanců a odpracované hodiny jsou na sobě nezávislé a oba
+    mohou chybět. None je chybějící údaj, nula je známá nula. Záporná
+    hodnota není přípustná. Průměr zaměstnanců má nejvýše dvě desetinná místa.
     """
 
     rok: int
     mesic: int
-    prumerny_pocet_zamestnancu: Decimal
-    odpracovane_hodiny: int
+    prumerny_pocet_zamestnancu: Decimal | None = None
+    odpracovane_hodiny: int | None = None
 
     def __post_init__(self) -> None:
         if type(self.rok) is not int:
@@ -90,13 +91,25 @@ class MesicniStatistickyVstup:
         object.__setattr__(
             self,
             "prumerny_pocet_zamestnancu",
-            _prumerny_pocet_zamestnancu(self.prumerny_pocet_zamestnancu),
+            _volitelny_pocet_zamestnancu(self.prumerny_pocet_zamestnancu),
         )
         object.__setattr__(
             self,
             "odpracovane_hodiny",
-            _cele_nezaporne(self.odpracovane_hodiny, "Počet odpracovaných hodin"),
+            _volitelne_hodiny(self.odpracovane_hodiny),
         )
+
+
+def _volitelny_pocet_zamestnancu(value: Decimal | int | str | None) -> Decimal | None:
+    if value is None:
+        return None
+    return _prumerny_pocet_zamestnancu(value)
+
+
+def _volitelne_hodiny(value: int | None) -> int | None:
+    if value is None:
+        return None
+    return _cele_nezaporne(value, "Počet odpracovaných hodin")
 
 
 def _prumerny_pocet_zamestnancu(value: Decimal | int | str) -> Decimal:

@@ -85,6 +85,20 @@ class MesicniVstupTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             MesicniStatistickyVstup(2024, 6, Decimal("1.00"), -1)
 
+    def test_zamestnanci_a_hodiny_jsou_nezavisle_nepovinne(self) -> None:
+        obe = MesicniStatistickyVstup(2024, 1, Decimal("10.00"), 100)
+        jen_zamestnanci = MesicniStatistickyVstup(2024, 1, prumerny_pocet_zamestnancu=0)
+        jen_hodiny = MesicniStatistickyVstup(2024, 1, odpracovane_hodiny=0)
+        zadne = MesicniStatistickyVstup(2024, 1)
+        self.assertEqual(obe.prumerny_pocet_zamestnancu, Decimal("10.00"))
+        self.assertEqual(obe.odpracovane_hodiny, 100)
+        self.assertEqual(jen_zamestnanci.prumerny_pocet_zamestnancu, Decimal("0.00"))
+        self.assertIsNone(jen_zamestnanci.odpracovane_hodiny)
+        self.assertIsNone(jen_hodiny.prumerny_pocet_zamestnancu)
+        self.assertEqual(jen_hodiny.odpracovane_hodiny, 0)
+        self.assertIsNone(zadne.prumerny_pocet_zamestnancu)
+        self.assertIsNone(zadne.odpracovane_hodiny)
+
 
 class AbsolutniUkazateleTest(unittest.TestCase):
     bozp_skip_schema_guard = True
