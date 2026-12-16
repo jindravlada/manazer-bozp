@@ -2,9 +2,22 @@
 
 Každý evidovaný případ jedné osoby se počítá jednou. Závažný a smrtelný
 úraz se smí překrývat s jednoznačně určenou DPN. Kategorie s DPN a bez DPN
-se nepřekrývají. Při rozporu vstupů není úraz ani v jedné z nich a je
-metodicky nejednoznačný. Chybějící údaj kategorii nezaloží. Délka
-neukončené pracovní neschopnosti se počítá k předanému rozhodnému dni.
+se nepřekrývají. Chybějící údaj není potvrzená neexistence DPN.
+
+Druh nepřesahující 3 kalendářní dny bez začátku i konce DPN je úraz bez DPN
+jen u záznamu ze současné Knihy úrazů. U historického a neznámého zdroje
+tento druh sám neexistenci DPN nepotvrzuje. Stejný druh s platným začátkem
+k rozhodnému dni je úraz s DPN. Druh delší než 3 kalendářní dny bez začátku
+DPN je metodicky nejednoznačný.
+
+Kategorie nad 3 dny se k rozhodnému dni řídí délkou do tohoto dne včetně.
+Dny po rozhodném dni se nezapočítávají ani u už ukončené DPN. Celková délka
+ukončené DPN se vede zvlášť. Rozpor s druhem se u ukončené DPN posuzuje
+podle této celkové délky, u neukončené podle délky k rozhodnému dni.
+
+Délka je v kalendářních dnech včetně obou krajů. Začátek po rozhodném dni
+ještě nevznikl. Vyplněný konec bez začátku je nejednoznačný a délku nemá.
+Pravidla jsou pevná a nečtou uživatelské nastavení.
 """
 
 from __future__ import annotations
@@ -17,18 +30,24 @@ from moduly.statistiky.jadro.druhy import (
     druh_je_zavazny,
     druh_rika_bez_dpn,
     druh_rika_dpn_delsi_nez_3,
-    druh_rika_dpn_ne_delsi_nez_3,
-    druh_rika_s_dpn,
+    druh_rika_dpn_nepresahujici_3,
 )
-from moduly.statistiky.jadro.modely import AnonymizovanyPracovniUraz, SledovaneObdobi
+from moduly.statistiky.jadro.modely import (
+    ZDROJ_KNIHA_URAZU,
+    AnonymizovanyPracovniUraz,
+    SledovaneObdobi,
+)
 
 
 @dataclass(frozen=True, slots=True)
 class KlasifikacePracovnihoUrazu:
     """Zařazení jednoho případu k rozhodnému dni.
 
-    ``metodicky_nejednoznacny`` znamená, že se údaje o DPN rozcházejí.
-    Takový úraz není zároveň s DPN a bez DPN. Délka se z druhu nedopočítává.
+    ``metodicky_nejednoznacny`` znamená rozpor, neplatný nebo neúplný interval
+    nebo druh delší než 3 dny bez vzniklé DPN. Rozpor „bez DPN“ a vzniklé DPN
+    nedává ani jednu z těchto kategorií. Hranici nad 3 dny určuje délka
+    k rozhodnému dni. ``celkova_delka_ukoncene_dpn`` je celý platný interval
+    a do této hranice se nepočítá. Délka se z druhu nedopočítává.
     """
 
     zapocten: bool
@@ -38,6 +57,8 @@ class KlasifikacePracovnihoUrazu:
     zavazny: bool
     smrtelny: bool
     metodicky_nejednoznacny: bool
+    delka_dpn_k_rozhodnemu_dni: int | None
+    celkova_delka_ukoncene_dpn: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,44 +146,67 @@ def _klasifikovat(
     obdobi: SledovaneObdobi,
     rozhodny_den: date,
 ) -> KlasifikacePracovnihoUrazu:
-    vznikla, zacatek_po_rozhodnem, delka = _datova_dpn(uraz, rozhodny_den)
-    bez_z_druhu = druh_rika_bez_dpn(uraz.druh_urazu)
-    s_z_druhu = druh_rika_s_dpn(uraz.druh_urazu)
-    nad3_z_druhu = druh_rika_dpn_delsi_nez_3(uraz.druh_urazu)
-    ne_nad3_z_druhu = druh_rika_dpn_ne_delsi_nez_3(uraz.druh_urazu)
-    bez_narok = bez_z_druhu or uraz.bez_pracovni_neschopnosti is True
-    # Textový druh nesmí založit DPN, která k rozhodnému dni ještě nezačala.
-    s_z_druhu_k_dni = s_z_druhu and not zacatek_po_rozhodnem
-    s_narok = vznikla or s_z_druhu_k_dni
-    nad3_z_dat = delka is not None and delka > 3
-    ne_nad3_z_dat = delka is not None and delka <= 3
+    vznikla, zacatek_po_rozhodnem, delka_k_dni, celkova = _datova_dpn(
+        uraz, rozhodny_den
+    )
+    druh_do_3 = druh_rika_dpn_nepresahujici_3(uraz.druh_urazu)
+    druh_nad_3 = druh_rika_dpn_delsi_nez_3(uraz.druh_urazu)
+    obe_data_prazdna = uraz.dpn_od is None and uraz.dpn_do is None
+    # Pravidlo Knihy se nevztahuje na historický ani neznámý zdroj.
+    bez_z_knihy = (
+        uraz.zdroj == ZDROJ_KNIHA_URAZU and druh_do_3 and obe_data_prazdna
+    )
+    bez_narok = (
+        druh_rika_bez_dpn(uraz.druh_urazu)
+        or uraz.bez_pracovni_neschopnosti is True
+        or bez_z_knihy
+    )
+    s_narok = vznikla
+    # U ukončené DPN druh porovnáváme s celou délkou, hranici nad 3 dny
+    # v této klasifikaci určuje jen délka k rozhodnému dni.
+    delka_pro_rozpor = celkova if celkova is not None else delka_k_dni
+    nad3_k_dni = delka_k_dni is not None and delka_k_dni > 3
+    nad3_pro_rozpor = delka_pro_rozpor is not None and delka_pro_rozpor > 3
+    ne_nad3_pro_rozpor = delka_pro_rozpor is not None and delka_pro_rozpor <= 3
+    neplatny_interval = (
+        uraz.dpn_od is not None
+        and uraz.dpn_do is not None
+        and uraz.dpn_do < uraz.dpn_od
+    )
+    chybi_zacatek = uraz.dpn_od is None and uraz.dpn_do is not None
 
-    spor_bez_a_s = bez_narok and (s_z_druhu or vznikla or zacatek_po_rozhodnem)
-    spor_druh_a_budouci_zacatek = s_z_druhu and zacatek_po_rozhodnem
+    spor_bez_a_s = bez_narok and (s_narok or zacatek_po_rozhodnem or druh_nad_3)
+    druh_nad_3_bez_vznikle_dpn = druh_nad_3 and not s_narok
     spor_delky = (
-        not spor_bez_a_s
-        and not spor_druh_a_budouci_zacatek
-        and s_narok
+        s_narok
+        and not spor_bez_a_s
         and (
-            (nad3_z_druhu and ne_nad3_z_dat)
-            or (ne_nad3_z_druhu and nad3_z_dat)
+            (druh_nad_3 and ne_nad3_pro_rozpor)
+            or (druh_do_3 and nad3_pro_rozpor)
         )
     )
 
-    if spor_bez_a_s or spor_druh_a_budouci_zacatek:
+    if chybi_zacatek:
         bez_dpn = False
         s_dpn = False
         delsi_nez_3 = False
         nejednoznacny = True
-    elif spor_delky:
+        delka_k_dni = None
+        celkova = None
+    elif spor_bez_a_s or druh_nad_3_bez_vznikle_dpn:
         bez_dpn = False
-        s_dpn = True
+        s_dpn = False
         delsi_nez_3 = False
+        nejednoznacny = True
+    elif spor_delky or neplatny_interval:
+        bez_dpn = False
+        s_dpn = s_narok
+        delsi_nez_3 = s_dpn and nad3_k_dni
         nejednoznacny = True
     else:
         bez_dpn = bez_narok
         s_dpn = s_narok
-        delsi_nez_3 = s_dpn and (nad3_z_dat or (nad3_z_druhu and delka is None))
+        delsi_nez_3 = s_dpn and nad3_k_dni
         nejednoznacny = False
 
     zapocten = uraz.datum_vzniku is not None and obdobi.obsahuje(uraz.datum_vzniku)
@@ -174,24 +218,36 @@ def _klasifikovat(
         zavazny=druh_je_zavazny(uraz.druh_urazu),
         smrtelny=druh_je_smrtelny(uraz.druh_urazu),
         metodicky_nejednoznacny=nejednoznacny,
+        delka_dpn_k_rozhodnemu_dni=delka_k_dni,
+        celkova_delka_ukoncene_dpn=celkova,
     )
 
 
 def _datova_dpn(
     uraz: AnonymizovanyPracovniUraz,
     rozhodny_den: date,
-) -> tuple[bool, bool, int | None]:
-    """Vrátí (vznikla k rozhodnému dni, začátek je až po něm, známá délka).
+) -> tuple[bool, bool, int | None, int | None]:
+    """Vrátí vznik, začátek po rozhodném dni, délku k němu a celkovou délku.
 
-    Začátek až po rozhodném dni není vzniklá DPN a délku nezakládá.
-    Neplatný interval délku nemá. Chybějící začátek není úraz bez DPN.
+    Délka k rozhodnému dni končí tímto dnem i u už ukončené DPN. Celková
+    délka je platný uzavřený interval a na rozhodném dni nezávisí. Začátek
+    až po rozhodném dni není vzniklá DPN. Neplatný nebo neúplný interval
+    délku k rozhodnému dni nemá.
     """
+    celkova = None
+    if (
+        uraz.dpn_od is not None
+        and uraz.dpn_do is not None
+        and uraz.dpn_do >= uraz.dpn_od
+    ):
+        celkova = (uraz.dpn_do - uraz.dpn_od).days + 1
     if uraz.dpn_od is None:
-        return False, False, None
+        return False, False, None, None
     if uraz.dpn_od > rozhodny_den:
-        return False, True, None
+        return False, True, None, celkova
     if uraz.dpn_do is None:
-        return True, False, (rozhodny_den - uraz.dpn_od).days + 1
+        return True, False, (rozhodny_den - uraz.dpn_od).days + 1, None
     if uraz.dpn_do < uraz.dpn_od:
-        return True, False, None
-    return True, False, (uraz.dpn_do - uraz.dpn_od).days + 1
+        return True, False, None, None
+    konec = uraz.dpn_do if uraz.dpn_do <= rozhodny_den else rozhodny_den
+    return True, False, (konec - uraz.dpn_od).days + 1, celkova

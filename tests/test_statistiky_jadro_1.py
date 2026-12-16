@@ -13,6 +13,8 @@ from moduly.statistiky.jadro import (
     DRUH_S_DPN_NEPRESAHUJICI_3,
     DRUH_SMRTELNY,
     DRUH_ZAVAZNY,
+    ZDROJ_HISTORICKY,
+    ZDROJ_KNIHA_URAZU,
     AnonymizovanyPracovniUraz,
     MesicniStatistickyVstup,
     SledovaneObdobi,
@@ -134,14 +136,40 @@ class AbsolutniUkazateleTest(unittest.TestCase):
         self.assertEqual(tri_dny.dpn_delsi_nez_3_kalendarni_dny, 0)
         self.assertEqual(ctyri_dny.s_dpn, 1)
         self.assertEqual(ctyri_dny.dpn_delsi_nez_3_kalendarni_dny, 1)
-
-    def test_ukoncena_dpn_se_neorezava_rozhodnym_dnem(self) -> None:
-        vysledek = _spocitat(
-            _uraz(dpn_od=date(2024, 6, 1), dpn_do=date(2024, 6, 10)),
-            rozhodny_den=date(2024, 6, 2),
+        s_druhem = _spocitat(
+            _uraz(druh_urazu=KIND_DO_3, dpn_od=date(2024, 6, 10), dpn_do=None),
+            rozhodny_den=date(2024, 6, 13),
         )
-        self.assertEqual(vysledek.s_dpn, 1)
-        self.assertEqual(vysledek.dpn_delsi_nez_3_kalendarni_dny, 1)
+        self.assertEqual(s_druhem.s_dpn, 1)
+        self.assertEqual(s_druhem.bez_dpn, 0)
+        self.assertEqual(s_druhem.dpn_delsi_nez_3_kalendarni_dny, 1)
+        self.assertEqual(s_druhem.metodicky_nejednoznacne, 1)
+
+    def test_ukoncena_dpn_se_k_rozhodnemu_dni_pocita_jen_do_nej(self) -> None:
+        uraz = _uraz(
+            datum_vzniku=date(2024, 12, 10),
+            dpn_od=date(2024, 12, 10),
+            dpn_do=date(2024, 12, 20),
+        )
+        klasifikace = klasifikovat_pracovni_uraz(
+            uraz,
+            ROK,
+            rozhodny_den=date(2024, 12, 12),
+        )
+        self.assertTrue(klasifikace.s_dpn)
+        self.assertFalse(klasifikace.bez_dpn)
+        self.assertFalse(klasifikace.dpn_delsi_nez_3_kalendarni_dny)
+        self.assertFalse(klasifikace.metodicky_nejednoznacny)
+        self.assertEqual(klasifikace.delka_dpn_k_rozhodnemu_dni, 3)
+        self.assertEqual(klasifikace.celkova_delka_ukoncene_dpn, 11)
+        po_ukonceni = klasifikovat_pracovni_uraz(
+            uraz,
+            ROK,
+            rozhodny_den=date(2024, 12, 31),
+        )
+        self.assertEqual(po_ukonceni.delka_dpn_k_rozhodnemu_dni, 11)
+        self.assertEqual(po_ukonceni.celkova_delka_ukoncene_dpn, 11)
+        self.assertTrue(po_ukonceni.dpn_delsi_nez_3_kalendarni_dny)
 
     def test_kategorie_se_prekryvaji(self) -> None:
         vysledek = _spocitat(
@@ -167,14 +195,12 @@ class AbsolutniUkazateleTest(unittest.TestCase):
         vysledek = _spocitat(
             _uraz(datum_vzniku=None, druh_urazu=KIND_FATAL, dpn_od=date(2024, 1, 1)),
             _uraz(druh_urazu="", dpn_od=None, dpn_do=None),
-            _uraz(dpn_od=None, dpn_do=date(2024, 6, 20)),
-            _uraz(dpn_od=date(2024, 6, 20), dpn_do=date(2024, 6, 10)),
         )
-        self.assertEqual(vysledek.celkem, 3)
+        self.assertEqual(vysledek.celkem, 1)
         self.assertEqual(vysledek.smrtelne, 0)
         self.assertEqual(vysledek.zavazne, 0)
         self.assertEqual(vysledek.bez_dpn, 0)
-        self.assertEqual(vysledek.s_dpn, 1)
+        self.assertEqual(vysledek.s_dpn, 0)
         self.assertEqual(vysledek.dpn_delsi_nez_3_kalendarni_dny, 0)
         self.assertEqual(vysledek.metodicky_nejednoznacne, 0)
 
@@ -187,10 +213,17 @@ class AbsolutniUkazateleTest(unittest.TestCase):
             _uraz(dpn_od=date(2024, 8, 1), dpn_do=None),
             rozhodny_den=date(2024, 8, 1),
         )
+        do_tri_po_dni = _spocitat(
+            _uraz(druh_urazu=KIND_DO_3, dpn_od=date(2024, 8, 10), dpn_do=None),
+            rozhodny_den=date(2024, 8, 1),
+        )
         self.assertEqual(po_dni.s_dpn, 0)
         self.assertEqual(po_dni.bez_dpn, 0)
         self.assertEqual(po_dni.dpn_delsi_nez_3_kalendarni_dny, 0)
         self.assertEqual(po_dni.metodicky_nejednoznacne, 0)
+        self.assertEqual(do_tri_po_dni.s_dpn, 0)
+        self.assertEqual(do_tri_po_dni.bez_dpn, 0)
+        self.assertEqual(do_tri_po_dni.metodicky_nejednoznacne, 0)
         self.assertEqual(v_den.s_dpn, 1)
         self.assertEqual(v_den.dpn_delsi_nez_3_kalendarni_dny, 0)
 
@@ -248,21 +281,24 @@ class AbsolutniUkazateleTest(unittest.TestCase):
         self.assertEqual(DRUH_SMRTELNY, KIND_FATAL)
         self.assertEqual(DRUH_BEZ_PRACOVNI_NESCHOPNOSTI, "Bez pracovní neschopnosti")
 
-    def test_druh_zarazuje_dpn_i_bez_dat_a_bez_vymyslene_delky(self) -> None:
+    def test_druh_do_3_bez_dat_je_bez_dpn_a_druh_nad_3_bez_zacatku_ne(self) -> None:
         bez = _spocitat(_uraz(druh_urazu=DRUH_BEZ_PRACOVNI_NESCHOPNOSTI))
-        do_tri = _spocitat(_uraz(druh_urazu=KIND_DO_3))
+        do_tri = _spocitat(_uraz(druh_urazu=KIND_DO_3, zdroj=ZDROJ_KNIHA_URAZU))
         nad_tri = _spocitat(_uraz(druh_urazu=KIND_NAD_3))
         self.assertEqual((bez.bez_dpn, bez.s_dpn, bez.dpn_delsi_nez_3_kalendarni_dny), (1, 0, 0))
-        self.assertEqual((do_tri.bez_dpn, do_tri.s_dpn, do_tri.dpn_delsi_nez_3_kalendarni_dny), (0, 1, 0))
-        self.assertEqual((nad_tri.bez_dpn, nad_tri.s_dpn, nad_tri.dpn_delsi_nez_3_kalendarni_dny), (0, 1, 1))
+        self.assertEqual((do_tri.bez_dpn, do_tri.s_dpn, do_tri.dpn_delsi_nez_3_kalendarni_dny), (1, 0, 0))
+        self.assertEqual((nad_tri.bez_dpn, nad_tri.s_dpn, nad_tri.dpn_delsi_nez_3_kalendarni_dny), (0, 0, 0))
         self.assertEqual(bez.metodicky_nejednoznacne, 0)
-        self.assertEqual(nad_tri.metodicky_nejednoznacne, 0)
+        self.assertEqual(do_tri.metodicky_nejednoznacne, 0)
+        self.assertEqual(nad_tri.metodicky_nejednoznacne, 1)
         klasifikace = klasifikovat_pracovni_uraz(
             _uraz(druh_urazu=KIND_NAD_3),
             ROK,
             rozhodny_den=ROZHODNY,
         )
-        self.assertNotIn("delka", klasifikace.__slots__)
+        self.assertIsNone(klasifikace.delka_dpn_k_rozhodnemu_dni)
+        self.assertIsNone(klasifikace.celkova_delka_ukoncene_dpn)
+        self.assertTrue(klasifikace.metodicky_nejednoznacny)
 
     def test_rozpor_druhu_a_platnych_dat_je_videt(self) -> None:
         kratsi_nez_druh = klasifikovat_pracovni_uraz(
@@ -298,7 +334,8 @@ class AbsolutniUkazateleTest(unittest.TestCase):
         self.assertFalse(kratsi_nez_druh.dpn_delsi_nez_3_kalendarni_dny)
         self.assertTrue(delsi_nez_druh.metodicky_nejednoznacny)
         self.assertTrue(delsi_nez_druh.s_dpn)
-        self.assertFalse(delsi_nez_druh.dpn_delsi_nez_3_kalendarni_dny)
+        self.assertFalse(delsi_nez_druh.bez_dpn)
+        self.assertTrue(delsi_nez_druh.dpn_delsi_nez_3_kalendarni_dny)
         self.assertFalse(shoda.metodicky_nejednoznacny)
         self.assertTrue(shoda.s_dpn)
         self.assertFalse(shoda.dpn_delsi_nez_3_kalendarni_dny)
@@ -347,7 +384,7 @@ class AbsolutniUkazateleTest(unittest.TestCase):
             self.assertFalse(klasifikace.bez_dpn and klasifikace.s_dpn)
         self.assertEqual(vysledek.bez_dpn, 0)
         self.assertEqual(vysledek.s_dpn, 1)
-        self.assertEqual(vysledek.dpn_delsi_nez_3_kalendarni_dny, 0)
+        self.assertEqual(vysledek.dpn_delsi_nez_3_kalendarni_dny, 1)
         self.assertEqual(vysledek.metodicky_nejednoznacne, 4)
 
     def test_cely_text_bez_dpn_neni_cast_slova(self) -> None:
@@ -361,3 +398,237 @@ class AbsolutniUkazateleTest(unittest.TestCase):
         self.assertEqual(cele.s_dpn, 0)
         self.assertEqual(mimo_nabidku.bez_dpn, 0)
         self.assertEqual(mimo_nabidku.s_dpn, 0)
+
+    def test_konzistentni_delky_od_nuly_do_ctyr_dnu(self) -> None:
+        pripady = (
+            _uraz(druh_urazu=KIND_DO_3, zdroj=ZDROJ_KNIHA_URAZU),
+            _uraz(druh_urazu=KIND_DO_3, dpn_od=date(2024, 5, 1), dpn_do=date(2024, 5, 1)),
+            _uraz(druh_urazu=KIND_DO_3, dpn_od=date(2024, 5, 1), dpn_do=date(2024, 5, 2)),
+            _uraz(druh_urazu=KIND_DO_3, dpn_od=date(2024, 5, 1), dpn_do=date(2024, 5, 3)),
+            _uraz(druh_urazu=KIND_NAD_3, dpn_od=date(2024, 5, 1), dpn_do=date(2024, 5, 4)),
+        )
+        ocekavano = (
+            (1, 1, 0, 0),
+            (1, 0, 1, 0),
+            (1, 0, 1, 0),
+            (1, 0, 1, 0),
+            (1, 0, 1, 1),
+        )
+        for uraz, (celkem, bez, s_dpn, nad_3) in zip(pripady, ocekavano, strict=True):
+            vysledek = _spocitat(uraz)
+            self.assertEqual(
+                (
+                    vysledek.celkem,
+                    vysledek.bez_dpn,
+                    vysledek.s_dpn,
+                    vysledek.dpn_delsi_nez_3_kalendarni_dny,
+                ),
+                (celkem, bez, s_dpn, nad_3),
+            )
+            self.assertEqual(vysledek.metodicky_nejednoznacne, 0)
+
+    def test_jednodenni_dpn_v_den_vzniku_i_den_po_nem(self) -> None:
+        vznik = date(2024, 6, 15)
+        v_den = _uraz(
+            datum_vzniku=vznik,
+            druh_urazu=KIND_DO_3,
+            dpn_od=vznik,
+            dpn_do=vznik,
+        )
+        nasledujici = _uraz(
+            datum_vzniku=vznik,
+            druh_urazu=KIND_DO_3,
+            dpn_od=date(2024, 6, 16),
+            dpn_do=date(2024, 6, 16),
+        )
+        for uraz in (v_den, nasledujici):
+            vysledek = _spocitat(uraz)
+            self.assertEqual(vysledek.celkem, 1)
+            self.assertEqual(vysledek.bez_dpn, 0)
+            self.assertEqual(vysledek.s_dpn, 1)
+            self.assertEqual(vysledek.dpn_delsi_nez_3_kalendarni_dny, 0)
+            self.assertEqual(vysledek.metodicky_nejednoznacne, 0)
+        self.assertEqual(v_den.dpn_od, vznik)
+        self.assertEqual(nasledujici.dpn_od, date(2024, 6, 16))
+
+    def test_nasledny_vznik_dpn_u_urazu_puvodne_bez_dpn(self) -> None:
+        puvodne = _spocitat(_uraz(druh_urazu=KIND_DO_3, zdroj=ZDROJ_KNIHA_URAZU))
+        po_vzniku = _spocitat(
+            _uraz(
+                druh_urazu=KIND_DO_3,
+                dpn_od=date(2024, 6, 20),
+                dpn_do=date(2024, 6, 20),
+            )
+        )
+        self.assertEqual((puvodne.bez_dpn, puvodne.s_dpn), (1, 0))
+        self.assertEqual((po_vzniku.bez_dpn, po_vzniku.s_dpn), (0, 1))
+        self.assertEqual(po_vzniku.dpn_delsi_nez_3_kalendarni_dny, 0)
+        self.assertEqual(po_vzniku.metodicky_nejednoznacne, 0)
+
+    def test_zavazny_a_smrtelny_uraz_s_dpn_i_bez_dolozeni(self) -> None:
+        for druh, zavazne, smrtelne in (
+            (KIND_SERIOUS, 1, 0),
+            (KIND_FATAL, 0, 1),
+        ):
+            bez_dat = _spocitat(_uraz(druh_urazu=druh))
+            dva_dny = _spocitat(
+                _uraz(
+                    druh_urazu=druh,
+                    dpn_od=date(2024, 6, 1),
+                    dpn_do=date(2024, 6, 2),
+                )
+            )
+            pet_dnu = _spocitat(
+                _uraz(
+                    druh_urazu=druh,
+                    dpn_od=date(2024, 6, 1),
+                    dpn_do=date(2024, 6, 5),
+                )
+            )
+            self.assertEqual(bez_dat.zavazne, zavazne)
+            self.assertEqual(bez_dat.smrtelne, smrtelne)
+            self.assertEqual(bez_dat.bez_dpn, 0)
+            self.assertEqual(bez_dat.s_dpn, 0)
+            self.assertEqual(bez_dat.metodicky_nejednoznacne, 0)
+            self.assertEqual(dva_dny.s_dpn, 1)
+            self.assertEqual(dva_dny.bez_dpn, 0)
+            self.assertEqual(dva_dny.dpn_delsi_nez_3_kalendarni_dny, 0)
+            self.assertEqual(dva_dny.zavazne, zavazne)
+            self.assertEqual(dva_dny.smrtelne, smrtelne)
+            self.assertEqual(pet_dnu.s_dpn, 1)
+            self.assertEqual(pet_dnu.dpn_delsi_nez_3_kalendarni_dny, 1)
+            self.assertEqual(pet_dnu.metodicky_nejednoznacne, 0)
+
+    def test_neplatny_interval_je_videt_a_nedoplni_delku(self) -> None:
+        klasifikace = klasifikovat_pracovni_uraz(
+            _uraz(dpn_od=date(2024, 6, 20), dpn_do=date(2024, 6, 10)),
+            ROK,
+            rozhodny_den=ROZHODNY,
+        )
+        self.assertTrue(klasifikace.s_dpn)
+        self.assertFalse(klasifikace.bez_dpn)
+        self.assertFalse(klasifikace.dpn_delsi_nez_3_kalendarni_dny)
+        self.assertTrue(klasifikace.metodicky_nejednoznacny)
+        self.assertIsNone(klasifikace.delka_dpn_k_rozhodnemu_dni)
+        self.assertIsNone(klasifikace.celkova_delka_ukoncene_dpn)
+
+    def test_chybejici_historie_neni_potvrzena_neexistence_dpn(self) -> None:
+        chybejici = _spocitat(_uraz(druh_urazu="", dpn_od=None, dpn_do=None))
+        potvrzena = _spocitat(_uraz(bez_pracovni_neschopnosti=True))
+        self.assertEqual(chybejici.celkem, 1)
+        self.assertEqual(chybejici.bez_dpn, 0)
+        self.assertEqual(chybejici.s_dpn, 0)
+        self.assertEqual(chybejici.metodicky_nejednoznacne, 0)
+        self.assertEqual(potvrzena.bez_dpn, 1)
+        self.assertEqual(potvrzena.s_dpn, 0)
+        self.assertEqual(potvrzena.metodicky_nejednoznacne, 0)
+
+    def test_kategorie_s_dpn_a_bez_dpn_se_neprekryvaji_ani_po_novych_pravidlech(self) -> None:
+        pripady = (
+            _uraz(druh_urazu=KIND_DO_3, zdroj=ZDROJ_KNIHA_URAZU),
+            _uraz(druh_urazu=KIND_DO_3, dpn_od=date(2024, 5, 1), dpn_do=date(2024, 5, 1)),
+            _uraz(druh_urazu=KIND_DO_3, dpn_od=date(2024, 5, 1), dpn_do=date(2024, 5, 4)),
+            _uraz(druh_urazu=KIND_NAD_3),
+            _uraz(druh_urazu=KIND_NAD_3, dpn_od=date(2024, 9, 10)),
+            _uraz(bez_pracovni_neschopnosti=True, dpn_od=date(2024, 6, 1), dpn_do=date(2024, 6, 2)),
+            _uraz(druh_urazu=KIND_SERIOUS),
+            _uraz(druh_urazu=KIND_FATAL, dpn_od=date(2024, 6, 1), dpn_do=date(2024, 6, 6)),
+            _uraz(dpn_od=date(2024, 8, 10), dpn_do=None),
+        )
+        for uraz in pripady:
+            klasifikace = klasifikovat_pracovni_uraz(uraz, ROK, rozhodny_den=ROZHODNY)
+            self.assertFalse(klasifikace.bez_dpn and klasifikace.s_dpn)
+            if klasifikace.dpn_delsi_nez_3_kalendarni_dny:
+                self.assertTrue(klasifikace.s_dpn)
+
+    def test_druh_do_3_bez_dat_plati_jen_pro_soucasnou_knihu(self) -> None:
+        kniha = klasifikovat_pracovni_uraz(
+            _uraz(druh_urazu=KIND_DO_3, zdroj=ZDROJ_KNIHA_URAZU),
+            ROK,
+            rozhodny_den=ROZHODNY,
+        )
+        historie = klasifikovat_pracovni_uraz(
+            _uraz(druh_urazu=KIND_DO_3, zdroj=ZDROJ_HISTORICKY),
+            ROK,
+            rozhodny_den=ROZHODNY,
+        )
+        neznamy = klasifikovat_pracovni_uraz(
+            _uraz(druh_urazu=KIND_DO_3),
+            ROK,
+            rozhodny_den=ROZHODNY,
+        )
+        potvrzena_historie = klasifikovat_pracovni_uraz(
+            _uraz(
+                druh_urazu=KIND_DO_3,
+                zdroj=ZDROJ_HISTORICKY,
+                bez_pracovni_neschopnosti=True,
+            ),
+            ROK,
+            rozhodny_den=ROZHODNY,
+        )
+        self.assertTrue(kniha.bez_dpn)
+        self.assertFalse(kniha.s_dpn)
+        self.assertFalse(kniha.metodicky_nejednoznacny)
+        self.assertFalse(historie.bez_dpn)
+        self.assertFalse(historie.s_dpn)
+        self.assertFalse(historie.metodicky_nejednoznacny)
+        self.assertFalse(neznamy.bez_dpn)
+        self.assertFalse(neznamy.s_dpn)
+        self.assertFalse(neznamy.metodicky_nejednoznacny)
+        self.assertTrue(potvrzena_historie.bez_dpn)
+        self.assertFalse(potvrzena_historie.s_dpn)
+        self.assertFalse(potvrzena_historie.metodicky_nejednoznacny)
+        with self.assertRaises(ValueError):
+            _uraz(zdroj="jiny")
+
+    def test_konec_dpn_bez_zacatku_je_nejednoznacny(self) -> None:
+        pripady = (
+            _uraz(dpn_od=None, dpn_do=date(2024, 6, 20)),
+            _uraz(
+                druh_urazu=KIND_DO_3,
+                zdroj=ZDROJ_KNIHA_URAZU,
+                dpn_od=None,
+                dpn_do=date(2024, 6, 20),
+            ),
+            _uraz(
+                bez_pracovni_neschopnosti=True,
+                dpn_od=None,
+                dpn_do=date(2024, 6, 20),
+            ),
+        )
+        for uraz in pripady:
+            klasifikace = klasifikovat_pracovni_uraz(uraz, ROK, rozhodny_den=ROZHODNY)
+            self.assertFalse(klasifikace.bez_dpn)
+            self.assertFalse(klasifikace.s_dpn)
+            self.assertFalse(klasifikace.dpn_delsi_nez_3_kalendarni_dny)
+            self.assertTrue(klasifikace.metodicky_nejednoznacny)
+            self.assertIsNone(klasifikace.delka_dpn_k_rozhodnemu_dni)
+            self.assertIsNone(klasifikace.celkova_delka_ukoncene_dpn)
+
+    def test_rozpor_ukoncene_dpn_se_posuzuje_podle_celkove_delky(self) -> None:
+        uraz_nad_3 = _uraz(
+            datum_vzniku=date(2024, 12, 10),
+            druh_urazu=KIND_NAD_3,
+            dpn_od=date(2024, 12, 10),
+            dpn_do=date(2024, 12, 20),
+        )
+        uraz_do_3 = _uraz(
+            datum_vzniku=date(2024, 12, 10),
+            druh_urazu=KIND_DO_3,
+            dpn_od=date(2024, 12, 10),
+            dpn_do=date(2024, 12, 20),
+        )
+        rozhodny = date(2024, 12, 12)
+        nad_3 = klasifikovat_pracovni_uraz(uraz_nad_3, ROK, rozhodny_den=rozhodny)
+        do_3 = klasifikovat_pracovni_uraz(uraz_do_3, ROK, rozhodny_den=rozhodny)
+        self.assertEqual(nad_3.delka_dpn_k_rozhodnemu_dni, 3)
+        self.assertEqual(nad_3.celkova_delka_ukoncene_dpn, 11)
+        self.assertTrue(nad_3.s_dpn)
+        self.assertFalse(nad_3.dpn_delsi_nez_3_kalendarni_dny)
+        self.assertFalse(nad_3.metodicky_nejednoznacny)
+        self.assertEqual(do_3.delka_dpn_k_rozhodnemu_dni, 3)
+        self.assertEqual(do_3.celkova_delka_ukoncene_dpn, 11)
+        self.assertTrue(do_3.s_dpn)
+        self.assertFalse(do_3.bez_dpn)
+        self.assertFalse(do_3.dpn_delsi_nez_3_kalendarni_dny)
+        self.assertTrue(do_3.metodicky_nejednoznacny)

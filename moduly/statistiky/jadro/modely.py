@@ -23,6 +23,22 @@ def _volitelne_datum(value: date | None, nazev: str) -> date | None:
     return _datum(value, nazev)
 
 
+ZDROJ_KNIHA_URAZU = "kniha_urazu"
+ZDROJ_HISTORICKY = "historicky"
+_ZNAMA_ZDROJE = frozenset({ZDROJ_KNIHA_URAZU, ZDROJ_HISTORICKY})
+
+
+def _zdroj(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if type(value) is not str or value not in _ZNAMA_ZDROJE:
+        raise ValueError(
+            "Zdroj statistických údajů musí být současná Kniha úrazů, "
+            "historická evidence, nebo None pro neznámý zdroj."
+        )
+    return value
+
+
 def _cele_nezaporne(value: int, nazev: str) -> int:
     if type(value) is not int:
         raise TypeError(f"{nazev} musí být celé číslo.")
@@ -120,8 +136,14 @@ class AnonymizovanyPracovniUraz:
 
     ``celkovy_pocet_zranenych`` se do výpočtu počtu úrazů nepřenáší jako
     násobitel. ``bez_pracovni_neschopnosti`` je jen kladné zjištění, že
-    pracovní neschopnost nevznikla. None znamená, že zdroj tento údaj nemá.
+    pracovní neschopnost nevznikla. None znamená, že tento údaj chybí.
     Samotné chybějící datum zahájení DPN tento příznak nenahrazuje.
+
+    ``zdroj`` rozlišuje současnou Knihu úrazů a historickou evidenci.
+    None znamená neznámý zdroj a nepokládá se za Knihu úrazů.
+
+    Datum vzniku a obě data DPN zůstávají v původní podobě pro pozdější
+    výpočty. Základní klasifikace z nich nečte uživatelské nastavení.
     """
 
     datum_vzniku: date | None
@@ -130,11 +152,13 @@ class AnonymizovanyPracovniUraz:
     druh_urazu: str = ""
     bez_pracovni_neschopnosti: bool | None = None
     celkovy_pocet_zranenych: int | None = None
+    zdroj: str | None = None
 
     def __post_init__(self) -> None:
         _volitelne_datum(self.datum_vzniku, "Datum vzniku")
         _volitelne_datum(self.dpn_od, "Začátek DPN")
         _volitelne_datum(self.dpn_do, "Konec DPN")
+        object.__setattr__(self, "zdroj", _zdroj(self.zdroj))
         if type(self.druh_urazu) is not str:
             raise TypeError("Druh úrazu musí být text.")
         if self.bez_pracovni_neschopnosti not in (None, True):

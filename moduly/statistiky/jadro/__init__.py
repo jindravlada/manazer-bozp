@@ -12,6 +12,8 @@ from moduly.statistiky.jadro.druhy import (
     DRUH_ZAVAZNY,
 )
 from moduly.statistiky.jadro.modely import (
+    ZDROJ_HISTORICKY,
+    ZDROJ_KNIHA_URAZU,
     AnonymizovanyPracovniUraz,
     MesicniStatistickyVstup,
     SledovaneObdobi,
@@ -34,6 +36,8 @@ __all__ = [
     "KlasifikacePracovnihoUrazu",
     "MesicniStatistickyVstup",
     "SledovaneObdobi",
+    "ZDROJ_HISTORICKY",
+    "ZDROJ_KNIHA_URAZU",
     "klasifikovat_pracovni_uraz",
     "spocitat_absolutni_ukazatele",
 ]
