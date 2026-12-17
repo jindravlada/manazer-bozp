@@ -1,6 +1,6 @@
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, text
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, Integer, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from core.database.base import Base
@@ -44,6 +44,9 @@ class ThpWorker(Base):
     # Nevyplněné osobní číslo je NULL. Prázdný řetězec je také povolený
     # a do jedinečného indexu nevstupuje.
     personal_number: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    # Den nástupu k zaměstnavateli. Nevyplněné datum zůstává prázdné
+    # a samo se nepřenáší do už uložených pracovních úrazů.
+    employment_start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     workplace_id: Mapped[int | None] = mapped_column(
         Integer,
         ForeignKey("workplaces.id"),

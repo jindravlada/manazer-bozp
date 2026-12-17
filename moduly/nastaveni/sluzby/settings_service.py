@@ -1,3 +1,5 @@
+from datetime import date, datetime
+
 from sqlalchemy.exc import IntegrityError
 
 from moduly.nastaveni.constants.workplace_hierarchy_constants import (
@@ -15,6 +17,22 @@ from moduly.nastaveni.sluzby.workplace_hierarchy_service import (
     workplace_hierarchy_service,
     workplace_item_type_label,
 )
+
+
+def _czech_date(text: str) -> date | None:
+    parts = [part for part in text.replace(" ", "").split(".") if part]
+    if len(parts) != 3:
+        return None
+    try:
+        day, month, year = (int(part) for part in parts)
+    except ValueError:
+        return None
+    if year < 100:
+        year += 2000
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return None
 
 
 class SettingsEmployerError(ValueError):
@@ -177,7 +195,32 @@ class SettingsService:
             normalized["workplace_id"] = self._optional_workplace_id(
                 normalized.get("workplace_id")
             )
+        if "employment_start_date" in normalized:
+            normalized["employment_start_date"] = self._optional_date(
+                normalized.get("employment_start_date")
+            )
         return normalized
+
+    @staticmethod
+    def _optional_date(value: object) -> date | None:
+        if value is None or value == "":
+            return None
+        if isinstance(value, datetime):
+            return value.date()
+        if isinstance(value, date):
+            return value
+        text = str(value).strip()
+        if not text:
+            return None
+        try:
+            if "T" in text:
+                return datetime.fromisoformat(text).date()
+            return date.fromisoformat(text)
+        except ValueError:
+            parsed = _czech_date(text)
+            if parsed is None:
+                raise SettingsWorkerError("Datum nástupu není platné.")
+            return parsed
 
     @staticmethod
     def _require_name(value: object, message: str) -> str:

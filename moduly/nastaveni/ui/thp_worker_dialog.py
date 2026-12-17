@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from core.widgets.nullable_date_edit import NullableDateEdit
 from core.widgets.dialog_utils import (
     configure_resizable_form_dialog,
     create_save_cancel_box,
@@ -73,6 +74,8 @@ class ThpWorkerDialog(QDialog):
         self.email = QLineEdit()
         self.performs_controls_checkbox = QCheckBox("Provádí kontroly")
         self.personal_number = QLineEdit()
+        self.employment_start_date = NullableDateEdit()
+        self.employment_start_date.setObjectName("EmploymentStartDate")
         self.workplace = WorkplaceSelector(
             include_empty=True,
             allow_custom_value=False,
@@ -103,6 +106,7 @@ class ThpWorkerDialog(QDialog):
         form.addRow("E-mail:", self.email)
         form.addRow("", self.performs_controls_checkbox)
         form.addRow("Osobní číslo:", self.personal_number)
+        form.addRow("Datum nástupu:", self.employment_start_date)
         form.addRow("Provoz (pracoviště):", self.workplace)
         form.addRow("Funkce / role:", self.roles)
         form.addRow("", self.roles_hint)
@@ -127,6 +131,9 @@ class ThpWorkerDialog(QDialog):
             self.email.setText(worker.email or "")
             self.performs_controls_checkbox.setChecked(bool(worker.performs_controls))
             self.personal_number.setText(worker.personal_number or "")
+            self.employment_start_date.set_date_value(
+                getattr(worker, "employment_start_date", None)
+            )
             self._set_workplace(worker.workplace_id)
             self.roles.set_role_ids(
                 settings_service.list_worker_role_ids(worker.id)
@@ -166,6 +173,7 @@ class ThpWorkerDialog(QDialog):
             "email": self.email.text().strip(),
             "performs_controls": self.performs_controls_checkbox.isChecked(),
             "personal_number": self.personal_number.text().strip(),
+            "employment_start_date": self.employment_start_date.get_date(),
             "workplace_id": self._workplace_id(),
             "responsibility_role_ids": self.roles.selected_role_ids(),
             "is_thp": self.is_thp_checkbox.isChecked(),

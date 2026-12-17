@@ -303,6 +303,7 @@ def initialize_database() -> None:
     create_database()
     _ensure_thp_worker_title_columns()
     _ensure_thp_worker_central_columns()
+    _ensure_thp_worker_employment_start()
     _ensure_test_employee_central_links()
     _ensure_ozo_person_title_columns()
     _ensure_ozo_person_period_notify_columns()
@@ -782,6 +783,18 @@ def _ensure_thp_worker_central_columns() -> None:
         from moduly.nastaveni.modely.thp_worker_role import ThpWorkerRole
 
         ThpWorkerRole.__table__.create(bind=_db_engine(), checkfirst=True)
+
+
+def _ensure_thp_worker_employment_start() -> None:
+    """Volitelné datum nástupu. U existujících zaměstnanců zůstává prázdné.
+
+    Sloupec se jen doplní. Žádný řádek se nevyplňuje ani nepřepisuje
+    a opakované spuštění už hotový sloupec nechá být.
+    """
+    columns = _table_columns("thp_workers")
+    if not columns or "employment_start_date" in columns:
+        return
+    _add_column("thp_workers", "employment_start_date DATE")
 
 
 def _ensure_test_employee_central_links() -> None:

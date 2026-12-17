@@ -1,5 +1,7 @@
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QButtonGroup,
+    QCompleter,
     QFrame,
     QFormLayout,
     QHBoxLayout,
@@ -28,6 +30,8 @@ class TabZamestnanec(QWidget):
         form = QFormLayout()
 
         self.jmeno_prijmeni = QLineEdit()
+        self._zamestnanci_podle_popisku: dict[str, object] = {}
+        self._setup_employee_completer()
 
         self.pohlavi_muz = QRadioButton("Muž")
         self.pohlavi_zena = QRadioButton("Žena")
@@ -101,6 +105,34 @@ class TabZamestnanec(QWidget):
 
         layout.addLayout(form)
         layout.addStretch()
+
+    def _setup_employee_completer(self) -> None:
+        """Nepovinný našeptávač aktivních zaměstnanců. Ruční zápis zůstává."""
+        from core.utils.czech_sort import czech_sorted, worker_sort_key
+        from moduly.nastaveni.sluzby.settings_service import settings_service
+
+        workers = czech_sorted(
+            settings_service.get_workers(include_inactive=False),
+            key=worker_sort_key,
+        )
+        popisky, self._zamestnanci_podle_popisku = _nabidka_zamestnancu(workers)
+        completer = QCompleter(popisky, self)
+        completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        completer.setFilterMode(Qt.MatchFlag.MatchContains)
+        completer.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
+        self.jmeno_prijmeni.setCompleter(completer)
+        completer.activated[str].connect(self._apply_selected_employee)
+
+    def _apply_selected_employee(self, label: str) -> None:
+        worker = self._zamestnanci_podle_popisku.get(str(label).strip().casefold())
+        if worker is None:
+            return
+        self.jmeno_prijmeni.setText((getattr(worker, "full_name", "") or "").strip())
+        self.osobni_cislo.setText((getattr(worker, "personal_number", "") or "").strip())
+        self.telefon_email.setText(_telefon_email_zamestnance(worker))
+        self.den_vzniku_pravniho_vztahu.set_date_value(
+            getattr(worker, "employment_start_date", None)
+        )
 
     def _add_required_row(self, form: QFormLayout, label_text: str, widget_or_layout):
         label = QLabel(f"<b>{label_text}</b>")
@@ -193,3 +225,36 @@ class TabZamestnanec(QWidget):
         self.vztah_k_zamestnavateli.set_value(accident.vztah_k_zamestnavateli or "")
         self.den_vzniku_pravniho_vztahu.set_date_value(accident.den_vzniku_pravniho_vztahu)
         self.druh_vykonavane_prace.set_value(accident.druh_vykonavane_prace or "")
+
+
+def _nabidka_zamestnancu(workers) -> tuple[list[str], dict[str, object]]:
+    """Popisky našeptávače a mapa casefold popisku na zaměstnance."""
+    popisky: list[str] = []
+    podle_klice: dict[str, object] = {}
+    for worker in workers:
+        jmeno = (getattr(worker, "full_name", "") or "").strip()
+        if not jmeno:
+            continue
+        popisek = jmeno
+        klic = popisek.casefold()
+        if klic in podle_klice:
+            cislo = (getattr(worker, "personal_number", "") or "").strip()
+            pripona = cislo or str(getattr(worker, "id", ""))
+            poradi = 2
+            popisek = f"{jmeno} ({pripona})"
+            klic = popisek.casefold()
+            while klic in podle_klice:
+                popisek = f"{jmeno} ({pripona}-{poradi})"
+                klic = popisek.casefold()
+                poradi += 1
+        popisky.append(popisek)
+        podle_klice[klic] = worker
+    return popisky, podle_klice
+
+
+def _telefon_email_zamestnance(worker) -> str:
+    telefon = (getattr(worker, "phone", "") or "").strip()
+    email = (getattr(worker, "email", "") or "").strip()
+    if telefon and email:
+        return f"{telefon} / {email}"
+    return telefon or email

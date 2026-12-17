@@ -4,7 +4,7 @@ import json
 import shutil
 import zipfile
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 from sqlalchemy import select
@@ -291,6 +291,22 @@ class CodebookExportService:
             ).all()
             return [self._model_to_dict(row) for row in rows]
 
+    def employee_import_template(self) -> dict:
+        """Prázdná importní šablona zaměstnanců.
+
+        Obsahuje všechna současná pole včetně volitelného data nástupu.
+        Starší soubor, kterému pole chybí, zůstává platným importem.
+        """
+        record = {
+            column.name: None if column.nullable else ""
+            for column in ThpWorker.__table__.columns
+        }
+        return {
+            "codebook_id": "db:thp_workers",
+            "name": "Zaměstnanci",
+            "records": [record],
+        }
+
     @staticmethod
     def _model_to_dict(model) -> dict:
         result: dict = {}
@@ -298,6 +314,8 @@ class CodebookExportService:
             value = getattr(model, column.name)
             if isinstance(value, datetime):
                 value = value.isoformat(timespec="seconds")
+            elif isinstance(value, date):
+                value = value.isoformat()
             result[column.name] = value
         return result
 
