@@ -237,6 +237,7 @@ class MainWindow(QMainWindow):
             self._seen_date = current
             self._date_label.setText(self._format_today_cs(current))
             self._date_refresh_pending = True
+            self._synchronizovat_overeni_druhu_k_novemu_dni(current)
         self._pulse_news_due()
         if not self._date_refresh_pending or not self._date_refresh_is_safe():
             return
@@ -278,6 +279,12 @@ class MainWindow(QMainWindow):
                 if callable(probe) and probe():
                     return False
         return True
+
+    def _synchronizovat_overeni_druhu_k_novemu_dni(self, rozhodny: date) -> None:
+        """Uložená období se porovnají s novým dnem i bez restartu aplikace."""
+        from moduly.kniha_urazu.sluzby.accident_service import accident_service
+
+        accident_service.synchronizovat_ukoly_overeni_druhu(rozhodny_den=rozhodny)
 
     def _refresh_visible_module_for_new_date(self) -> None:
         page = self.current_page_widget()

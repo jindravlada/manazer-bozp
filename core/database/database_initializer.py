@@ -3337,6 +3337,7 @@ def run_kniha_urazu_release_4_3_1_updates() -> None:
     ensure_release_4_3_1_update_backup()
     _run_reporting_czech_workday_refresh_once()
     _run_verify_kind_short_dpn_completion_once()
+    _synchronizovat_ukoly_overeni_druhu_pri_startu()
 
 
 def _run_verify_kind_short_dpn_completion_once() -> int:
@@ -3352,6 +3353,17 @@ def _run_verify_kind_short_dpn_completion_once() -> int:
     updated = accident_service.complete_active_verify_tasks_for_confirmed_short_dpn()
     _mark_data_migration_applied(VERIFY_KIND_SHORT_DPN_MIGRATION)
     return updated
+
+
+def _synchronizovat_ukoly_overeni_druhu_pri_startu() -> int:
+    """Při každém startu porovná uložená období s rozhodným dnem.
+
+    Jednorázový příznak se nepoužívá: probíhající DPN nebo hospitalizace
+    může hranici překročit až dalším dnem. Druh úrazu ani uzavření nemění.
+    """
+    from moduly.kniha_urazu.sluzby.accident_service import accident_service
+
+    return accident_service.synchronizovat_ukoly_overeni_druhu()
 
 
 def _run_reporting_czech_workday_refresh_once() -> int:

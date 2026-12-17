@@ -111,13 +111,11 @@ class DpnKindCheckPhase96cTestCase(unittest.TestCase):
         self.assertFalse(dialog.tab_uraz_widget.dpn_kind_warning_label.isHidden())
 
     def test_save_is_not_blocked_when_dpn_length_unknown(self) -> None:
-        """Prvotní zápis: délka DPN ještě není známá → uložení nesmí blokovat."""
+        """Bez zadané DPN délka není známá a uložení se neblokuje."""
         dialog = AccidentDialog()
-        dialog.tab_uraz_widget.accident_date.set_date_iso(date(2026, 3, 1).isoformat())
-        dialog.tab_podatel_widget.datum_zapisu.set_date_value(date(2026, 3, 1))
+        dialog.tab_uraz_widget.accident_date.set_date_iso(date(2025, 3, 1).isoformat())
+        dialog.tab_podatel_widget.datum_zapisu.set_date_value(date(2025, 3, 1))
         dialog.tab_uraz_widget.druh_urazu.set_value(KIND_UP_TO_3)
-        dialog.tab_uraz_widget.dpn_od.set_date_value(date(2026, 3, 1))
-        # dpn_do prázdné = DPN stále trvá / délka neznámá
         dialog._refresh_dpn_kind_warning()
         self.assertTrue(dialog.tab_uraz_widget.dpn_kind_warning_label.isHidden())
 

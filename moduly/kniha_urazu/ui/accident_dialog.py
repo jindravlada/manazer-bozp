@@ -38,6 +38,7 @@ from core.widgets.dialog_utils import (
 from core.widgets.date_edit import DateEdit
 from core.widgets.nullable_date_edit import NullableDateEdit
 from core.widgets.workplace_selector import WorkplaceSelector
+from moduly.kniha_urazu.sluzby.accident_episode_service import accident_episode_service
 from moduly.kniha_urazu.sluzby.accident_service import accident_service
 from moduly.kniha_urazu.sluzby.accident_dpn_care import (
     dpn_care_return_from_saved_data,
@@ -52,7 +53,7 @@ from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
     DPN_KIND_MISMATCH_BLOCK_MESSAGE,
     DPN_START_BEFORE_ACCIDENT_MESSAGE,
     RECORD_DATE_BEFORE_ACCIDENT_MESSAGE,
-    dpn_calendar_days,
+    dny_dpn_pro_kontrolu_druhu,
     dpn_record_update_overview_from_saved_data,
     is_accident_date_in_future,
     is_dpn_end_before_start,
@@ -60,6 +61,7 @@ from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
     is_dpn_kind_mismatch,
     is_dpn_start_before_accident,
     is_record_date_before_accident,
+    upozorneni_hospitalizace_druh,
 )
 from moduly.kniha_urazu.sluzby.breath_alcohol import (
     EXTREME_BREATH_ALCOHOL_CONFIRM_MESSAGE,
@@ -333,17 +335,13 @@ class AccidentDialog(QDialog):
 
         if not self._validate_tabs():
             return False
+        if not self._potvrdit_rozpracovana_obdobi():
+            return False
         if not self._validate_date_rules():
             return False
         if not self._confirm_extreme_breath_alcohol():
             return False
         if not self._confirm_injury_date_change():
-            return False
-        if not self.tab_opakovane_dpn.dokonci_rozpracovane():
-            self.tabs.setCurrentIndex(self._opakovane_index)
-            return False
-        if not self.tab_hospitalizace.dokonci_rozpracovane():
-            self.tabs.setCurrentIndex(self._hospitalizace_index)
             return False
 
         if self._on_persist is not None:
@@ -560,7 +558,7 @@ class AccidentDialog(QDialog):
             )
             return False
 
-        days = dpn_calendar_days(dpn_od, dpn_do)
+        days = self._dny_dpn_pro_kontrolu_druhu()
         druh_urazu = self.tab_uraz_widget.druh_urazu.value()
         if is_dpn_kind_mismatch(druh_urazu, days):
             self._focus_tab_containing(self.tab_uraz_widget)
@@ -752,9 +750,63 @@ class AccidentDialog(QDialog):
         self._obnov_zalozku_opakovane_dpn()
         self.tab_uraz_widget.refresh_date_and_kind_hints()
 
+    def _potvrdit_rozpracovana_obdobi(self) -> bool:
+        if not self.tab_opakovane_dpn.dokonci_rozpracovane():
+            self.tabs.setCurrentIndex(self._opakovane_index)
+            return False
+        if not self.tab_hospitalizace.dokonci_rozpracovane():
+            self.tabs.setCurrentIndex(self._hospitalizace_index)
+            return False
+        return True
+
+    def _dny_dpn_pro_kontrolu_druhu(self) -> int | None:
+        uraz = self.tab_uraz_widget
+        dpn_od = uraz.dpn_od.get_date()
+        dpn_do = uraz.dpn_do.get_date()
+        opakovane = self.tab_opakovane_dpn.export_navrhu()
+        ma_obdobi = dpn_od is not None or dpn_do is not None or any(
+            not polozka.get("odstranit") for polozka in opakovane
+        )
+        celkova = None
+        if ma_obdobi:
+            prehled = accident_episode_service.prehled_navrhu_dpn(
+                accident_id=getattr(self.accident, "id", None),
+                accident_date=uraz.get_accident_date(),
+                dpn_od=dpn_od,
+                dpn_do=dpn_do,
+                opakovane=opakovane,
+                rozhodny_den=date.today(),
+            )
+            celkova = prehled.celkova_delka_k_rozhodnemu_dni
+        return dny_dpn_pro_kontrolu_druhu(
+            celkova_delka=celkova,
+            ma_obdobi_dpn=ma_obdobi,
+        )
+
+    def _text_hospitalizace_druh(self) -> str | None:
+        uraz = self.tab_uraz_widget
+        ma_obdobi = self.tab_hospitalizace.ma_obdobi()
+        nejdelsi = None
+        if ma_obdobi:
+            prehled = accident_episode_service.prehled_navrhu_hospitalizace(
+                accident_id=getattr(self.accident, "id", None),
+                stav_hospitalizace=uraz.stav_hospitalizace.currentText(),
+                hospitalizace=self.tab_hospitalizace.export_navrhu(),
+                rozhodny_den=date.today(),
+            )
+            nejdelsi = prehled.nejdelsi_souvisla_delka_k_rozhodnemu_dni
+        return upozorneni_hospitalizace_druh(
+            uraz.druh_urazu.value(),
+            accident_date=uraz.get_accident_date(),
+            ma_obdobi=ma_obdobi,
+            nejdelsi_souvisla_delka=nejdelsi,
+        )
+
     def _refresh_dpn_kind_warning(self, *_args) -> None:
         self.tab_uraz_widget.refresh_dpn_kind_warning(
-            self.tab_uraz_widget.druh_urazu.value()
+            self.tab_uraz_widget.druh_urazu.value(),
+            dny_dpn=self._dny_dpn_pro_kontrolu_druhu(),
+            hospitalizace_text=self._text_hospitalizace_druh(),
         )
 
     def _zahajit_dalsi_dpn(self) -> None:
@@ -824,6 +876,7 @@ class AccidentDialog(QDialog):
                 if self.tabs.tabText(index) == "Údaje o úrazu":
                     self.tabs.setCurrentIndex(index)
                     break
+        self._refresh_dpn_kind_warning()
 
     def _refresh_po_ukonceni_dpn(self, *_args) -> None:
         self.tab_po_ukonceni_dpn_widget.set_from_dpn_range(

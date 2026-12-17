@@ -37,6 +37,7 @@ from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
 
 REQUIRED_STYLE = "border: 2px solid #d32f2f; background: #fff6f6;"
 NORMAL_STYLE = ""
+_DNY_Z_PRVOTNI_DPN = object()
 
 
 class TabUraz(QWidget):
@@ -302,12 +303,25 @@ class TabUraz(QWidget):
         self.dpn_duration_label.setText(f"Délka prvotní DPN: {_text_dnu(days)}")
         self.refresh_dpn_kind_warning()
 
-    def refresh_dpn_kind_warning(self, druh_urazu: str | None = None) -> None:
+    def refresh_dpn_kind_warning(
+        self,
+        druh_urazu: str | None = None,
+        dny_dpn: int | None | object = _DNY_Z_PRVOTNI_DPN,
+        hospitalizace_text: str | None = None,
+    ) -> None:
         if druh_urazu is not None:
             self._current_druh_urazu = druh_urazu
-        days = dpn_calendar_days(self.dpn_od.get_date(), self.dpn_do.get_date())
-        if is_dpn_kind_mismatch(self._current_druh_urazu, days):
-            self.dpn_kind_warning_label.setText(DPN_KIND_MISMATCH_MESSAGE)
+        if dny_dpn is _DNY_Z_PRVOTNI_DPN:
+            dny = dpn_calendar_days(self.dpn_od.get_date(), self.dpn_do.get_date())
+        else:
+            dny = dny_dpn
+        texty = []
+        if is_dpn_kind_mismatch(self._current_druh_urazu, dny):
+            texty.append(DPN_KIND_MISMATCH_MESSAGE)
+        if hospitalizace_text:
+            texty.append(hospitalizace_text)
+        if texty:
+            self.dpn_kind_warning_label.setText("\n".join(texty))
             self.dpn_kind_warning_label.setVisible(True)
         else:
             self.dpn_kind_warning_label.clear()

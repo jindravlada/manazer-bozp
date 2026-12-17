@@ -91,20 +91,31 @@ class KuUx12aTestCase(unittest.TestCase):
         self.assertTrue(task_source_label(task).startswith("Úraz"))
         self.assertNotEqual(task_source_short_label(task), "accident")
 
-    def test_no_task_when_recording_delayed_4_or_more_days(self) -> None:
+    def test_delayed_recording_creates_task_only_for_real_mismatch(self) -> None:
         delayed = self._create_eligible(
             jmeno_prijmeni="Pozdní zápis",
             accident_date=date.today() - timedelta(days=4),
             dpn_od=date.today() - timedelta(days=4),
         )
-        self.assertEqual(self._open_verify_tasks(delayed.id), [])
+        tasks = self._open_verify_tasks(delayed.id)
+        self.assertEqual(len(tasks), 1)
+        self.assertEqual(tasks[0].priority, "Vysoká")
+        self.assertIn("trvá 5 kalendářních dnů", tasks[0].description)
 
         later = self._create_eligible(
             jmeno_prijmeni="Ještě později",
             accident_date=date.today() - timedelta(days=10),
             dpn_od=date.today() - timedelta(days=10),
         )
-        self.assertEqual(self._open_verify_tasks(later.id), [])
+        self.assertEqual(len(self._open_verify_tasks(later.id)), 1)
+
+        short = self._create_eligible(
+            jmeno_prijmeni="Pozdní krátká DPN",
+            accident_date=date.today() - timedelta(days=10),
+            dpn_od=date.today() - timedelta(days=10),
+            dpn_do=date.today() - timedelta(days=9),
+        )
+        self.assertEqual(self._open_verify_tasks(short.id), [])
 
     def test_task_created_when_delay_is_at_most_3_days(self) -> None:
         for delay in (0, 1, 2, 3):
@@ -125,24 +136,17 @@ class KuUx12aTestCase(unittest.TestCase):
         )
         self.assertEqual(len(self._open_verify_tasks(accident.id)), 1)
 
-        # Změna druhu na >3 dny dokončí úkol bez data ukončení DPN.
+        # Dva dny DPN a druh nad 3 dny jsou nesoulad, úkol zůstane aktivní.
         accident_service.update_accident(
             accident.id,
             druh_urazu=KIND_OVER_3,
             dpn_od=accident_date,
             dpn_do=None,
         )
-        self.assertEqual(self._open_verify_tasks(accident.id), [])
-
-        completed = [
-            task
-            for task in task_service.get_all_tasks()
-            if task.source_module == ENTITY_ACCIDENT
-            and task.source_record_id == accident.id
-            and task.completed
-        ]
-        self.assertEqual(len(completed), 1)
-        self.assertEqual(completed[0].completed_date, date.today())
+        tasks = self._open_verify_tasks(accident.id)
+        self.assertEqual(len(tasks), 1)
+        self.assertEqual(tasks[0].priority, "Vysoká")
+        self.assertIn("nepřesahuje hranici 3 kalendářních dnů", tasks[0].description)
 
     def test_should_create_helper_uses_delay_threshold(self) -> None:
         today = date(2026, 7, 27)

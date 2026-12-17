@@ -186,9 +186,10 @@ class VerifyKindShortDpnTest(unittest.TestCase):
         accident_service.update_accident(changed.id, druh_urazu=KIND_OVER_3, dpn_do=None)
         done = self._verify_tasks(changed.id)[0]
         self.assertEqual(done.id, task.id)
-        self.assertTrue(done.completed)
+        self.assertFalse(done.completed)
+        self.assertIn("nepřesahuje hranici 3 kalendářních dnů", done.description)
         self.assertEqual(done.note, "poznámka technika")
-        self.assertEqual(self._attention_for(done.id), [])
+        self.assertEqual(done.priority, "Vysoká")
 
         serious = self._create_open(jmeno_prijmeni="Závažný")
         accident_service.update_accident(serious.id, druh_urazu=KIND_SERIOUS)
@@ -199,7 +200,7 @@ class VerifyKindShortDpnTest(unittest.TestCase):
         accident_service.update_accident(back.id, druh_urazu=KIND_UP_TO_3, dpn_od=today)
         reopened = self._verify_tasks(back.id)
         self.assertEqual(len(reopened), 1)
-        self.assertTrue(reopened[0].completed)
+        self.assertFalse(reopened[0].completed)
 
     def test_clearing_or_lengthening_end_date_reopens_same_task(self) -> None:
         today = date.today()

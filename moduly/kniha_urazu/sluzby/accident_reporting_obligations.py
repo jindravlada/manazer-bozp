@@ -367,6 +367,94 @@ def is_no_pn_kind(druh_urazu: str) -> bool:
     return "bez pracovní neschopnosti" in text or "bez pn" in text
 
 
+def je_novy_rezim_druhu_urazu(accident_date: date | None) -> bool:
+    """Úraz od 1. 1. 2026 se posuzuje podle nařízení vlády č. 322/2025 Sb.
+
+    Starší úraz zůstává podle § 10 téhož nařízení v režimu
+    nařízení vlády č. 201/2010 Sb. Na součet délky DPN to nemá vliv.
+    """
+    return accident_date is not None and accident_date >= PORTAL_SUIP_OIP_NOTICE_FROM
+
+
+def dny_dpn_pro_kontrolu_druhu(
+    *,
+    celkova_delka: int | None,
+    ma_obdobi_dpn: bool,
+) -> int | None:
+    """Součet všech období DPN k rozhodnému dni, bez ohledu na datum úrazu."""
+    if not ma_obdobi_dpn:
+        return None
+    return celkova_delka
+
+
+@dataclass(frozen=True)
+class DuvodyOvereniDruhu:
+    """Konkrétní důvody, proč má zůstat aktivní úkol ověření druhu úrazu."""
+
+    texty: tuple[str, ...] = ()
+    neuplne_udaje: bool = False
+
+    @property
+    def nesoulad(self) -> bool:
+        return bool(self.texty)
+
+
+def text_nesouladu_dpn(druh_urazu: str, dny: int | None) -> str | None:
+    """Věta do úkolu. Druh úrazu nemění."""
+    if not is_dpn_kind_mismatch(druh_urazu, dny) or dny is None:
+        return None
+    if is_dpn_up_to_3_kind(druh_urazu):
+        return (
+            f"Celková pracovní neschopnost trvá {dny} kalendářních dnů "
+            "a přesahuje hranici 3 kalendářních dnů."
+        )
+    if is_dpn_over_3_kind(druh_urazu):
+        return (
+            f"Celková pracovní neschopnost trvá {dny} kalendářních dnů "
+            "a nepřesahuje hranici 3 kalendářních dnů."
+        )
+    if is_no_pn_kind(druh_urazu):
+        return (
+            f"Je evidována pracovní neschopnost v délce {dny} kalendářních dnů "
+            "a zvolený druh je bez pracovní neschopnosti."
+        )
+    return None
+
+
+def duvody_overeni_druhu(
+    *,
+    druh_urazu: str,
+    accident_date: date | None,
+    celkova_delka_dpn: int | None,
+    ma_dpn: bool,
+    nejdelsi_hospitalizace: int | None,
+    hospitalizace_ma_obdobi: bool,
+    stav_hospitalizace: str | None,
+    hospitalizace_neplatna: bool,
+) -> DuvodyOvereniDruhu:
+    """Důvody ověření z už spočítaných délek. Závažný a smrtelný druh nesnižuje."""
+    if _je_zavazny_druh(druh_urazu) or _je_smrtelny_druh(druh_urazu):
+        return DuvodyOvereniDruhu()
+    texty: list[str] = []
+    dpn = text_nesouladu_dpn(druh_urazu, celkova_delka_dpn if ma_dpn else None)
+    if dpn:
+        texty.append(dpn)
+    hospitalizace = upozorneni_hospitalizace_druh(
+        druh_urazu,
+        accident_date=accident_date,
+        ma_obdobi=hospitalizace_ma_obdobi,
+        nejdelsi_souvisla_delka=nejdelsi_hospitalizace,
+    )
+    if hospitalizace:
+        texty.append(hospitalizace)
+    neuplne = hospitalizace_neplatna or (
+        (stav_hospitalizace or "") == "Ano" and not hospitalizace_ma_obdobi
+    )
+    if ma_dpn and celkova_delka_dpn is None:
+        neuplne = True
+    return DuvodyOvereniDruhu(texty=tuple(texty), neuplne_udaje=neuplne)
+
+
 def is_dpn_kind_mismatch(druh_urazu: str, days: int | None) -> bool:
     """True, pokud zvolený druh úrazu neodpovídá známé délce DPN.
 
@@ -753,6 +841,49 @@ def is_investigation_before_accident(
     if investigation_date is None or accident_date is None:
         return False
     return investigation_date < accident_date
+
+
+def _je_zavazny_druh(druh_urazu: str) -> bool:
+    text = (druh_urazu or "").lower()
+    return "závaž" in text or "zavaz" in text
+
+
+def _je_smrtelny_druh(druh_urazu: str) -> bool:
+    return "smrt" in (druh_urazu or "").lower()
+
+
+def upozorneni_hospitalizace_druh(
+    druh_urazu: str,
+    *,
+    accident_date: date | None,
+    ma_obdobi: bool,
+    nejdelsi_souvisla_delka: int | None,
+) -> str | None:
+    """Upozornění, když nejdelší souvislá hospitalizace přesáhne 5 dnů.
+
+    Závažný a smrtelný druh se kvůli délce nesnižuje. Nezjištěný stav
+    a stav Ano bez období nemají známou délku, proto upozornění nevznikne.
+    Datum úrazu vybírá jen předpis v textu: od 1. 1. 2026 nařízení vlády
+    č. 322/2025 Sb., u staršího úrazu nařízení vlády č. 201/2010 Sb.
+    """
+    if _je_zavazny_druh(druh_urazu) or _je_smrtelny_druh(druh_urazu):
+        return None
+    if not ma_obdobi or nejdelsi_souvisla_delka is None or nejdelsi_souvisla_delka <= 5:
+        return None
+    if accident_date is not None and not je_novy_rezim_druhu_urazu(accident_date):
+        predpis = (
+            "Prověřte druh pracovního úrazu a ohlašovací povinnosti "
+            "podle nařízení vlády č. 201/2010 Sb."
+        )
+    else:
+        predpis = (
+            "Prověřte druh pracovního úrazu podle § 2 písm. b) "
+            "nařízení vlády č. 322/2025 Sb."
+        )
+    return (
+        f"Souvislá hospitalizace trvala {nejdelsi_souvisla_delka} "
+        f"kalendářních dnů. {predpis}"
+    )
 
 
 def accident_kind_info_message(druh_urazu: str) -> str | None:

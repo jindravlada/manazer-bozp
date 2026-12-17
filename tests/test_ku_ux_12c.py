@@ -105,7 +105,10 @@ class KuUx12cTestCase(unittest.TestCase):
             druh_urazu=KIND_OVER_3,
             dpn_od=date.today(),
         )
-        self.assertEqual(self._open_verify_tasks(over.id), [])
+        tasks = self._open_verify_tasks(over.id)
+        self.assertEqual(len(tasks), 1)
+        self.assertEqual(tasks[0].priority, "Vysoká")
+        self.assertIn("nepřesahuje hranici 3 kalendářních dnů", tasks[0].description)
 
     def test_no_task_for_serious_or_fatal(self) -> None:
         serious = accident_service.create_accident(
@@ -122,14 +125,17 @@ class KuUx12cTestCase(unittest.TestCase):
         self.assertEqual(self._open_verify_tasks(serious.id), [])
         self.assertEqual(self._open_verify_tasks(fatal.id), [])
 
-    def test_no_task_when_delayed_4_days(self) -> None:
+    def test_delayed_mismatch_creates_one_task(self) -> None:
         accident = accident_service.create_accident(
             jmeno_prijmeni="Pozdní",
             accident_date=date.today() - timedelta(days=4),
             druh_urazu=KIND_UP_TO_3,
             dpn_od=date.today() - timedelta(days=4),
         )
-        self.assertEqual(self._open_verify_tasks(accident.id), [])
+        tasks = self._open_verify_tasks(accident.id)
+        self.assertEqual(len(tasks), 1)
+        self.assertEqual(tasks[0].priority, "Vysoká")
+        self.assertIn("trvá 5 kalendářních dnů", tasks[0].description)
 
     def test_changing_kind_to_over_3_completes_without_dpn_end(self) -> None:
         accident = self._create_up_to_3()
@@ -141,7 +147,9 @@ class KuUx12cTestCase(unittest.TestCase):
             dpn_od=accident.accident_date,
             dpn_do=None,
         )
-        self.assertEqual(self._open_verify_tasks(accident.id), [])
+        tasks = self._open_verify_tasks(accident.id)
+        self.assertEqual(len(tasks), 1)
+        self.assertIn("nepřesahuje hranici 3 kalendářních dnů", tasks[0].description)
 
     def test_changing_to_serious_or_fatal_completes_task(self) -> None:
         accident = self._create_up_to_3(jmeno_prijmeni="Na závažný")
@@ -152,17 +160,23 @@ class KuUx12cTestCase(unittest.TestCase):
         accident_service.update_accident(accident2.id, druh_urazu=KIND_FATAL)
         self.assertEqual(self._open_verify_tasks(accident2.id), [])
 
-    def test_changing_back_to_up_to_3_does_not_recreate_task(self) -> None:
+    def test_changing_back_to_up_to_3_keeps_same_task(self) -> None:
         accident = self._create_up_to_3()
+        original = self._open_verify_tasks(accident.id)[0]
         accident_service.update_accident(accident.id, druh_urazu=KIND_OVER_3)
-        self.assertEqual(self._open_verify_tasks(accident.id), [])
+        during = self._open_verify_tasks(accident.id)
+        self.assertEqual(len(during), 1)
+        self.assertEqual(during[0].id, original.id)
 
         accident_service.update_accident(
             accident.id,
             druh_urazu=KIND_UP_TO_3,
             dpn_od=accident.accident_date,
         )
-        self.assertEqual(self._open_verify_tasks(accident.id), [])
+        after = self._open_verify_tasks(accident.id)
+        self.assertEqual(len(after), 1)
+        self.assertEqual(after[0].id, original.id)
+        self.assertNotIn("Důvody ověření:", after[0].description)
 
     def test_should_create_helper(self) -> None:
         today = date(2026, 7, 27)
@@ -186,7 +200,10 @@ class KuUx12cTestCase(unittest.TestCase):
 
     def test_tab_moves_focus_between_text_edits(self) -> None:
         dialog = AccidentDialog()
-        dialog.tabs.setCurrentIndex(4)  # Další údaje
+        for index in range(dialog.tabs.count()):
+            if dialog.tabs.tabText(index) == "Další údaje":
+                dialog.tabs.setCurrentIndex(index)
+                break
 
         source = dialog.tab_dalsi_widget.porusene_predpisy
         target = dialog.tab_dalsi_widget.opatreni

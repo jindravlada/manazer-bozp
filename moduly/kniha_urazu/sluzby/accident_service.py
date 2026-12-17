@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta
 import json
 
 from core.shared.constants import ENTITY_ACCIDENT
+from core.shared.working_days import add_czech_workdays
 from moduly.kniha_urazu.modely.accident import Accident
 from moduly.kniha_urazu.repository.accident_repository import AccidentRepository
 from moduly.kniha_urazu.sluzby.accident_dpn_care import (
@@ -12,8 +13,10 @@ from moduly.kniha_urazu.sluzby.accident_dpn_responsibility import (
     apply_dpn_employer_responsibility_to_saved_data,
 )
 from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
+    DuvodyOvereniDruhu,
     apply_dpn_record_update_to_saved_data,
     dpn_calendar_days,
+    duvody_overeni_druhu,
     has_pn,
     is_dpn_end_before_start,
     is_dpn_end_in_future,
@@ -28,10 +31,20 @@ from moduly.nastaveni.sluzby.settings_service import settings_service
 
 
 VERIFY_ACCIDENT_KIND_TASK_TITLE_PREFIX = "Ověřit druh pracovního úrazu"
-# Úkol vytvářet jen při zápisu do 3 kalendářních dnů od data úrazu (zpoždění 0–3).
+TEXT_UKOLU_OVERENI_DRUHU = (
+    "Ověřit správnost druhu pracovního úrazu a v případě potřeby jej upravit."
+)
+ZNACKA_DUVODU_OVERENI = "Důvody ověření:"
+PRIORITA_NESOULADU_DRUHU = "Vysoká"
+# Preventivní úkol jen při zápisu do 3 kalendářních dnů od data úrazu (zpoždění 0–3).
 VERIFY_KIND_TASK_MAX_RECORDING_DELAY_DAYS = 3
 _BEZ_NAVRHU_OBDOBI = object()
 _BEZ_HOSPITALIZACE = object()
+
+
+def aktualni_den() -> date:
+    """Rozhodný den pro úkoly. Výpočet délek ho dostává jako údaj, nevolá hodiny."""
+    return date.today()
 
 
 def verify_accident_kind_task_title(number: str) -> str:
@@ -436,7 +449,7 @@ class AccidentService:
             return False
         if accident.accident_date is None:
             return True
-        reference = today or date.today()
+        reference = today or aktualni_den()
         delay_days = (reference - accident.accident_date).days
         return delay_days <= VERIFY_KIND_TASK_MAX_RECORDING_DELAY_DAYS
 
@@ -477,10 +490,13 @@ class AccidentService:
             return False
         if is_dpn_start_before_accident(dpn_od, getattr(accident, "accident_date", None)):
             return False
-        days = dpn_calendar_days(dpn_od, dpn_do)
-        if days is None or days < 1 or days > 3:
+        rozhodny = today or aktualni_den()
+        duvody, delka, probiha = self._duvody_overeni(accident, rozhodny)
+        if duvody.nesoulad or duvody.neuplne_udaje or probiha:
             return False
-        if is_dpn_kind_mismatch(druh, days):
+        if delka is None or delka < 1 or delka > 3:
+            return False
+        if is_dpn_kind_mismatch(druh, delka):
             return False
         return True
 
@@ -516,45 +532,187 @@ class AccidentService:
         from moduly.ukoly.sluzby.task_service import task_service
 
         number = (accident.number or "").strip() or self._make_number(accident.id, accident.year)
-        base_date = accident.accident_date or date.today()
         task_service.create_task(
             title=verify_accident_kind_task_title(number),
-            description=(
-                f"Ověřit pracovní úraz č. {number} a případně upravit druh "
-                "pracovního úrazu podle skutečné délky pracovní neschopnosti."
-            ),
-            due_date=base_date + timedelta(days=5),
+            description=TEXT_UKOLU_OVERENI_DRUHU,
+            due_date=self._preventivni_termin(accident),
             workplace_id=accident.workplace_id,
             source_module=ENTITY_ACCIDENT,
             source_record_id=accident.id,
             requires_verification=False,
         )
 
+    def synchronizovat_ukoly_overeni_druhu(self, *, rozhodny_den: date | None = None) -> int:
+        """Doplní úkoly podle uložených období k rozhodnému dni.
+
+        Volá se při startu, aby probíhající DPN nebo hospitalizace
+        překročily hranici i bez otevření editoru. Druh úrazu ani
+        administrativní uzavření úrazu nemění.
+        """
+        rozhodny = rozhodny_den or aktualni_den()
+        zmeneno = 0
+        for accident in self.repository.get_all():
+            pred = self._stav_ukolu_overeni(accident.id)
+            self._sync_verify_kind_task(
+                accident,
+                dpn_end_changed=False,
+                rozhodny_den=rozhodny,
+            )
+            if self._stav_ukolu_overeni(accident.id) != pred:
+                zmeneno += 1
+        return zmeneno
+
     def _sync_verify_kind_task(
         self,
         accident: Accident,
         *,
         dpn_end_changed: bool = False,
+        rozhodny_den: date | None = None,
     ) -> None:
         """Dokončí nebo znovu otevře stejný úkol podle druhu a délky DPN.
 
-        Změna druhu na delší, závažný nebo smrtelný úkol dokončí.
-        Platně ukončená DPN do tří dnů se shodným druhem také.
-        Oprava nebo smazání konce DPN, po které ověření znovu dává smysl,
-        aktivuje původní úkol. Nový se nezakládá.
+        Skutečný nesoulad platí i pro úraz pouze s prvotní DPN.
+        Preventivní úkol bez nesouladu se dál zakládá jen v okně zápisu.
         """
         if accident is None or getattr(accident, "id", None) is None:
             return
+        rozhodny = rozhodny_den or aktualni_den()
+        if is_serious_accident(accident) or is_fatal_accident(accident):
+            self._complete_open_verify_kind_task(accident.id)
+            return
+        duvody, _, _ = self._duvody_overeni(accident, rozhodny)
+        if duvody.nesoulad:
+            self._zajistit_aktivni_ukol(accident, duvody, rozhodny)
+            return
+        if duvody.neuplne_udaje:
+            return
         if self.should_resolve_verify_kind_task(accident) or self.confirmed_short_closed_dpn(
-            accident
+            accident,
+            today=rozhodny,
         ):
             self._complete_open_verify_kind_task(accident.id)
             return
-        if not dpn_end_changed:
+        if self.should_create_verify_kind_task(accident, today=rozhodny):
+            self._vratit_do_preventivniho_rezimu(
+                accident,
+                dpn_end_changed=dpn_end_changed,
+            )
             return
-        if not is_dpn_up_to_3_kind(getattr(accident, "druh_urazu", "") or ""):
+        self._dokoncit_bez_duvodu_k_overeni(accident.id)
+
+    def _duvody_overeni(
+        self,
+        accident: Accident,
+        rozhodny: date,
+    ) -> tuple[DuvodyOvereniDruhu, int | None, bool]:
+        dpn, hospitalizace = self._prehledy_obdobi(accident, rozhodny)
+        ma_dpn = bool(dpn.obdobi or dpn.neplatna_obdobi)
+        duvody = duvody_overeni_druhu(
+            druh_urazu=getattr(accident, "druh_urazu", "") or "",
+            accident_date=getattr(accident, "accident_date", None),
+            celkova_delka_dpn=dpn.celkova_delka_k_rozhodnemu_dni,
+            ma_dpn=ma_dpn,
+            nejdelsi_hospitalizace=hospitalizace.nejdelsi_souvisla_delka_k_rozhodnemu_dni,
+            hospitalizace_ma_obdobi=bool(hospitalizace.obdobi),
+            stav_hospitalizace=getattr(accident, "stav_hospitalizace", None),
+            hospitalizace_neplatna=bool(
+                hospitalizace.neplatna_obdobi or hospitalizace.prekryv
+            ),
+        )
+        return duvody, dpn.celkova_delka_k_rozhodnemu_dni, bool(dpn.probihajici)
+
+    def _prehledy_obdobi(self, accident: Accident, rozhodny: date):
+        from moduly.kniha_urazu.sluzby.accident_episode_service import (
+            accident_episode_service,
+        )
+
+        return (
+            accident_episode_service.nacist_dpn(accident.id, rozhodny_den=rozhodny),
+            accident_episode_service.nacist_hospitalizaci(
+                accident.id,
+                rozhodny_den=rozhodny,
+            ),
+        )
+
+    def _popis_overeni(self, accident: Accident, duvody: DuvodyOvereniDruhu) -> str:
+        if not duvody.texty:
+            return TEXT_UKOLU_OVERENI_DRUHU
+        duvody_text = "\n".join(f"- {text}" for text in duvody.texty)
+        return f"{TEXT_UKOLU_OVERENI_DRUHU}\n\n{ZNACKA_DUVODU_OVERENI}\n{duvody_text}"
+
+    def _zajistit_aktivni_ukol(
+        self,
+        accident: Accident,
+        duvody: DuvodyOvereniDruhu,
+        rozhodny: date,
+    ) -> None:
+        """Jeden úkol. Nový nesoulad dostane termín a vysokou prioritu, trvající ne."""
+        from moduly.ukoly.sluzby.task_service import task_service
+
+        task = self._find_open_verify_kind_task(accident.id)
+        if task is None:
+            task = self._find_completed_verify_kind_task(accident.id)
+        if task is None:
+            task = self._find_canceled_verify_kind_task(accident.id)
+        if task is None:
+            self._zalozit_ukol_nesouladu(accident, duvody, rozhodny)
             return
-        self._reopen_completed_verify_kind_task(accident.id)
+        novy_nesoulad = ZNACKA_DUVODU_OVERENI not in (task.description or "")
+        if task.completed or task.canceled:
+            task_service.reopen_task(task.id)
+            task = self._find_open_verify_kind_task(accident.id)
+            if task is None:
+                return
+        popis = self._popis_overeni(accident, duvody)
+        zmena = False
+        if novy_nesoulad:
+            termin = add_czech_workdays(rozhodny, 1)
+            if task.due_date != termin:
+                task.due_date = termin
+                zmena = True
+            if task.priority != PRIORITA_NESOULADU_DRUHU:
+                task.priority = PRIORITA_NESOULADU_DRUHU
+                zmena = True
+        if (task.description or "") != popis:
+            task.description = popis
+            zmena = True
+        if zmena:
+            task_service.repository.update(task)
+
+    def _zalozit_ukol_nesouladu(
+        self,
+        accident: Accident,
+        duvody: DuvodyOvereniDruhu,
+        rozhodny: date,
+    ) -> None:
+        from moduly.ukoly.sluzby.task_service import task_service
+
+        number = (accident.number or "").strip() or self._make_number(accident.id, accident.year)
+        task_service.create_task(
+            title=verify_accident_kind_task_title(number),
+            description=self._popis_overeni(accident, duvody),
+            priority=PRIORITA_NESOULADU_DRUHU,
+            due_date=add_czech_workdays(rozhodny, 1),
+            workplace_id=accident.workplace_id,
+            source_module=ENTITY_ACCIDENT,
+            source_record_id=accident.id,
+            requires_verification=False,
+        )
+
+    def _stav_ukolu_overeni(self, accident_id: int) -> tuple:
+        task = self._find_open_verify_kind_task(accident_id)
+        if task is None:
+            dokonceny = self._find_completed_verify_kind_task(accident_id)
+            if dokonceny is None:
+                return (0, False, "")
+            return (dokonceny.id or 0, True, dokonceny.description or "")
+        return (task.id or 0, False, task.description or "")
+
+    def _find_canceled_verify_kind_task(self, accident_id: int):
+        for task in self._verify_kind_tasks(accident_id):
+            if task.canceled and not task.completed:
+                return task
+        return None
 
     def _complete_open_verify_kind_task(self, accident_id: int) -> None:
         from moduly.ukoly.sluzby.task_service import task_service
@@ -563,16 +721,74 @@ class AccidentService:
         if open_task is None:
             return
         task_service.mark_completed(open_task.id)
+        self._smazat_duvody_z_dokonceneho_ukolu(accident_id)
 
-    def _reopen_completed_verify_kind_task(self, accident_id: int) -> None:
+    def _smazat_duvody_z_dokonceneho_ukolu(self, accident_id: int) -> None:
+        """Po odstranění nesouladu už popis není důkazem trvajícího nesouladu."""
         from moduly.ukoly.sluzby.task_service import task_service
 
+        task = self._find_completed_verify_kind_task(accident_id)
+        if task is None or ZNACKA_DUVODU_OVERENI not in (task.description or ""):
+            return
+        task.description = TEXT_UKOLU_OVERENI_DRUHU
+        task_service.repository.update(task)
+
+    def _preventivni_termin(self, accident: Accident) -> date:
+        base = accident.accident_date or aktualni_den()
+        return base + timedelta(days=5)
+
+    def _vratit_do_preventivniho_rezimu(
+        self,
+        accident: Accident,
+        *,
+        dpn_end_changed: bool,
+    ) -> None:
+        """Po nesouladu vrátí původní termín a prioritu. Ruční prioritu preventivy nechá."""
+        from moduly.ukoly.sluzby.task_service import task_service
+
+        task = self._find_open_verify_kind_task(accident.id)
+        if task is None:
+            task = self._find_completed_verify_kind_task(accident.id)
+        if task is None:
+            task = self._find_canceled_verify_kind_task(accident.id)
+        if task is None:
+            return
+        opousti_nesoulad = ZNACKA_DUVODU_OVERENI in (task.description or "")
+        if task.completed or task.canceled:
+            if task.canceled and not opousti_nesoulad:
+                return
+            if not opousti_nesoulad and not dpn_end_changed:
+                return
+            task_service.reopen_task(task.id)
+            task = self._find_open_verify_kind_task(accident.id)
+            if task is None:
+                return
+        if opousti_nesoulad:
+            self._nastavit_preventivni_rezim(task, accident)
+
+    def _nastavit_preventivni_rezim(self, task, accident: Accident) -> None:
+        from moduly.ukoly.sluzby.task_service import task_service
+
+        termin = self._preventivni_termin(accident)
+        zmena = False
+        if task.priority != "Normální":
+            task.priority = "Normální"
+            zmena = True
+        if task.due_date != termin:
+            task.due_date = termin
+            zmena = True
+        if (task.description or "") != TEXT_UKOLU_OVERENI_DRUHU:
+            task.description = TEXT_UKOLU_OVERENI_DRUHU
+            zmena = True
+        if zmena:
+            task_service.repository.update(task)
+
+    def _dokoncit_bez_duvodu_k_overeni(self, accident_id: int) -> None:
+        """Bez nesouladu a bez preventivního důvodu probíhající DPN úkol nenechá."""
         if self._find_open_verify_kind_task(accident_id) is not None:
+            self._complete_open_verify_kind_task(accident_id)
             return
-        completed = self._find_completed_verify_kind_task(accident_id)
-        if completed is None:
-            return
-        task_service.reopen_task(completed.id)
+        self._smazat_duvody_z_dokonceneho_ukolu(accident_id)
 
     def _find_completed_verify_kind_task(self, accident_id: int):
         completed = [

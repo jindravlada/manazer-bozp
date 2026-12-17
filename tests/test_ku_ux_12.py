@@ -194,8 +194,11 @@ class KuUx12TestCase(unittest.TestCase):
         task = tasks[0]
         self.assertEqual(task.title, verify_accident_kind_task_title(accident.number))
         self.assertEqual(task.due_date, accident_date + timedelta(days=5))
-        self.assertIn(f"č. {accident.number}", task.description)
-        self.assertIn("upravit druh pracovního úrazu", task.description)
+        self.assertEqual(task.priority, "Normální")
+        self.assertEqual(
+            task.description,
+            "Ověřit správnost druhu pracovního úrazu a v případě potřeby jej upravit.",
+        )
 
 
 if __name__ == "__main__":
