@@ -71,6 +71,19 @@ KLIC_ZMENY_MAX_DELKA = 200
 KLIC_PODEPSANY_AKTUALIZOVANY_ZAZNAM = "podepsany_aktualizovany_zaznam"
 NAZEV_PODEPSANY_AKTUALIZOVANY_ZAZNAM = "Podepsaný aktualizovaný záznam"
 
+# Předání aktualizovaného záznamu rodině. U smrtelného úrazu nahrazuje zaměstnance.
+KLIC_AKTUALIZACE_RODINA = "aktualizace_rodina"
+NAZEV_AKTUALIZACE_RODINA = (
+    "Rodinní příslušníci – předání aktualizovaného záznamu o pracovním úrazu"
+)
+
+PRIJEMCE_ODBOROVA_ORGANIZACE = "odborova_organizace"
+PRIJEMCE_ZASTUPCE_BOZP = "zastupce_zamestnancu_bozp"
+PRIJEMCI_SPOLECNE_POVINNOSTI = (
+    PRIJEMCE_ODBOROVA_ORGANIZACE,
+    PRIJEMCE_ZASTUPCE_BOZP,
+)
+
 
 class AccidentRecordVersion(Base):
     """Prvotní záznam nebo jedna aktualizace v číselné řadě úrazu."""
@@ -211,6 +224,10 @@ class AccidentRecordObligation(Base):
             "length(trim(klic)) > 0",
             name="ck_accident_record_obligation_klic",
         ),
+        CheckConstraint(
+            "ovlivnuje_splneni IN (0, 1)",
+            name="ck_accident_record_obligation_relevance",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -245,6 +262,77 @@ class AccidentRecordObligation(Base):
         String(40),
         nullable=False,
         server_default=text("''"),
+    )
+    datum: Mapped[str] = mapped_column(
+        String(40),
+        nullable=False,
+        server_default=text("''"),
+    )
+    cas: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        server_default=text("''"),
+    )
+    zpusob: Mapped[str] = mapped_column(
+        String(80),
+        nullable=False,
+        server_default=text("''"),
+    )
+    upresneni: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        server_default=text("''"),
+    )
+    ovlivnuje_splneni: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        server_default=text("1"),
+    )
+
+
+class AccidentRecordObligationRecipient(Base):
+    """Předání jednomu příjemci společné povinnosti aktualizace_oo."""
+
+    __tablename__ = "accident_record_obligation_recipients"
+    __table_args__ = (
+        Index(
+            "uq_accident_record_recipient_prijemce",
+            "obligation_id",
+            "prijemce",
+            unique=True,
+        ),
+        CheckConstraint(
+            "prijemce IN ('odborova_organizace', 'zastupce_zamestnancu_bozp')",
+            name="ck_accident_record_recipient_prijemce",
+        ),
+        CheckConstraint(
+            "ovlivnuje_splneni IN (0, 1)",
+            name="ck_accident_record_recipient_relevance",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    obligation_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("accident_record_obligations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    prijemce: Mapped[str] = mapped_column(String(40), nullable=False)
+    ovlivnuje_splneni: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        server_default=text("1"),
+    )
+    predano: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        server_default=text("0"),
+    )
+    kompletni: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        server_default=text("0"),
     )
     datum: Mapped[str] = mapped_column(
         String(40),

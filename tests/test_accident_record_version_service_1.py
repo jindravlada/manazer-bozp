@@ -84,7 +84,7 @@ class AccidentRecordVersionServiceTestCase(unittest.TestCase):
         ])
         self.assertEqual(self._duvody(vysledek.referencni_id), [])
         self.assertEqual(self._povinnosti(vysledek.referencni_id), 0)
-        self.assertEqual(self._povinnosti(vysledek.verze.id), 0)
+        self.assertIn("aktualizace_oip_obu_portal", self._klice_povinnosti(vysledek.verze.id))
         self.assertEqual(self._duvody(vysledek.verze.id), [("dpn", "Ukončení DPN", "zmena-1")])
 
     def test_dalsi_zmena_pouzije_existujici_referenci(self) -> None:
@@ -228,14 +228,13 @@ class AccidentRecordVersionServiceTestCase(unittest.TestCase):
         accident_id = self._accident(send_date="2026-03-10")
         prvni = self._zmena(accident_id, "zmena-1", duvod="Ukončení DPN")
         self._stav(prvni.verze.id, "odeslana")
-        self._povinnost(prvni.verze.id)
         druha = self._zmena(accident_id, "zmena-2", duvod="Nová DPN")
 
         self.assertTrue(druha.nova_verze)
         self.assertEqual(druha.verze.poradi, 2)
         self.assertEqual(druha.verze.stav, "neodeslana")
         self.assertEqual(self._duvody(prvni.verze.id), [("dpn", "Ukončení DPN", "zmena-1")])
-        self.assertEqual(self._povinnosti(prvni.verze.id), 1)
+        self.assertGreater(self._povinnosti(prvni.verze.id), 0)
         self.assertEqual(self._povinnosti(self._reference(accident_id)), 0)
         self.assertEqual(self._duvody(self._reference(accident_id)), [])
 
@@ -243,11 +242,11 @@ class AccidentRecordVersionServiceTestCase(unittest.TestCase):
         accident_id = self._accident(send_date="2026-03-10")
         prvni = self._zmena(accident_id, "zmena-1")
         self._stav(prvni.verze.id, "splnena")
-        self._povinnost(prvni.verze.id)
         druha = self._zmena(accident_id, "zmena-2")
 
         self.assertEqual(druha.verze.poradi, 2)
-        self.assertEqual(self._povinnosti(prvni.verze.id), 1)
+        self.assertGreater(self._povinnosti(prvni.verze.id), 0)
+        self.assertEqual(self._povinnosti(self._reference(accident_id)), 0)
 
     def test_zrusene_a_presunute_cislo_se_nepouzije_znovu(self) -> None:
         accident_id = self._accident(number="1/2026", send_date="2026-03-10")
@@ -583,6 +582,19 @@ class AccidentRecordVersionServiceTestCase(unittest.TestCase):
                 """,
                 (version_id,),
             ).fetchall()
+        finally:
+            connection.close()
+
+    def _klice_povinnosti(self, version_id: int) -> list[str]:
+        connection = sqlite3.connect(str(self.database))
+        try:
+            return [
+                row[0]
+                for row in connection.execute(
+                    "SELECT klic FROM accident_record_obligations WHERE version_id = ? ORDER BY klic",
+                    (version_id,),
+                )
+            ]
         finally:
             connection.close()
 

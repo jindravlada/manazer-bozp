@@ -456,10 +456,10 @@ def _vlozit_uraz(session: Session, uraz: _Uraz) -> None:
                 """
                 INSERT INTO accident_record_obligations (
                     version_id, klic, nazev, sekce, predano, kompletni,
-                    lhuta, datum, cas, zpusob, upresneni
+                    lhuta, datum, cas, zpusob, upresneni, ovlivnuje_splneni
                 ) VALUES (
                     :version_id, :klic, :nazev, :sekce, :predano, :kompletni,
-                    :lhuta, :datum, :cas, :zpusob, :upresneni
+                    :lhuta, :datum, :cas, :zpusob, :upresneni, :ovlivnuje_splneni
                 )
                 """
             ),
@@ -475,6 +475,7 @@ def _vlozit_uraz(session: Session, uraz: _Uraz) -> None:
                 "cas": povinnost.cas,
                 "zpusob": povinnost.zpusob,
                 "upresneni": povinnost.upresneni,
+                "ovlivnuje_splneni": 1 if povinnost.ovlivnuje_splneni else 0,
             },
         )
 

@@ -111,6 +111,7 @@ def initialize_database() -> None:
     )
     from moduly.kniha_urazu.modely.accident_record_version import (  # noqa: F401
         AccidentRecordObligation,
+        AccidentRecordObligationRecipient,
         AccidentRecordVersion,
         AccidentRecordVersionReason,
     )
@@ -934,6 +935,7 @@ def _ensure_accident_columns() -> None:
     _ensure_accident_episode_guards()
     _ensure_accident_record_version_shape()
     _ensure_accident_record_reason_shape()
+    _ensure_accident_record_obligation_shape()
     _ensure_accident_record_version_guards()
 
 
@@ -1188,6 +1190,52 @@ def _ensure_accident_record_reason_shape() -> None:
                 CREATE UNIQUE INDEX IF NOT EXISTS uq_accident_record_reason_klic
                 ON accident_record_version_reasons (version_id, klic_zmeny)
                 WHERE klic_zmeny <> ''
+                """
+            )
+        )
+        connection.commit()
+
+
+def _ensure_accident_record_obligation_shape() -> None:
+    """Doplní příznak relevance a řádky předání společné povinnosti."""
+    if _table_exists("accident_record_obligations"):
+        if "ovlivnuje_splneni" not in _table_columns("accident_record_obligations"):
+            _add_column(
+                "accident_record_obligations",
+                "ovlivnuje_splneni INTEGER NOT NULL DEFAULT 1",
+            )
+    if _table_exists("accident_record_obligation_recipients"):
+        return
+    with _db_engine().connect() as connection:
+        connection.execute(
+            text(
+                """
+                CREATE TABLE IF NOT EXISTS accident_record_obligation_recipients (
+                    id INTEGER PRIMARY KEY,
+                    obligation_id INTEGER NOT NULL,
+                    prijemce VARCHAR(40) NOT NULL,
+                    ovlivnuje_splneni INTEGER NOT NULL DEFAULT 1,
+                    predano BOOLEAN NOT NULL DEFAULT 0,
+                    kompletni BOOLEAN NOT NULL DEFAULT 0,
+                    datum VARCHAR(40) NOT NULL DEFAULT '',
+                    cas VARCHAR(20) NOT NULL DEFAULT '',
+                    zpusob VARCHAR(80) NOT NULL DEFAULT '',
+                    upresneni TEXT NOT NULL DEFAULT '',
+                    CONSTRAINT ck_accident_record_recipient_prijemce
+                        CHECK (prijemce IN (
+                            'odborova_organizace', 'zastupce_zamestnancu_bozp'
+                        )),
+                    CONSTRAINT ck_accident_record_recipient_relevance
+                        CHECK (ovlivnuje_splneni IN (0, 1))
+                )
+                """
+            )
+        )
+        connection.execute(
+            text(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS uq_accident_record_recipient_prijemce
+                ON accident_record_obligation_recipients (obligation_id, prijemce)
                 """
             )
         )
@@ -1464,8 +1512,35 @@ def _ensure_accident_record_version_guards() -> None:
             child_still_owned,
             "Povinnost verze záznamu nelze smazat.",
         ),
+        _episode_guard_trigger(
+            "accident_record_recipients_obligation_insert",
+            "INSERT",
+            "accident_record_obligation_recipients",
+            "NOT EXISTS (SELECT 1 FROM accident_record_obligations "
+            "WHERE id = NEW.obligation_id AND klic = 'aktualizace_oo')",
+            "Příjemce předání lze evidovat jen u společné povinnosti aktualizace.",
+        ),
+        _episode_guard_trigger(
+            "accident_record_recipients_obligation_update",
+            "UPDATE",
+            "accident_record_obligation_recipients",
+            "NOT EXISTS (SELECT 1 FROM accident_record_obligations "
+            "WHERE id = NEW.obligation_id AND klic = 'aktualizace_oo')",
+            "Příjemce předání lze evidovat jen u společné povinnosti aktualizace.",
+        ),
+        _episode_guard_trigger(
+            "accident_record_recipients_keep_history",
+            "DELETE",
+            "accident_record_obligation_recipients",
+            "EXISTS (SELECT 1 FROM accident_record_obligations AS povinnost "
+            "JOIN accident_record_versions AS verze ON verze.id = povinnost.version_id "
+            "JOIN accidents ON accidents.id = verze.accident_id "
+            "WHERE povinnost.id = OLD.obligation_id)",
+            "Příjemce předání nelze smazat.",
+        ),
+        "DROP TRIGGER IF EXISTS accidents_delete_record_versions",
         """
-        CREATE TRIGGER IF NOT EXISTS accidents_delete_record_versions
+        CREATE TRIGGER accidents_delete_record_versions
         AFTER DELETE ON accidents
         FOR EACH ROW
         BEGIN
@@ -1478,6 +1553,13 @@ def _ensure_accident_record_version_guards() -> None:
             SET cilova_verze_id = NULL
             WHERE cilova_verze_id IN (
                 SELECT id FROM accident_record_versions WHERE accident_id = OLD.id
+            );
+            DELETE FROM accident_record_obligation_recipients
+            WHERE obligation_id IN (
+                SELECT id FROM accident_record_obligations
+                WHERE version_id IN (
+                    SELECT id FROM accident_record_versions WHERE accident_id = OLD.id
+                )
             );
             DELETE FROM accident_record_obligations
             WHERE version_id IN (

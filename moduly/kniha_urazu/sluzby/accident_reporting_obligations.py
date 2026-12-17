@@ -937,6 +937,17 @@ def employer_union_organization_active() -> bool:
         return True
 
 
+def employer_bozp_representative_active() -> bool:
+    """Zástupce zaměstnanců pro BOZP. Chybějící nastavení znamená, že nepůsobí."""
+    try:
+        from core.settings.settings_manager import settings
+
+        settings.load()
+        return bool(settings.get("zastupce_zamestnancu_bozp_pusobi", False))
+    except Exception:
+        return False
+
+
 def obligation_key_from_row(row: dict[str, Any]) -> str:
     key = (row.get("key") or "").strip()
     if key:

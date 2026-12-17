@@ -30,23 +30,44 @@ from moduly.kniha_urazu.modely.accident import Accident
 from moduly.kniha_urazu.modely.accident_record_version import (
     DRUH_AKTUALIZACE,
     DRUH_PRVOTNI,
+    KLIC_AKTUALIZACE_RODINA,
+    KLIC_PODEPSANY_AKTUALIZOVANY_ZAZNAM,
     KLIC_ZMENY_MAX_DELKA,
+    NAZEV_AKTUALIZACE_RODINA,
+    NAZEV_PODEPSANY_AKTUALIZOVANY_ZAZNAM,
     PORADI_PRVOTNIHO_ZAZNAMU,
     POZNAMKA_ZJISTENI_MAX_DELKA,
+    PRIJEMCE_ODBOROVA_ORGANIZACE,
+    PRIJEMCE_ZASTUPCE_BOZP,
+    PRIJEMCI_SPOLECNE_POVINNOSTI,
     PUVODY_DUVODU,
     STAV_NEODESLANA,
+    AccidentRecordObligation,
+    AccidentRecordObligationRecipient,
     AccidentRecordVersion,
     AccidentRecordVersionReason,
 )
 from moduly.kniha_urazu.modely.investigation import AccidentInvestigation
 from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
+    OBLIGATION_AKTUALIZACE_OO,
+    OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL,
+    OBLIGATION_AKTUALIZACE_POLICIE,
+    OBLIGATION_AKTUALIZACE_ZAMESTNANEC,
+    OBLIGATION_AKTUALIZACE_ZP,
+    OBLIGATION_LABELS,
     OBLIGATION_OIP_OBU_ZASLANI,
     OBLIGATION_VYHOTOVENI_ZASLANI_ZAZNAMU,
     RECORD_DUTY_GENERATION_COMBINED,
+    SECTION_AKTUALIZACE_PO_DPN,
     accident_event_date,
     collect_obligation_rows_from_saved_data,
+    employer_bozp_representative_active,
+    employer_union_organization_active,
+    is_cizi_zamestnanec_na_nasem_pracovisti,
+    is_fatal_accident,
     je_novy_rezim_druhu_urazu,
     obligation_key_from_row,
+    requires_police_obligation,
     resolve_record_duty_generation,
     row_is_done,
 )
@@ -72,6 +93,11 @@ CHYBA_PRVOTNI_ZJISTENI = (
     "Datum a poznámku ke zjištění lze doplnit jen u aktualizace."
 )
 CHYBA_DATUM = "Datum zjištění má neplatný tvar."
+CHYBA_SPOLECNA_POVINNOST = (
+    "Splnění společné povinnosti se eviduje u jednotlivých příjemců."
+)
+CHYBA_PRIJEMCE = "Předání lze evidovat jen u společné povinnosti a známého příjemce."
+CHYBA_POVINNOST = "Povinnost aktualizace nebyla nalezena."
 
 
 class _Nezadano:
@@ -105,6 +131,40 @@ class DuvodVerze:
     puvod: str
     duvod: str
     klic_zmeny: str
+
+
+@dataclass(frozen=True)
+class PredaniPrijemce:
+    id: int
+    obligation_id: int
+    prijemce: str
+    ovlivnuje_splneni: bool
+    predano: bool
+    kompletni: bool
+    datum: str
+    cas: str
+    zpusob: str
+    upresneni: str
+    splneno: bool
+
+
+@dataclass(frozen=True)
+class PovinnostVerze:
+    id: int
+    version_id: int
+    klic: str
+    nazev: str
+    ovlivnuje_splneni: bool
+    predano: bool
+    kompletni: bool
+    lhuta: str
+    datum: str
+    cas: str
+    zpusob: str
+    upresneni: str
+    splneno: bool
+    castecne_splneno: bool
+    prijemci: tuple[PredaniPrijemce, ...]
 
 
 @dataclass(frozen=True)
@@ -145,6 +205,102 @@ class AccidentRecordVersionService:
                 .order_by(AccidentRecordVersionReason.id)
             ).all()
             return [_duvod_z(row) for row in rows]
+
+    def nacti_povinnosti(self, version_id: int) -> list[PovinnostVerze]:
+        from core.database.session import transaction
+
+        with transaction() as session:
+            rows = session.scalars(
+                select(AccidentRecordObligation)
+                .where(AccidentRecordObligation.version_id == int(version_id))
+                .order_by(AccidentRecordObligation.id)
+            ).all()
+            return [_povinnost_z(session, row) for row in rows]
+
+    def nacti_prijemce(self, obligation_id: int) -> list[PredaniPrijemce]:
+        from core.database.session import transaction
+
+        with transaction() as session:
+            rows = _prijemci(session, int(obligation_id))
+            return [_prijemce_z(row) for row in rows]
+
+    def zaznamenat_splneni(
+        self,
+        obligation_id: int,
+        *,
+        predano: bool | _Nezadano = NEZADANO,
+        kompletni: bool | _Nezadano = NEZADANO,
+        lhuta: str | _Nezadano = NEZADANO,
+        datum: str | _Nezadano = NEZADANO,
+        cas: str | _Nezadano = NEZADANO,
+        zpusob: str | _Nezadano = NEZADANO,
+        upresneni: str | _Nezadano = NEZADANO,
+    ) -> PovinnostVerze:
+        """Zapíše splnění jedné povinnosti. Ostatní povinnosti ani verze nemění."""
+        from core.database.session import transaction
+
+        with transaction() as session:
+            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            row = session.get(AccidentRecordObligation, int(obligation_id))
+            if row is None:
+                raise VerzeZaznamuChyba(CHYBA_POVINNOST)
+            if row.klic == OBLIGATION_AKTUALIZACE_OO and _prijemci(session, int(row.id)):
+                raise VerzeZaznamuChyba(CHYBA_SPOLECNA_POVINNOST)
+            _doplnit_udaje(
+                row,
+                predano=predano,
+                kompletni=kompletni,
+                lhuta=lhuta,
+                datum=datum,
+                cas=cas,
+                zpusob=zpusob,
+                upresneni=upresneni,
+            )
+            session.flush()
+            return _povinnost_z(session, row)
+
+    def zaznamenat_predani(
+        self,
+        obligation_id: int,
+        prijemce: str,
+        *,
+        predano: bool | _Nezadano = NEZADANO,
+        kompletni: bool | _Nezadano = NEZADANO,
+        datum: str | _Nezadano = NEZADANO,
+        cas: str | _Nezadano = NEZADANO,
+        zpusob: str | _Nezadano = NEZADANO,
+        upresneni: str | _Nezadano = NEZADANO,
+    ) -> PredaniPrijemce:
+        """Zapíše předání jednomu příjemci společné povinnosti."""
+        kod = str(prijemce or "").strip()
+        if kod not in PRIJEMCI_SPOLECNE_POVINNOSTI:
+            raise VerzeZaznamuChyba(CHYBA_PRIJEMCE)
+        from core.database.session import transaction
+
+        with transaction() as session:
+            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            povinnost = session.get(AccidentRecordObligation, int(obligation_id))
+            if povinnost is None or povinnost.klic != OBLIGATION_AKTUALIZACE_OO:
+                raise VerzeZaznamuChyba(CHYBA_PRIJEMCE)
+            row = session.scalar(
+                select(AccidentRecordObligationRecipient).where(
+                    AccidentRecordObligationRecipient.obligation_id == int(povinnost.id),
+                    AccidentRecordObligationRecipient.prijemce == kod,
+                )
+            )
+            if row is None:
+                raise VerzeZaznamuChyba(CHYBA_PRIJEMCE)
+            _doplnit_udaje(
+                row,
+                predano=predano,
+                kompletni=kompletni,
+                datum=datum,
+                cas=cas,
+                zpusob=zpusob,
+                upresneni=upresneni,
+            )
+            session.flush()
+            return _prijemce_z(row)
 
     def zaznamenat_zmenu(
         self,
@@ -226,6 +382,7 @@ class AccidentRecordVersionService:
                 duvod=duvod_text,
                 klic_zmeny=klic,
             )
+            self._sladit_povinnosti(session, verze)
             return VysledekZmeny(
                 verze=_verze_z(verze),
                 duvod=_duvod_z(duvod_radku),
@@ -276,6 +433,57 @@ class AccidentRecordVersionService:
         session.add(reason)
         session.flush()
         return reason
+
+    def _sladit_povinnosti(
+        self,
+        session: Session,
+        verze: AccidentRecordVersion,
+    ) -> None:
+        if verze.druh != DRUH_AKTUALIZACE or verze.stav != STAV_NEODESLANA:
+            return
+        if _portal_odeslan(session, int(verze.id)):
+            return
+        accident = _udaje_urazu(session, int(verze.accident_id))
+        chteji = set(relevantni_klice_aktualizace(accident))
+        ulozene = {
+            row.klic: row
+            for row in session.scalars(
+                select(AccidentRecordObligation).where(
+                    AccidentRecordObligation.version_id == int(verze.id)
+                )
+            ).all()
+        }
+        for klic in _KLICE_AKTUALIZACE:
+            row = ulozene.get(klic)
+            ma_byt = klic in chteji
+            if row is None:
+                if ma_byt:
+                    self._zalozit_povinnost(session, int(verze.id), klic)
+                continue
+            row.ovlivnuje_splneni = 1 if ma_byt else 0
+            if klic == OBLIGATION_AKTUALIZACE_OO:
+                _sladit_prijemce(session, row, ma_byt)
+        session.flush()
+
+    def _zalozit_povinnost(self, session: Session, version_id: int, klic: str) -> None:
+        row = AccidentRecordObligation(
+            version_id=version_id,
+            klic=klic,
+            nazev=_NAZVY_POVINNOSTI[klic],
+            sekce=SECTION_AKTUALIZACE_PO_DPN,
+            predano=False,
+            kompletni=False,
+            lhuta="",
+            datum="",
+            cas="",
+            zpusob="",
+            upresneni="",
+            ovlivnuje_splneni=1,
+        )
+        session.add(row)
+        session.flush()
+        if klic == OBLIGATION_AKTUALIZACE_OO:
+            _sladit_prijemce(session, row, True)
 
 
 def nacti_verze(accident_id: int) -> list[VerzeZaznamu]:
@@ -426,7 +634,7 @@ def _neodeslana_aktualizace(
     session: Session,
     accident_id: int,
 ) -> AccidentRecordVersion | None:
-    return session.scalar(
+    verze = session.scalar(
         select(AccidentRecordVersion)
         .where(
             AccidentRecordVersion.accident_id == accident_id,
@@ -435,6 +643,9 @@ def _neodeslana_aktualizace(
         )
         .order_by(AccidentRecordVersion.poradi.desc())
     )
+    if verze is None or _portal_odeslan(session, int(verze.id)):
+        return None
+    return verze
 
 
 def _zajistit_referenci(session: Session, accident_id: int) -> AccidentRecordVersion:
@@ -512,6 +723,185 @@ def _json_setreni(raw: str | None) -> dict[str, Any]:
     if isinstance(loaded, dict):
         return loaded
     return {}
+
+
+_KLICE_AKTUALIZACE = (
+    OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL,
+    KLIC_PODEPSANY_AKTUALIZOVANY_ZAZNAM,
+    OBLIGATION_AKTUALIZACE_ZP,
+    OBLIGATION_AKTUALIZACE_ZAMESTNANEC,
+    KLIC_AKTUALIZACE_RODINA,
+    OBLIGATION_AKTUALIZACE_OO,
+    OBLIGATION_AKTUALIZACE_POLICIE,
+)
+_NAZVY_POVINNOSTI = {
+    OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL: OBLIGATION_LABELS[
+        OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL
+    ],
+    KLIC_PODEPSANY_AKTUALIZOVANY_ZAZNAM: NAZEV_PODEPSANY_AKTUALIZOVANY_ZAZNAM,
+    OBLIGATION_AKTUALIZACE_ZP: OBLIGATION_LABELS[OBLIGATION_AKTUALIZACE_ZP],
+    OBLIGATION_AKTUALIZACE_ZAMESTNANEC: OBLIGATION_LABELS[
+        OBLIGATION_AKTUALIZACE_ZAMESTNANEC
+    ],
+    KLIC_AKTUALIZACE_RODINA: NAZEV_AKTUALIZACE_RODINA,
+    OBLIGATION_AKTUALIZACE_OO: OBLIGATION_LABELS[OBLIGATION_AKTUALIZACE_OO],
+    OBLIGATION_AKTUALIZACE_POLICIE: OBLIGATION_LABELS[OBLIGATION_AKTUALIZACE_POLICIE],
+}
+
+
+def relevantni_klice_aktualizace(accident) -> list[str]:
+    """Povinnosti aktualizace již odeslaného záznamu. Délka ani konec DPN nerozhodují."""
+    if is_cizi_zamestnanec_na_nasem_pracovisti(accident):
+        return []
+    klice = [
+        OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL,
+        KLIC_PODEPSANY_AKTUALIZOVANY_ZAZNAM,
+        OBLIGATION_AKTUALIZACE_ZP,
+    ]
+    if is_fatal_accident(accident):
+        klice.append(KLIC_AKTUALIZACE_RODINA)
+    else:
+        klice.append(OBLIGATION_AKTUALIZACE_ZAMESTNANEC)
+    if employer_union_organization_active() or employer_bozp_representative_active():
+        klice.append(OBLIGATION_AKTUALIZACE_OO)
+    if requires_police_obligation(accident):
+        klice.append(OBLIGATION_AKTUALIZACE_POLICIE)
+    return klice
+
+
+def _udaje_urazu(session: Session, accident_id: int):
+    row = session.execute(
+        select(
+            Accident.druh_urazu,
+            Accident.podezreni_trestny_cin,
+            Accident.dalsi_zamestnavatel_typ,
+        ).where(Accident.id == accident_id)
+    ).one()
+    return SimpleNamespace(
+        druh_urazu=row.druh_urazu,
+        podezreni_trestny_cin=row.podezreni_trestny_cin,
+        dalsi_zamestnavatel_typ=row.dalsi_zamestnavatel_typ,
+    )
+
+
+def _je_splneno(row) -> bool:
+    return row_is_done(
+        {
+            "predano": bool(row.predano),
+            "kompletni": bool(row.kompletni),
+            "datum": row.datum or "",
+        }
+    )
+
+
+def _portal_odeslan(session: Session, version_id: int) -> bool:
+    row = session.scalar(
+        select(AccidentRecordObligation).where(
+            AccidentRecordObligation.version_id == version_id,
+            AccidentRecordObligation.klic == OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL,
+        )
+    )
+    return row is not None and _je_splneno(row)
+
+
+def _prijemci(session: Session, obligation_id: int) -> list[AccidentRecordObligationRecipient]:
+    return list(
+        session.scalars(
+            select(AccidentRecordObligationRecipient)
+            .where(AccidentRecordObligationRecipient.obligation_id == obligation_id)
+            .order_by(AccidentRecordObligationRecipient.prijemce)
+        ).all()
+    )
+
+
+def _sladit_prijemce(
+    session: Session,
+    povinnost: AccidentRecordObligation,
+    ma_byt: bool,
+) -> None:
+    aktivni: set[str] = set()
+    if ma_byt and employer_union_organization_active():
+        aktivni.add(PRIJEMCE_ODBOROVA_ORGANIZACE)
+    if ma_byt and employer_bozp_representative_active():
+        aktivni.add(PRIJEMCE_ZASTUPCE_BOZP)
+    ulozene = {row.prijemce: row for row in _prijemci(session, int(povinnost.id))}
+    for kod in PRIJEMCI_SPOLECNE_POVINNOSTI:
+        row = ulozene.get(kod)
+        if kod in aktivni:
+            if row is None:
+                session.add(
+                    AccidentRecordObligationRecipient(
+                        obligation_id=int(povinnost.id),
+                        prijemce=kod,
+                        ovlivnuje_splneni=1,
+                        predano=False,
+                        kompletni=False,
+                        datum="",
+                        cas="",
+                        zpusob="",
+                        upresneni="",
+                    )
+                )
+            else:
+                row.ovlivnuje_splneni = 1
+        elif row is not None:
+            row.ovlivnuje_splneni = 0
+    session.flush()
+
+
+def _doplnit_udaje(row, **fields) -> None:
+    for name, value in fields.items():
+        if isinstance(value, _Nezadano):
+            continue
+        if name in {"predano", "kompletni"}:
+            setattr(row, name, bool(value))
+        else:
+            setattr(row, name, str(value or "").strip())
+
+
+def _prijemce_z(row: AccidentRecordObligationRecipient) -> PredaniPrijemce:
+    return PredaniPrijemce(
+        id=int(row.id),
+        obligation_id=int(row.obligation_id),
+        prijemce=row.prijemce,
+        ovlivnuje_splneni=bool(row.ovlivnuje_splneni),
+        predano=bool(row.predano),
+        kompletni=bool(row.kompletni),
+        datum=row.datum or "",
+        cas=row.cas or "",
+        zpusob=row.zpusob or "",
+        upresneni=row.upresneni or "",
+        splneno=_je_splneno(row),
+    )
+
+
+def _povinnost_z(session: Session, row: AccidentRecordObligation) -> PovinnostVerze:
+    prijemci = tuple(_prijemce_z(item) for item in _prijemci(session, int(row.id)))
+    if row.klic == OBLIGATION_AKTUALIZACE_OO and prijemci:
+        relevantni = tuple(item for item in prijemci if item.ovlivnuje_splneni)
+        hotove = tuple(item for item in relevantni if item.splneno)
+        splneno = bool(relevantni) and len(hotove) == len(relevantni)
+        castecne = bool(hotove) and len(hotove) < len(relevantni)
+    else:
+        splneno = _je_splneno(row)
+        castecne = False
+    return PovinnostVerze(
+        id=int(row.id),
+        version_id=int(row.version_id),
+        klic=row.klic,
+        nazev=row.nazev or "",
+        ovlivnuje_splneni=bool(row.ovlivnuje_splneni),
+        predano=bool(row.predano),
+        kompletni=bool(row.kompletni),
+        lhuta=row.lhuta or "",
+        datum=row.datum or "",
+        cas=row.cas or "",
+        zpusob=row.zpusob or "",
+        upresneni=row.upresneni or "",
+        splneno=splneno,
+        castecne_splneno=castecne,
+        prijemci=prijemci,
+    )
 
 
 accident_record_version_service = AccidentRecordVersionService()
