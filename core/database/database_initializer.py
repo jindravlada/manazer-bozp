@@ -933,6 +933,7 @@ def _ensure_accident_columns() -> None:
     _ensure_mapped_columns(Accident)
     _ensure_accident_episode_guards()
     _ensure_accident_record_version_shape()
+    _ensure_accident_record_reason_shape()
     _ensure_accident_record_version_guards()
 
 
@@ -1164,6 +1165,33 @@ def _ensure_accident_record_version_shape() -> None:
             "vznik_migraci INTEGER NOT NULL DEFAULT 0",
         )
     _ensure_accident_record_version_indexes()
+
+
+def _ensure_accident_record_reason_shape() -> None:
+    """Doplní identitu změny. Dosavadní řádky dostanou prázdný klíč.
+
+    Prázdný klíč zůstává jen u řádků založených mimo servisní vrstvu.
+    Servis prázdný klíč nepřijme. Opakované spuštění sloupec ani index
+    znovu nezakládá.
+    """
+    if not _table_exists("accident_record_version_reasons"):
+        return
+    if "klic_zmeny" not in _table_columns("accident_record_version_reasons"):
+        _add_column(
+            "accident_record_version_reasons",
+            "klic_zmeny VARCHAR(200) NOT NULL DEFAULT ''",
+        )
+    with _db_engine().connect() as connection:
+        connection.execute(
+            text(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS uq_accident_record_reason_klic
+                ON accident_record_version_reasons (version_id, klic_zmeny)
+                WHERE klic_zmeny <> ''
+                """
+            )
+        )
+        connection.commit()
 
 
 def _rebuild_accident_record_versions(old_columns: set[str]) -> None:

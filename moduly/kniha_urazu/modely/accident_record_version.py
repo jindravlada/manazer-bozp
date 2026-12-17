@@ -63,6 +63,10 @@ PUVODY_DUVODU = (
 # Krátká poznámka ke zjištění. Prázdná hodnota je platný stav.
 POZNAMKA_ZJISTENI_MAX_DELKA = 200
 
+# Identita jedné změny. Prázdný klíč je historický řádek bez identity.
+# Stejný klíč u úrazu je opakované zpracování, jiný klíč je nová změna.
+KLIC_ZMENY_MAX_DELKA = 200
+
 # Povinnost zajištění podpisů. Není adresátem portálu ani řádkem příjemce.
 KLIC_PODEPSANY_AKTUALIZOVANY_ZAZNAM = "podepsany_aktualizovany_zaznam"
 NAZEV_PODEPSANY_AKTUALIZOVANY_ZAZNAM = "Podepsaný aktualizovaný záznam"
@@ -147,10 +151,21 @@ class AccidentRecordVersion(Base):
 
 
 class AccidentRecordVersionReason(Base):
-    """Jeden důvod verze. Neodeslaná verze jich může mít více."""
+    """Jeden důvod verze. Neodeslaná verze jich může mít více.
+
+    Klíč změny patří jedné konkrétní změně v rámci úrazu. Stejný text
+    důvodu může patřit jiné změně, pokud má jiný klíč.
+    """
 
     __tablename__ = "accident_record_version_reasons"
     __table_args__ = (
+        Index(
+            "uq_accident_record_reason_klic",
+            "version_id",
+            "klic_zmeny",
+            unique=True,
+            sqlite_where=text("klic_zmeny <> ''"),
+        ),
         CheckConstraint(
             "puvod IN ('dpn', 'druh_urazu', 'hospitalizace', 'rucni')",
             name="ck_accident_record_reason_puvod",
@@ -158,6 +173,10 @@ class AccidentRecordVersionReason(Base):
         CheckConstraint(
             "length(trim(duvod)) > 0",
             name="ck_accident_record_reason_duvod",
+        ),
+        CheckConstraint(
+            "length(klic_zmeny) <= 200",
+            name="ck_accident_record_reason_klic",
         ),
     )
 
@@ -170,6 +189,11 @@ class AccidentRecordVersionReason(Base):
     )
     puvod: Mapped[str] = mapped_column(String(20), nullable=False)
     duvod: Mapped[str] = mapped_column(Text, nullable=False)
+    klic_zmeny: Mapped[str] = mapped_column(
+        String(KLIC_ZMENY_MAX_DELKA),
+        nullable=False,
+        server_default=text("''"),
+    )
 
 
 class AccidentRecordObligation(Base):
