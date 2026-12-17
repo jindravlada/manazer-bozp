@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, timedelta, time, date
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSettings, Qt
 from PySide6.QtGui import QColor
 
 from PySide6.QtWidgets import (
@@ -166,10 +166,36 @@ _VETA_ARCHIVU_POVINNOSTI = {
         "Aktualizace byla zrušena. Evidované povinnosti již nevyžadují plnění."
     ),
 }
+_KLIC_SKRYT_SPLNENE = "kniha_urazu/skryt_splnene_ohlasovaci_povinnosti"
+_NAZVY_POVINNOSTI = {"ReportingObligation", "RecordUpdateObligation"}
+_NAZVY_STAVU_POVINNOSTI = {"ReportingObligationStatus", "RecordUpdateObligationStatus"}
 
 
 def _exec_message_box(box: QMessageBox) -> int:
     return box.exec()
+
+
+def _nastaveni_rozhrani() -> QSettings:
+    from core.services.storage_service import storage_service
+
+    storage_service.config_dir.mkdir(parents=True, exist_ok=True)
+    return QSettings(
+        str(storage_service.config_dir / "rozhrani.ini"),
+        QSettings.Format.IniFormat,
+    )
+
+
+def _skryti_splnenych_ulozene() -> bool:
+    raw = _nastaveni_rozhrani().value(_KLIC_SKRYT_SPLNENE, False)
+    if isinstance(raw, str):
+        return raw.strip().lower() in {"1", "true", "yes", "ano"}
+    return bool(raw)
+
+
+def _uloz_skryti_splnenych(skryt: bool) -> None:
+    nastaveni = _nastaveni_rozhrani()
+    nastaveni.setValue(_KLIC_SKRYT_SPLNENE, bool(skryt))
+    nastaveni.sync()
 
 
 class _ReportingEditorController(EditorDialogController):
@@ -3490,6 +3516,7 @@ class SetreniDialog(QDialog):
 
     def _admin_status_label(self, row):
         label = QLabel()
+        label.setObjectName("ReportingObligationStatus")
         label.setMinimumHeight(26)
         label.setAlignment(Qt.AlignCenter)
 
@@ -3590,6 +3617,7 @@ class SetreniDialog(QDialog):
 
     def _admin_row_group(self, row, mode="odeslání"):
         group = QGroupBox(row["nazev"])
+        group.setObjectName("ReportingObligation")
         form = QFormLayout(group)
         if getattr(self, "_nahled_rozlozeni", False):
             form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
@@ -3794,6 +3822,7 @@ class SetreniDialog(QDialog):
         return w
 
     def _sloz_nahled_rozlozeni(self, layout) -> None:
+        self._sloz_prepinac_splnenych(layout)
         ohlaseni = self._viditelne_admin_radky(self.admin_ohlaseni_rows)
         if ohlaseni:
             polovina = (len(ohlaseni) + 1) // 2
@@ -3884,6 +3913,102 @@ class SetreniDialog(QDialog):
         self._potvrzene_navrhy = []
         self._sloz_ovladani_aktualizace(layout)
         self._obnov_bloky_aktualizaci()
+
+    def _sloz_prepinac_splnenych(self, layout) -> None:
+        self._skryt_splnene = _skryti_splnenych_ulozene()
+        self._tlacitko_skryti = QPushButton()
+        self._tlacitko_skryti.setObjectName("ToggleFulfilledObligations")
+        self._tlacitko_skryti.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
+        self._tlacitko_skryti.clicked.connect(self._prepnout_skryti_splnenych)
+        self._pocet_skrytych = QLabel()
+        self._pocet_skrytych.setObjectName("HiddenObligationCount")
+        self._pocet_skrytych.setStyleSheet("color: #64748b;")
+        radek = QHBoxLayout()
+        radek.setContentsMargins(0, 0, 0, 0)
+        radek.addWidget(self._tlacitko_skryti)
+        radek.addWidget(self._pocet_skrytych)
+        radek.addStretch(1)
+        layout.addLayout(radek)
+        self._nastav_text_skryti()
+
+    def _prepnout_skryti_splnenych(self) -> None:
+        self._skryt_splnene = not bool(getattr(self, "_skryt_splnene", False))
+        _uloz_skryti_splnenych(self._skryt_splnene)
+        self._aplikuj_skryti_splnenych()
+
+    def _nastav_text_skryti(self) -> None:
+        tlacitko = getattr(self, "_tlacitko_skryti", None)
+        if tlacitko is None:
+            return
+        skryt = bool(getattr(self, "_skryt_splnene", False))
+        tlacitko.setText("Zobrazit vše" if skryt else "Skrýt splněné")
+
+    def _aplikuj_skryti_splnenych(self) -> None:
+        if not getattr(self, "_nahled_rozlozeni", False):
+            return
+        skryt = bool(getattr(self, "_skryt_splnene", False))
+        pocet = 0
+        for blok in getattr(self, "nahled_bloky", []):
+            if getattr(blok, "ponechat_pri_skryti", False):
+                blok.setVisible(True)
+                for povinnost in self._povinnosti_bloku(blok):
+                    povinnost.setVisible(True)
+                continue
+            povinnosti = self._povinnosti_bloku(blok)
+            splnene = [
+                povinnost
+                for povinnost in povinnosti
+                if self._povinnost_je_splnena(povinnost)
+            ]
+            if skryt and povinnosti and len(splnene) == len(povinnosti):
+                blok.setVisible(False)
+                pocet += len(povinnosti)
+                continue
+            blok.setVisible(True)
+            for povinnost in povinnosti:
+                hotovo = povinnost in splnene
+                povinnost.setVisible(not (skryt and hotovo))
+                if skryt and hotovo:
+                    pocet += 1
+        popisek = getattr(self, "_pocet_skrytych", None)
+        if popisek is not None:
+            popisek.setVisible(skryt)
+            popisek.setText(f"Skryté povinnosti: {pocet}")
+        self._nastav_text_skryti()
+        for sloupce in self.findChildren(DvaSloupce):
+            sloupce.prepocitat()
+        self._osvez_prilepene_zahlavi()
+
+    def _povinnosti_bloku(self, blok) -> list[QGroupBox]:
+        nalezene = []
+        for widget in blok.findChildren(QGroupBox):
+            if widget.objectName() not in _NAZVY_POVINNOSTI:
+                continue
+            if widget.objectName() == "RecordUpdateObligation" and self._lezi_v(
+                widget, blok, "RecordUpdateObligation"
+            ):
+                continue
+            nalezene.append(widget)
+        return nalezene
+
+    def _povinnost_je_splnena(self, widget: QGroupBox) -> bool:
+        for label in widget.findChildren(QLabel):
+            if label.objectName() not in _NAZVY_STAVU_POVINNOSTI:
+                continue
+            if self._lezi_v(label, widget, "RecordUpdateRecipient"):
+                continue
+            return label.text().startswith("✔")
+        return False
+
+    def _lezi_v(self, widget: QWidget, hranice: QWidget, object_name: str) -> bool:
+        rodic = widget.parentWidget()
+        while rodic is not None and rodic is not hranice:
+            if rodic.objectName() == object_name:
+                return True
+            rodic = rodic.parentWidget()
+        return False
 
     def _sloz_ovladani_aktualizace(self, layout) -> None:
         self._tlacitko_aktualizace = QPushButton("+ Přidat aktualizaci")
@@ -4201,6 +4326,7 @@ class SetreniDialog(QDialog):
                 )
         if self._potvrzene_navrhy and neodeslana is None:
             self._pridej_blok_neulozeneho_navrhu()
+        self._aplikuj_skryti_splnenych()
         self._osvez_prilepene_zahlavi()
         if getattr(self, "_ohlaseni_scroll", None) is None:
             return
@@ -4259,8 +4385,9 @@ class SetreniDialog(QDialog):
             verze_id=int(verze.id),
             je_aktualizace=True,
         )
-        if veta_archivu:
+        if veta_archivu or verze.stav == STAV_PRESUNUTA:
             self.nahled_bloky[-1].nastav_neutralni_zobrazeni()
+            self.nahled_bloky[-1].ponechat_pri_skryti = True
         if verze.stav == STAV_NEODESLANA:
             self.nahled_bloky[-1].pridej(self._tlacitko_zruseni_aktualizace(verze))
 

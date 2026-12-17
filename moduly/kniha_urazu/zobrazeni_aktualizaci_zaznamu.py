@@ -461,6 +461,12 @@ class DvaSloupce(QWidget):
         super().resizeEvent(event)
         self._preloz(self.width() >= self._prah())
 
+    def prepocitat(self) -> None:
+        rozlozeni = self.layout()
+        if rozlozeni is not None:
+            rozlozeni.invalidate()
+        self.updateGeometry()
+
     def _prah(self) -> int:
         levy = max((widget.minimumSizeHint().width() for widget in self._levy), default=0)
         pravy = max((widget.minimumSizeHint().width() for widget in self._pravy), default=0)
@@ -565,7 +571,7 @@ class PrilepeneZahlavi(_ZahlaviBloku):
         scroll_y = self._scroll.verticalScrollBar().value()
         kandidat: RozbalovaciBlok | None = None
         for blok in self._bloky:
-            if not blok.je_rozbaleny() or blok.height() <= blok.zahlavi.height():
+            if blok.isHidden() or not blok.je_rozbaleny() or blok.height() <= blok.zahlavi.height():
                 continue
             top = blok.mapTo(obsah, QPoint(0, 0)).y()
             bottom = top + blok.height()
