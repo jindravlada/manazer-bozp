@@ -144,9 +144,11 @@ class RecordVersionManualTests(unittest.TestCase):
             self.assertTrue(portal.lhuta)
             skupiny = blok.findChildren(QGroupBox, "RecordUpdateObligation")
             self.assertGreaterEqual(len(skupiny), 1)
-            lhuta = skupiny[0].findChildren(NullableDateEdit)[0]
+            lhuta = skupiny[0].findChildren(NullableDateEdit, "RecordUpdateDeadline")[0]
             self.assertTrue(lhuta.line_edit.isReadOnly())
-            self.assertFalse(skupiny[0].findChildren(NullableDateEdit)[1].isEnabled())
+            self.assertTrue(
+                skupiny[0].findChildren(NullableDateEdit, "RecordUpdateFulfillmentDate")[0].isEnabled()
+            )
             self._json_zustalo_bez_duvodu(okno.accident.id, "Nová hospitalizace")
             self.assertIn("2026-03-04", json_pred)
 

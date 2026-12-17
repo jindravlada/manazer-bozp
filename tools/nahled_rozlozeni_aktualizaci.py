@@ -33,7 +33,7 @@ def main() -> None:
         patch.multiple(
             modul,
             employer_union_organization_active=lambda: True,
-            employer_bozp_representative_active=lambda: False,
+            employer_bozp_representative_active=lambda: True,
         ).start()
 
     aplikace = QApplication([])

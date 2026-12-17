@@ -51,7 +51,9 @@ from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
     CSSZ_STATUS_REQUIRED,
     OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL,
     OBLIGATION_AKTUALIZACE_OO,
+    OBLIGATION_AKTUALIZACE_POLICIE,
     OBLIGATION_AKTUALIZACE_ZAMESTNANEC,
+    OBLIGATION_AKTUALIZACE_ZP,
     OBLIGATION_CSSZ_USSZ_NEMOCENSKE,
     OBLIGATION_LABELS,
     OBLIGATION_OIP_OBU_OHLASENI,
@@ -112,6 +114,8 @@ from moduly.kniha_urazu.modely.accident_record_version import (
     PRIJEMCE_ZASTUPCE_BOZP,
     PUVOD_RUCNI,
     STAV_NEODESLANA,
+    STAV_PRESUNUTA,
+    STAV_ZRUSENA,
 )
 from moduly.kniha_urazu.sluzby.accident_record_version_service import (
     CHYBA_DATUM,
@@ -208,6 +212,7 @@ class SetreniDialog(QDialog):
         self.accident = accident
         self._nahled_rozlozeni = nahled_rozlozeni
         self.nahled_bloky: list[RozbalovaciBlok] = []
+        self._evidence_formulare: list[dict] = []
         self.open_mu_after_close = False
         self._baseline = None
         self._closing = False
@@ -324,6 +329,7 @@ class SetreniDialog(QDialog):
         data = self._administrativni_snapshot()
         if getattr(self, "_nahled_rozlozeni", False):
             data["navrh_aktualizace"] = self._navrh_snapshot()
+            data["evidence_plneni"] = self._evidence_snapshot()
         return data
 
     def _capture_baseline(self) -> None:
@@ -357,7 +363,7 @@ class SetreniDialog(QDialog):
         baseline_admin = {
             key: value
             for key, value in baseline.items()
-            if key != "navrh_aktualizace"
+            if key not in {"navrh_aktualizace", "evidence_plneni"}
         }
         if baseline and current != baseline_admin:
             return True
@@ -379,12 +385,19 @@ class SetreniDialog(QDialog):
 
     def _save_keep_open(self) -> None:
         """Uloží změny, potvrdí úspěch a editor nechá otevřený."""
-        confirm = self._needs_write()
+        confirm = self._bude_zapis()
         assert self._editor is not None
         if not self._editor._run_save():
             return
         if confirm:
             self._show_save_confirmation()
+
+    def _bude_zapis(self) -> bool:
+        if self._needs_write():
+            return True
+        if not getattr(self, "_nahled_rozlozeni", False):
+            return False
+        return bool(getattr(self, "_potvrzene_navrhy", [])) or bool(self._zmeny_evidence())
 
     def _save_and_close(self) -> None:
         if self._closing or (self._editor is not None and self._editor._closing):
@@ -406,6 +419,7 @@ class SetreniDialog(QDialog):
     def _persist(self) -> bool:
         """Společný zápis pro Uložit, Uložit a zavřít i Uložit v dotazu při zavření."""
         navrhy = []
+        evidence = []
         if getattr(self, "_nahled_rozlozeni", False):
             if self._formular_ma_obsah():
                 QMessageBox.warning(
@@ -416,14 +430,21 @@ class SetreniDialog(QDialog):
                 )
                 return False
             navrhy = list(getattr(self, "_potvrzene_navrhy", []))
-        if not navrhy and not self._needs_write():
+            evidence = self._zmeny_evidence()
+        if not navrhy and not evidence and not self._needs_write():
             return True
         try:
             if self._needs_write():
                 self._save_administrativa()
+            posledni = None
             if navrhy:
                 posledni = self._uloz_potvrzene_navrhy(navrhy)
                 self._potvrzene_navrhy.clear()
+            if evidence:
+                accident_record_version_service.ulozit_evidenci_plneni(evidence)
+                if posledni is None:
+                    posledni = evidence[-1].get("version_id")
+            if navrhy or evidence:
                 self._obnov_bloky_aktualizaci(rozbalit_id=posledni)
                 self._nastav_dostupnost_aktualizace()
         except VerzeZaznamuChyba as exc:
@@ -3959,6 +3980,61 @@ class SetreniDialog(QDialog):
             "potvrzene": potvrzene,
         }
 
+    def _evidence_snapshot(self) -> list[dict]:
+        radky = []
+        for formular in getattr(self, "_evidence_formulare", []):
+            hodnoty = self._hodnoty_evidence(formular)
+            if formular.get("pevny_zpusob"):
+                hodnoty["zpusob"] = formular["puvodni"].get("zpusob", "")
+            radky.append(
+                {
+                    "obligation_id": formular["obligation_id"],
+                    "prijemce": formular.get("prijemce") or "",
+                    **hodnoty,
+                }
+            )
+        return radky
+
+    def _hodnoty_evidence(self, formular: dict) -> dict:
+        datum = self._date_value(formular["datum"])
+        if formular.get("pevny_zpusob"):
+            zpusob = formular["pevny_zpusob"]
+        elif isinstance(formular["zpusob"], QLabel):
+            zpusob = formular["zpusob"].text().strip()
+        else:
+            zpusob = self._radio_choice_value(formular["zpusob"])
+        return {
+            "datum": datum.isoformat() if datum else "",
+            "cas": formular["cas"].text().strip(),
+            "zpusob": zpusob,
+            "upresneni": formular["upresneni"].text().strip(),
+        }
+
+    def _zmeny_evidence(self) -> list[dict]:
+        zmeny = []
+        for formular in getattr(self, "_evidence_formulare", []):
+            aktualni = self._hodnoty_evidence(formular)
+            puvodni = formular["puvodni"]
+            srovnani = dict(aktualni)
+            if formular.get("pevny_zpusob"):
+                srovnani["zpusob"] = puvodni.get("zpusob", "")
+            if srovnani == puvodni:
+                continue
+            zapis = dict(aktualni)
+            if formular.get("pevny_zpusob"):
+                historicky = puvodni.get("zpusob", "")
+                zapis["zpusob"] = historicky or formular["pevny_zpusob"]
+            zmeny.append(
+                {
+                    "obligation_id": formular["obligation_id"],
+                    "version_id": formular.get("version_id"),
+                    "prijemce": formular.get("prijemce") or "",
+                    "klic": formular.get("klic") or "",
+                    **zapis,
+                }
+            )
+        return zmeny
+
     def _formular_ma_obsah(self) -> bool:
         if not hasattr(self, "_navrh_duvod") or self._navrh_formular.isHidden():
             return False
@@ -4071,6 +4147,7 @@ class SetreniDialog(QDialog):
         rozbalit_id: int | None = None,
         rozbalit_navrh: bool = False,
     ) -> None:
+        self._evidence_formulare = []
         self.nahled_bloky = [
             blok for blok in self.nahled_bloky if not getattr(blok, "je_aktualizace", False)
         ]
@@ -4130,10 +4207,14 @@ class SetreniDialog(QDialog):
             len(povinnosti),
             druh=verze.druh,
         )
+        jen_cteni = verze.stav in {STAV_ZRUSENA, STAV_PRESUNUTA}
         self._pridej_verzi_nahledu(
             self._aktualizace_layout,
             blok_verze,
-            [self._formular_povinnosti_verze(row) for row in povinnosti],
+            [
+                self._formular_povinnosti_verze(row, jen_cteni=jen_cteni)
+                for row in povinnosti
+            ],
             tuple(self._uvod_aktualizace(datum, poznamka, duvody)),
             rozbaleny=True if vynutit_rozbaleni else None,
             verze_id=int(verze.id),
@@ -4163,6 +4244,9 @@ class SetreniDialog(QDialog):
                 lhuta = add_czech_workdays(datum, 1).isoformat()
             povinnosti.append(
                 SimpleNamespace(
+                    id=None,
+                    klic=klic,
+                    version_id=None,
                     nazev=self._nazev_povinnosti_aktualizace(klic),
                     lhuta=lhuta,
                     datum="",
@@ -4172,6 +4256,7 @@ class SetreniDialog(QDialog):
                     predano=False,
                     kompletni=False,
                     splneno=False,
+                    castecne_splneno=False,
                     prijemci=(),
                 )
             )
@@ -4190,7 +4275,7 @@ class SetreniDialog(QDialog):
                 len(povinnosti),
                 druh=DRUH_AKTUALIZACE,
             ),
-            [self._formular_povinnosti_verze(row) for row in povinnosti],
+            [self._formular_povinnosti_verze(row, jen_cteni=True) for row in povinnosti],
             tuple(self._uvod_aktualizace(datum, poznamka, duvody)),
             rozbaleny=True,
             je_aktualizace=True,
@@ -4231,60 +4316,184 @@ class SetreniDialog(QDialog):
                 return "odeslana"
         return "neodeslana"
 
-    def _formular_povinnosti_verze(self, povinnost) -> QGroupBox:
+    def _formular_povinnosti_verze(self, povinnost, *, jen_cteni: bool = False) -> QGroupBox:
         group = QGroupBox(povinnost.nazev)
         group.setObjectName("RecordUpdateObligation")
+        group.setProperty("obligationKey", getattr(povinnost, "klic", ""))
         group.setMinimumWidth(0)
         form = QFormLayout(group)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         form.addRow("Stav:", self._stav_povinnosti_verze(povinnost))
         lhuta = self._new_date_edit()
+        lhuta.setObjectName("RecordUpdateDeadline")
         if povinnost.lhuta:
             self._set_date_widget(lhuta, povinnost.lhuta)
         lhuta.line_edit.setReadOnly(True)
         lhuta.calendar_button.setVisible(False)
         lhuta.clear_button.setVisible(False)
         form.addRow("Lhůta do:", lhuta)
-        datum = self._new_date_edit()
-        if povinnost.datum:
-            self._set_date_widget(datum, povinnost.datum)
-        datum.setEnabled(False)
-        form.addRow("Datum:", datum)
-        cas = QLineEdit(povinnost.cas)
-        cas.setEnabled(False)
-        form.addRow("Čas:", cas)
-        zpusob = QLineEdit(povinnost.zpusob)
-        zpusob.setEnabled(False)
-        form.addRow("Způsob:", zpusob)
-        upresneni = QLineEdit(povinnost.upresneni)
-        upresneni.setEnabled(False)
-        form.addRow("Upřesnění:", upresneni)
+        prijemci = [
+            prijemce
+            for prijemce in getattr(povinnost, "prijemci", ())
+            if prijemce.ovlivnuje_splneni or self._prijemce_ma_historii(prijemce)
+        ]
+        if prijemci:
+            for prijemce in prijemci:
+                form.addRow(
+                    self._evidence_prijemce(
+                        povinnost,
+                        prijemce,
+                        jen_cteni=jen_cteni or not prijemce.ovlivnuje_splneni,
+                    )
+                )
+            return group
+        self._pridej_radky_evidence(
+            form,
+            self._zaloz_evidence(
+                povinnost,
+                jen_cteni=jen_cteni or getattr(povinnost, "id", None) is None,
+            ),
+        )
+        return group
+
+    def _prijemce_ma_historii(self, prijemce) -> bool:
+        return bool(
+            prijemce.predano
+            or prijemce.kompletni
+            or (prijemce.datum or "").strip()
+            or (prijemce.cas or "").strip()
+            or (prijemce.zpusob or "").strip()
+            or (prijemce.upresneni or "").strip()
+        )
+
+    def _evidence_prijemce(self, povinnost, prijemce, *, jen_cteni: bool) -> QGroupBox:
         nazvy = {
             PRIJEMCE_ODBOROVA_ORGANIZACE: "Odborová organizace",
             PRIJEMCE_ZASTUPCE_BOZP: "Zástupce zaměstnanců pro BOZP",
         }
-        for prijemce in povinnost.prijemci:
-            if not prijemce.ovlivnuje_splneni:
-                continue
-            popisek = QLabel(nazvy.get(prijemce.prijemce, prijemce.prijemce))
-            popisek.setObjectName("RecordUpdateRecipient")
-            form.addRow("Příjemce:", popisek)
-        return group
+        obal = QGroupBox(nazvy.get(prijemce.prijemce, prijemce.prijemce))
+        obal.setObjectName("RecordUpdateRecipient")
+        obal.setProperty("recipientCode", prijemce.prijemce)
+        mrizka = QFormLayout(obal)
+        mrizka.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        mrizka.addRow("Stav:", self._stav_povinnosti_verze(prijemce))
+        self._pridej_radky_evidence(
+            mrizka,
+            self._zaloz_evidence(
+                prijemce,
+                jen_cteni=jen_cteni,
+                obligation_id=getattr(povinnost, "id", None),
+                version_id=getattr(povinnost, "version_id", None),
+                klic=getattr(povinnost, "klic", ""),
+                prijemce=prijemce.prijemce,
+            ),
+        )
+        return obal
+
+    def _zaloz_evidence(
+        self,
+        zdroj,
+        *,
+        jen_cteni: bool,
+        obligation_id: int | None = None,
+        version_id: int | None = None,
+        klic: str = "",
+        prijemce: str = "",
+    ) -> dict:
+        klic = klic or getattr(zdroj, "klic", "")
+        obligation_id = getattr(zdroj, "id", None) if obligation_id is None else obligation_id
+        version_id = getattr(zdroj, "version_id", None) if version_id is None else version_id
+        ulozeny_zpusob = (getattr(zdroj, "zpusob", "") or "").strip()
+        pevny_zpusob = ""
+        datum = self._new_date_edit()
+        datum.setObjectName("RecordUpdateFulfillmentDate")
+        if getattr(zdroj, "datum", ""):
+            self._set_date_widget(datum, zdroj.datum)
+        cas = QLineEdit(getattr(zdroj, "cas", "") or "")
+        cas.setObjectName("RecordUpdateFulfillmentTime")
+        cas.setPlaceholderText("např. 14:35")
+        if klic == OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL and not prijemce:
+            zpusob = QLabel(ulozeny_zpusob or METHOD_PORTAL_SUIP)
+            zpusob.setObjectName("RecordUpdateFixedMethod")
+            if not ulozeny_zpusob or ulozeny_zpusob == METHOD_PORTAL_SUIP:
+                pevny_zpusob = METHOD_PORTAL_SUIP
+        else:
+            volby = self._zpusoby_evidence(klic)
+            if ulozeny_zpusob and ulozeny_zpusob not in volby:
+                volby.insert(0, ulozeny_zpusob)
+            zpusob = self._radio_choice(volby)
+            zpusob.setObjectName("RecordUpdateFulfillmentMethod")
+            self._set_radio_choice(zpusob, ulozeny_zpusob)
+        upresneni = QLineEdit(getattr(zdroj, "upresneni", "") or "")
+        upresneni.setObjectName("RecordUpdateFulfillmentDetail")
+        if klic == OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL and not prijemce:
+            upresneni.setPlaceholderText("číslo podání nebo poznámka k aktualizaci")
+        else:
+            upresneni.setPlaceholderText("Upřesnit způsob odeslání / předání")
+        formular = {
+            "obligation_id": obligation_id,
+            "version_id": version_id,
+            "klic": klic,
+            "prijemce": prijemce,
+            "pevny_zpusob": pevny_zpusob,
+            "datum": datum,
+            "cas": cas,
+            "zpusob": zpusob,
+            "upresneni": upresneni,
+        }
+        formular["puvodni"] = {
+            "datum": (getattr(zdroj, "datum", "") or "").strip(),
+            "cas": (getattr(zdroj, "cas", "") or "").strip(),
+            "zpusob": (getattr(zdroj, "zpusob", "") or "").strip(),
+            "upresneni": (getattr(zdroj, "upresneni", "") or "").strip(),
+        }
+        if jen_cteni or obligation_id is None:
+            datum.setEnabled(False)
+            cas.setEnabled(False)
+            upresneni.setEnabled(False)
+            zpusob.setEnabled(False)
+        elif getattr(self, "_nahled_rozlozeni", False):
+            self._evidence_formulare.append(formular)
+        return formular
+
+    def _pridej_radky_evidence(self, form: QFormLayout, formular: dict) -> None:
+        form.addRow("Datum:", formular["datum"])
+        form.addRow("Čas:", formular["cas"])
+        form.addRow("Způsob:", formular["zpusob"])
+        form.addRow("Upřesnění:", formular["upresneni"])
+
+    def _zpusoby_evidence(self, klic: str) -> list[str]:
+        if klic in {
+            KLIC_PODEPSANY_AKTUALIZOVANY_ZAZNAM,
+            OBLIGATION_AKTUALIZACE_ZAMESTNANEC,
+            KLIC_AKTUALIZACE_RODINA,
+            OBLIGATION_AKTUALIZACE_OO,
+        }:
+            return ["Osobně", "E-mail", "Datová schránka", "Listinná podoba", "Jiný způsob"]
+        return ["Datová schránka", "E-mail", "Listinná podoba", "Jiný způsob"]
 
     def _stav_povinnosti_verze(self, povinnost) -> QLabel:
         label = QLabel()
+        label.setObjectName("RecordUpdateObligationStatus")
         label.setMinimumHeight(26)
         label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        if getattr(povinnost, "castecne_splneno", False) and not getattr(povinnost, "splneno", False):
+            label.setText("Částečně splněno")
+            label.setStyleSheet(
+                "font-weight: bold; color: #7a4b00; background: #fff3cd; "
+                "border: 1px solid #d6b656; border-radius: 3px;"
+            )
+            return label
         stav = row_status(
             {
-                "predano": povinnost.predano,
-                "kompletni": povinnost.kompletni,
-                "datum": povinnost.datum,
-                "lhuta": povinnost.lhuta,
+                "predano": getattr(povinnost, "predano", False),
+                "kompletni": getattr(povinnost, "kompletni", False),
+                "datum": getattr(povinnost, "datum", "") or "",
+                "lhuta": getattr(povinnost, "lhuta", "") or "",
             },
             datetime.now().date(),
         )
-        if povinnost.splneno or stav == "done":
+        if getattr(povinnost, "splneno", False) or stav == "done":
             label.setText("✔ Odesláno / předáno")
             label.setStyleSheet(
                 "font-weight: bold; color: #0b5d1e; background: #d9f0dd; "

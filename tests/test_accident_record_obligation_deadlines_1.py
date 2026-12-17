@@ -227,6 +227,7 @@ class AccidentRecordObligationDeadlineTestCase(unittest.TestCase):
             "2026-03-13",
         )
 
+        self.service.doplnit_zjisteni(verze.id, datum_zjisteni=date(2026, 3, 12))
         portal = self._povinnost(verze.id, "aktualizace_oip_obu_portal")
         self.service.zaznamenat_splneni(portal.id, datum="2026-03-13", zpusob="Portál SÚIP")
         self.service.doplnit_zjisteni(verze.id, datum_zjisteni=date(2026, 3, 2))

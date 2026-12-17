@@ -118,6 +118,17 @@ CHYBA_ZRUSENI_STAV = "Zrušit lze pouze neodeslanou aktualizaci."
 CHYBA_ZRUSENI_DUVOD = "Důvod zrušení musí být vyplněný."
 CHYBA_ZRUSENI_DELKA = "Důvod zrušení může mít nejvýše 200 znaků."
 CHYBA_ZRUSENA = "Zrušenou aktualizaci už nelze měnit."
+CHYBA_ODESLANI_PRED_ZJISTENIM = (
+    "Datum odeslání aktualizace nesmí předcházet datu zjištění změny."
+)
+CHYBA_PODPIS_PRED_ODESLANIM = (
+    "Datum podpisu nesmí předcházet datu odeslání aktualizace."
+)
+CHYBA_PREDANI_PRED_PODPISEM = (
+    "Datum předání podepsaného záznamu nesmí předcházet datu podpisu."
+)
+CHYBA_DATUM_BUDOUCNOST = "Datum splnění povinnosti nesmí být v budoucnosti."
+CHYBA_DATUM_SPLNENI = "Datum splnění povinnosti má neplatný tvar."
 
 
 class _Nezadano:
@@ -267,13 +278,10 @@ class AccidentRecordVersionService:
             row = session.get(AccidentRecordObligation, int(obligation_id))
             if row is None:
                 raise VerzeZaznamuChyba(CHYBA_POVINNOST)
-            _odmitnout_zmenu_zrusene(
-                session.get(AccidentRecordVersion, int(row.version_id))
-            )
-            if row.klic == OBLIGATION_AKTUALIZACE_OO and _prijemci(session, int(row.id)):
-                raise VerzeZaznamuChyba(CHYBA_SPOLECNA_POVINNOST)
-            _doplnit_udaje(
-                row,
+            puvodni = _otisk_datumu(session, int(row.version_id))
+            vysledek = _zapsat_splneni(
+                session,
+                int(obligation_id),
                 predano=predano,
                 kompletni=kompletni,
                 lhuta=lhuta,
@@ -282,12 +290,8 @@ class AccidentRecordVersionService:
                 zpusob=zpusob,
                 upresneni=upresneni,
             )
-            verze = session.get(AccidentRecordVersion, int(row.version_id))
-            if verze is not None:
-                _nastav_navazujici_terminy(session, verze)
-                _odvodit_stav(session, verze)
-            session.flush()
-            return _povinnost_z(session, row)
+            _overit_chronologii_po_zapisu(session, int(row.version_id), puvodni)
+            return vysledek
 
     def zaznamenat_predani(
         self,
@@ -312,19 +316,11 @@ class AccidentRecordVersionService:
             povinnost = session.get(AccidentRecordObligation, int(obligation_id))
             if povinnost is None or povinnost.klic != OBLIGATION_AKTUALIZACE_OO:
                 raise VerzeZaznamuChyba(CHYBA_PRIJEMCE)
-            _odmitnout_zmenu_zrusene(
-                session.get(AccidentRecordVersion, int(povinnost.version_id))
-            )
-            row = session.scalar(
-                select(AccidentRecordObligationRecipient).where(
-                    AccidentRecordObligationRecipient.obligation_id == int(povinnost.id),
-                    AccidentRecordObligationRecipient.prijemce == kod,
-                )
-            )
-            if row is None:
-                raise VerzeZaznamuChyba(CHYBA_PRIJEMCE)
-            _doplnit_udaje(
-                row,
+            puvodni = _otisk_datumu(session, int(povinnost.version_id))
+            vysledek = _zapsat_predani(
+                session,
+                int(obligation_id),
+                kod,
                 predano=predano,
                 kompletni=kompletni,
                 datum=datum,
@@ -332,11 +328,45 @@ class AccidentRecordVersionService:
                 zpusob=zpusob,
                 upresneni=upresneni,
             )
-            verze = session.get(AccidentRecordVersion, int(povinnost.version_id))
-            if verze is not None:
-                _odvodit_stav(session, verze)
-            session.flush()
-            return _prijemce_z(row)
+            _overit_chronologii_po_zapisu(session, int(povinnost.version_id), puvodni)
+            return vysledek
+
+    def ulozit_evidenci_plneni(self, polozky: list[dict]) -> None:
+        """Zapíše všechna plnění dialogu v jedné transakci a pak odvodí stavy."""
+        if not polozky:
+            return
+        from core.database.session import transaction
+
+        with transaction() as session:
+            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            pripravene = []
+            for polozka in polozky:
+                if not isinstance(polozka, dict) or "obligation_id" not in polozka:
+                    raise VerzeZaznamuChyba(CHYBA_POVINNOST)
+                row = session.get(
+                    AccidentRecordObligation, int(polozka["obligation_id"])
+                )
+                if row is None:
+                    raise VerzeZaznamuChyba(CHYBA_POVINNOST)
+                prijemce = str(polozka.get("prijemce") or "").strip()
+                pripravene.append((int(row.version_id), row.klic, prijemce, polozka))
+            pripravene.sort(
+                key=lambda item: (item[0], _poradi_evidence(item[1], item[2]))
+            )
+            otisky = {
+                verze_id: _otisk_datumu(session, verze_id)
+                for verze_id in {item[0] for item in pripravene}
+            }
+            for _verze_id, _klic, prijemce, polozka in pripravene:
+                pole = _pole_evidence(polozka)
+                if prijemce:
+                    _zapsat_predani(
+                        session, int(polozka["obligation_id"]), prijemce, **pole
+                    )
+                else:
+                    _zapsat_splneni(session, int(polozka["obligation_id"]), **pole)
+            for verze_id, puvodni in otisky.items():
+                _overit_chronologii_po_zapisu(session, verze_id, puvodni)
 
     def lze_evidovat_aktualizaci(self, accident_id: int) -> bool:
         """Úraz od 1. 1. 2026 s doloženým odesláním prvotního záznamu."""
@@ -464,11 +494,13 @@ class AccidentRecordVersionService:
             if verze.druh != DRUH_AKTUALIZACE:
                 raise VerzeZaznamuChyba(CHYBA_PRVOTNI_ZJISTENI)
             _odmitnout_zmenu_zrusene(verze)
+            puvodni = _otisk_datumu(session, int(verze.id))
             if not isinstance(datum_zjisteni, _Nezadano):
                 verze.datum_zjisteni = _datum(datum_zjisteni)
                 _nastav_termin_odeslani(session, verze, zkracovat=True)
             if not isinstance(poznamka_zjisteni, _Nezadano):
                 verze.poznamka_zjisteni = _poznamka(poznamka_zjisteni)
+            _overit_chronologii_po_zapisu(session, int(verze.id), puvodni)
             session.flush()
             return _verze_z(verze)
 
@@ -583,6 +615,10 @@ def nacti_duvody(version_id: int) -> list[DuvodVerze]:
 
 def lze_evidovat_aktualizaci(accident_id: int) -> bool:
     return accident_record_version_service.lze_evidovat_aktualizaci(accident_id)
+
+
+def ulozit_evidenci_plneni(polozky: list[dict]) -> None:
+    accident_record_version_service.ulozit_evidenci_plneni(polozky)
 
 
 def zaznamenat_zmenu(
@@ -1122,6 +1158,191 @@ def _sladit_prijemce(
         elif row is not None:
             row.ovlivnuje_splneni = 0
     session.flush()
+
+
+def _poradi_evidence(klic: str, prijemce: str) -> tuple[int, int, str]:
+    """Portál dřív než podpisy, podpisy dřív než předání. Příjemce až po své povinnosti."""
+    zaklad = {
+        OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL: 0,
+        KLIC_PODEPSANY_AKTUALIZOVANY_ZAZNAM: 1,
+    }.get(klic, 2)
+    return (zaklad, 1 if prijemce else 0, prijemce)
+
+
+def _pole_evidence(polozka: dict) -> dict:
+    return {
+        name: polozka[name]
+        for name in ("predano", "kompletni", "lhuta", "datum", "cas", "zpusob", "upresneni")
+        if name in polozka
+    }
+
+
+_NAZVY_PREDANI = {
+    OBLIGATION_AKTUALIZACE_ZP: "zdravotní pojišťovně",
+    OBLIGATION_AKTUALIZACE_ZAMESTNANEC: "postiženému zaměstnanci",
+    KLIC_AKTUALIZACE_RODINA: "rodině",
+    OBLIGATION_AKTUALIZACE_POLICIE: "Policii ČR",
+    OBLIGATION_AKTUALIZACE_OO: "odborové organizaci",
+}
+_NAZVY_PRIJEMCU_PREDANI = {
+    PRIJEMCE_ODBOROVA_ORGANIZACE: "odborové organizaci",
+    PRIJEMCE_ZASTUPCE_BOZP: "zástupci zaměstnanců pro BOZP",
+}
+
+
+def _den_splneni(value) -> date | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    den = parse_saved_date(text)
+    if den is None:
+        raise VerzeZaznamuChyba(CHYBA_DATUM_SPLNENI)
+    return den
+
+
+def _otisk_datumu(session: Session, version_id: int) -> tuple:
+    """Surová data před zápisem. Shoda znamená, že se chronologie neměnila."""
+    verze = session.get(AccidentRecordVersion, int(version_id))
+    zjisteni = ""
+    if verze is not None and verze.datum_zjisteni is not None:
+        zjisteni = verze.datum_zjisteni.isoformat()
+    casti = [("zjisteni", "", zjisteni)]
+    rows = session.scalars(
+        select(AccidentRecordObligation)
+        .where(AccidentRecordObligation.version_id == int(version_id))
+        .order_by(AccidentRecordObligation.klic)
+    ).all()
+    for row in rows:
+        casti.append((row.klic, "", row.datum or ""))
+        for prijemce in _prijemci(session, int(row.id)):
+            casti.append((row.klic, prijemce.prijemce, prijemce.datum or ""))
+    return tuple(casti)
+
+
+def _overit_chronologii_po_zapisu(session: Session, version_id: int, puvodni: tuple) -> None:
+    verze = session.get(AccidentRecordVersion, int(version_id))
+    if verze is None or verze.druh != DRUH_AKTUALIZACE:
+        return
+    if verze.vznik_migraci and _otisk_datumu(session, int(version_id)) == puvodni:
+        return
+    _overit_chronologii_plneni(session, verze)
+
+
+def _overit_chronologii_plneni(session: Session, verze: AccidentRecordVersion) -> None:
+    """Návaznost skutečných úkonů. Technické založení v aplikaci není hranice."""
+    rows = list(
+        session.scalars(
+            select(AccidentRecordObligation).where(
+                AccidentRecordObligation.version_id == int(verze.id)
+            )
+        ).all()
+    )
+    portal = next(
+        (row for row in rows if row.klic == OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL),
+        None,
+    )
+    podpis = next(
+        (row for row in rows if row.klic == KLIC_PODEPSANY_AKTUALIZOVANY_ZAZNAM),
+        None,
+    )
+    portal_den = _den_splneni(portal.datum) if portal is not None else None
+    podpis_den = _den_splneni(podpis.datum) if podpis is not None else None
+    if (
+        verze.datum_zjisteni is not None
+        and portal_den is not None
+        and portal_den < verze.datum_zjisteni
+    ):
+        raise VerzeZaznamuChyba(CHYBA_ODESLANI_PRED_ZJISTENIM)
+    if portal_den is not None and podpis_den is not None and podpis_den < portal_den:
+        raise VerzeZaznamuChyba(CHYBA_PODPIS_PRED_ODESLANIM)
+    for klic in _KLICE_PREDANI:
+        row = next((item for item in rows if item.klic == klic), None)
+        if row is None:
+            continue
+        prijemci = _prijemci(session, int(row.id))
+        if klic == OBLIGATION_AKTUALIZACE_OO and prijemci:
+            for prijemce in prijemci:
+                _overit_predani(
+                    _den_splneni(prijemce.datum),
+                    podpis_den,
+                    _NAZVY_PRIJEMCU_PREDANI.get(prijemce.prijemce, prijemce.prijemce),
+                )
+            continue
+        _overit_predani(
+            _den_splneni(row.datum),
+            podpis_den,
+            _NAZVY_PREDANI.get(klic, "příjemci"),
+        )
+    dnes = datetime.now().date()
+    for den in (portal_den, podpis_den):
+        _overit_ze_neni_v_budoucnosti(den, dnes)
+    for klic in _KLICE_PREDANI:
+        row = next((item for item in rows if item.klic == klic), None)
+        if row is None:
+            continue
+        prijemci = _prijemci(session, int(row.id))
+        if klic == OBLIGATION_AKTUALIZACE_OO and prijemci:
+            for prijemce in prijemci:
+                _overit_ze_neni_v_budoucnosti(_den_splneni(prijemce.datum), dnes)
+            continue
+        _overit_ze_neni_v_budoucnosti(_den_splneni(row.datum), dnes)
+
+
+def _overit_predani(den: date | None, podpis: date | None, komu: str) -> None:
+    if den is None or podpis is None or den >= podpis:
+        return
+    raise VerzeZaznamuChyba(
+        CHYBA_PREDANI_PRED_PODPISEM.replace("záznamu", f"záznamu {komu}", 1)
+    )
+
+
+def _overit_ze_neni_v_budoucnosti(den: date | None, dnes: date) -> None:
+    if den is not None and den > dnes:
+        raise VerzeZaznamuChyba(CHYBA_DATUM_BUDOUCNOST)
+
+
+def _zapsat_splneni(session: Session, obligation_id: int, **fields) -> PovinnostVerze:
+    row = session.get(AccidentRecordObligation, int(obligation_id))
+    if row is None:
+        raise VerzeZaznamuChyba(CHYBA_POVINNOST)
+    _odmitnout_zmenu_zrusene(session.get(AccidentRecordVersion, int(row.version_id)))
+    if row.klic == OBLIGATION_AKTUALIZACE_OO and _prijemci(session, int(row.id)):
+        raise VerzeZaznamuChyba(CHYBA_SPOLECNA_POVINNOST)
+    _doplnit_udaje(row, **fields)
+    verze = session.get(AccidentRecordVersion, int(row.version_id))
+    if verze is not None:
+        _nastav_navazujici_terminy(session, verze)
+        _odvodit_stav(session, verze)
+    session.flush()
+    return _povinnost_z(session, row)
+
+
+def _zapsat_predani(
+    session: Session,
+    obligation_id: int,
+    prijemce: str,
+    **fields,
+) -> PredaniPrijemce:
+    povinnost = session.get(AccidentRecordObligation, int(obligation_id))
+    if povinnost is None or povinnost.klic != OBLIGATION_AKTUALIZACE_OO:
+        raise VerzeZaznamuChyba(CHYBA_PRIJEMCE)
+    _odmitnout_zmenu_zrusene(
+        session.get(AccidentRecordVersion, int(povinnost.version_id))
+    )
+    row = session.scalar(
+        select(AccidentRecordObligationRecipient).where(
+            AccidentRecordObligationRecipient.obligation_id == int(povinnost.id),
+            AccidentRecordObligationRecipient.prijemce == prijemce,
+        )
+    )
+    if row is None:
+        raise VerzeZaznamuChyba(CHYBA_PRIJEMCE)
+    _doplnit_udaje(row, **fields)
+    verze = session.get(AccidentRecordVersion, int(povinnost.version_id))
+    if verze is not None:
+        _odvodit_stav(session, verze)
+    session.flush()
+    return _prijemce_z(row)
 
 
 def _doplnit_udaje(row, **fields) -> None:
