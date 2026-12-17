@@ -1,7 +1,7 @@
 """Převod historické aktualizace záznamu. Ostrá databáze se neotevírá.
 
-Migrace se volá jen z testu. Start aplikace ji nespouští a JSON zůstává
-aktivním zdrojem.
+Standardní aktualizace databáze převod spustí jednou. Samotné založení
+schématu ho nespouští. JSON zůstává uložený.
 """
 
 from __future__ import annotations
@@ -496,15 +496,24 @@ class AccidentRecordVersionMigrationTestCase(unittest.TestCase):
         self.assertEqual(restored_versions, 0)
         self.assertEqual(flag, 0)
 
-    def test_start_aplikace_migraci_nespousti(self) -> None:
+    def test_start_aplikace_dokonci_migraci_jednou(self) -> None:
         accident_id = self._accident(dpn_do=date(2026, 3, 20), send_date="2026-03-01")
         from core.database.database_initializer import (
+            initialize_database,
             run_kniha_urazu_release_4_3_1_updates,
         )
 
-        run_kniha_urazu_release_4_3_1_updates()
+        puvodni = self._json(accident_id)
+        initialize_database()
         self.assertEqual(self._verze(accident_id), [])
         self.assertFalse(self._priznak())
+        run_kniha_urazu_release_4_3_1_updates()
+        self.assertEqual([row[0] for row in self._verze(accident_id)], [0, 1])
+        self.assertTrue(self._priznak())
+        self.assertEqual(self._json(accident_id), puvodni)
+        run_kniha_urazu_release_4_3_1_updates()
+        self.assertEqual([row[0] for row in self._verze(accident_id)], [0, 1])
+        self.assertEqual(self._json(accident_id), puvodni)
 
     def test_kombinovana_generace_bere_spolecne_odeslani(self) -> None:
         accident_id = self._accident(

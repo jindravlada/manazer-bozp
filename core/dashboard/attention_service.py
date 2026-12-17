@@ -996,8 +996,8 @@ def _nazev_povinnosti_aktualizace(povinnost) -> str:
 def accident_record_obligation_attention_items() -> list[AttentionItem]:
     """Upozornění na nesplněné povinnosti aktualizací se stanovenou lhůtou.
 
-    Čte uloženou evidenci a nezakládá úkoly. Do ``get_attention_items`` se
-    zatím nezařazuje. Povinnost bez uložené lhůty, včetně doplnění zákonné
+    Čte uloženou evidenci a nezakládá úkoly. ``get_attention_items`` ho zařadí
+    až po úspěšné migraci. Povinnost bez uložené lhůty, včetně doplnění zákonné
     pojišťovně, se přeskakuje.
     """
     from moduly.kniha_urazu.modely.accident_record_version import DRUH_AKTUALIZACE
@@ -1314,6 +1314,15 @@ def get_attention_items(*, today: date | None = None) -> list[AttentionItem]:
     a úkoly Agendy. Připomínky findings berou get_external_finding_reminder_items.
     """
     today = today or date.today()
+    from moduly.kniha_urazu.sluzby.accident_record_version_migration import (
+        evidence_aktualizaci_je_aktivni,
+    )
+
+    povinnosti_aktualizaci = (
+        accident_record_obligation_attention_items()
+        if evidence_aktualizaci_je_aktivni()
+        else []
+    )
     items = (
         _from_tasks(today)
         + _from_audits(today)
@@ -1327,9 +1336,8 @@ def get_attention_items(*, today: date | None = None) -> list[AttentionItem]:
         + _from_qualification_certificates(today)
         + _from_state_supervision_upcoming(today)
         + _from_accident_dpn_record_updates(today)
-        # Povinnosti aktualizací čte accident_record_obligation_attention_items.
-        # Do tohoto seznamu se zařadí až s aktivací nové evidence.
         + _from_accident_extraordinary_exams(today)
+        + povinnosti_aktualizaci
         + _from_accident_signed_records(today)
         + _from_accident_updated_record_distribution(today)
         + planned_audit_attention_items()

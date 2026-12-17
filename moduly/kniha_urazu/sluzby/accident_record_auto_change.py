@@ -12,7 +12,7 @@ jako neaktivní. Nová verze vzniká jen při zrušení aktualizace bez platnéh
 Prvotní DPN je slot ``dpn:prvotni``. Další období je slot ``dpn:obdobi:{id}``
 podle trvalého čísla řádku. Druh úrazu je slot ``druh``. Hospitalizace je
 jeden slot ``hospitalizace`` pro stav i seřazená období. Produkční uložení
-úrazu tyto sloty nevolá a druh samo nepřepočítává.
+tyto sloty předá až po úspěšné migraci a druh samo nepřepočítává.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import date, datetime
 from types import SimpleNamespace
+from typing import NamedTuple
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -577,6 +578,69 @@ def zapsat_druh_urazu(session: Session, accident, druh_urazu) -> None:
         None,
         druh_urazu=druh_urazu,
     )
+
+
+class StavPredUlozenim(NamedTuple):
+    """Údaje úrazu těsně před zápisem, ze kterých se pozná automatická změna."""
+
+    dpn_od: date | None
+    dpn_do: date | None
+    druh: str
+    obdobi: dict[int, tuple[date | None, date | None]]
+    hospitalizace: tuple
+
+
+def sejmout_stav_pred_ulozenim(session: Session, accident) -> StavPredUlozenim:
+    """Přečte stav, který produkční uložení vzápětí přepíše."""
+    return StavPredUlozenim(
+        dpn_od=_datum_dpn(accident.dpn_od),
+        dpn_do=_datum_dpn(accident.dpn_do),
+        druh=kanon_druhu(accident.druh_urazu),
+        obdobi=_snimek_obdobi(session, int(accident.id)),
+        hospitalizace=_snimek_hospitalizace(session, accident),
+    )
+
+
+def zmeny_po_ulozeni_urazu(
+    session: Session,
+    accident,
+    pred: StavPredUlozenim,
+) -> tuple[AutomatickaZmena, ...]:
+    """Stejné důvody jako schválení zápisovači. Údaje úrazu znovu nezapisuje."""
+    accident_id = int(accident.id)
+    polozky: list[AutomatickaZmena] = []
+    po_od = _datum_dpn(accident.dpn_od)
+    po_do = _datum_dpn(accident.dpn_do)
+    if (pred.dpn_od, pred.dpn_do) != (po_od, po_do):
+        vychozi_od, vychozi_do = _uchovana_vychozi_prvotni_dpn(
+            session,
+            accident_id,
+            pred.dpn_od,
+            pred.dpn_do,
+        )
+        polozky.append(_zmena_vuci_vychozi(vychozi_od, vychozi_do, po_od, po_do))
+    polozky.extend(
+        _zmeny_mezi_obdobimi(
+            session,
+            accident_id,
+            pred.obdobi,
+            _snimek_obdobi(session, accident_id),
+        )
+    )
+    po_druh = kanon_druhu(accident.druh_urazu)
+    if pred.druh != po_druh:
+        polozky.append(
+            _zmena_druhu(_uchovany_druh(session, accident_id, pred.druh), po_druh)
+        )
+    po_hospitalizace = _snimek_hospitalizace(session, accident)
+    if pred.hospitalizace != po_hospitalizace:
+        polozky.append(
+            _zmena_hospitalizace(
+                _uchovana_hospitalizace(session, accident_id, pred.hospitalizace),
+                po_hospitalizace,
+            )
+        )
+    return tuple(polozky)
 
 
 def zapsat_hospitalizaci(session: Session, accident, stav, obdobi) -> None:

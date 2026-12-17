@@ -263,7 +263,13 @@ class SetreniDialog(QDialog):
         super().__init__(parent)
 
         self.accident = accident
-        self._nahled_rozlozeni = nahled_rozlozeni
+        self._nahled_rozlozeni = bool(nahled_rozlozeni)
+        if not self._nahled_rozlozeni:
+            from moduly.kniha_urazu.sluzby.accident_record_version_migration import (
+                nove_rozhrani_aktualizaci_je_aktivni,
+            )
+
+            self._nahled_rozlozeni = nove_rozhrani_aktualizaci_je_aktivni(accident)
         self.nahled_bloky: list[RozbalovaciBlok] = []
         self._evidence_formulare: list[dict] = []
         self._zruseni_navrh: dict | None = None

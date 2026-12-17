@@ -3844,8 +3844,10 @@ def run_kniha_urazu_release_4_3_1_updates() -> None:
     Volá se z konce startu. Když migrace schématu selže, sem se řízení nedostane.
     U existujících dat nejdřív vznikne ověřená úplná záloha. Když se ji nepodaří
     vytvořit nebo ověřit, kroky se nespustí a příznaky se nezapíší. Nová databáze
-    bez historických dat se nezálohuje. Oba kroky samy nic neopakují, jakmile
-    mají zapsaný příznak.
+    bez historických dat se nezálohuje. Kroky samy nic neopakují, jakmile
+    mají zapsaný příznak. Evidence aktualizací se zapne až vlastním příznakem
+    po své ověřené záloze. Řízené selhání tohoto převodu aplikaci nezastaví
+    a původní evidenci ponechá.
     """
     from core.database.release_4_3_1_update_backup import (
         ensure_release_4_3_1_update_backup,
@@ -3855,6 +3857,25 @@ def run_kniha_urazu_release_4_3_1_updates() -> None:
     _run_reporting_czech_workday_refresh_once()
     _run_verify_kind_short_dpn_completion_once()
     _synchronizovat_ukoly_overeni_druhu_pri_startu()
+    _aktivovat_evidenci_aktualizaci_zaznamu()
+
+
+def _aktivovat_evidenci_aktualizaci_zaznamu() -> None:
+    """Dokončí převod historie. Příznak migrace je jediný spínač nové evidence."""
+    import logging
+
+    from moduly.kniha_urazu.sluzby.accident_record_version_migration import (
+        MigraceVerziChyba,
+        migrovat_historii_verzi_zaznamu,
+    )
+
+    try:
+        migrovat_historii_verzi_zaznamu()
+    except MigraceVerziChyba:
+        logging.getLogger(__name__).exception(
+            "Migrace evidence aktualizací záznamů se nezdařila. "
+            "Původní evidence zůstává v platnosti."
+        )
 
 
 def _run_verify_kind_short_dpn_completion_once() -> int:

@@ -13,10 +13,15 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from core.models.attachment_staging import AttachmentStagingError, AttachmentStagingState
+from core.services import storage_service as storage_module
 from core.services.attachment_service import attachment_service
-from core.services.storage_service import storage_service
 
 logger = logging.getLogger(__name__)
+
+
+def _uloziste():
+    """Aktuální úložiště. Po obnově modulu v testu nesmí zůstat původní instance."""
+    return storage_module.storage_service
 
 CHYBA_PRESUN_PRILOHY = (
     "Přílohu aktualizace nelze přesunout, soubor chybí nebo je mimo evidenci příloh."
@@ -65,7 +70,7 @@ def pripravit_kopie_priloh_aktualizace(radky, nova_verze_id: int) -> tuple[Kopie
         for row in radky:
             zdroj = _zdrojovy_soubor(row)
             nazev = _nazev_kopie(row, zdroj)
-            cil = storage_service.attachment_dir(
+            cil = _uloziste().attachment_dir(
                 ENTITY_AKTUALIZACE_ZAZNAMU,
                 int(nova_verze_id),
             ) / nazev
@@ -81,7 +86,7 @@ def pripravit_kopie_priloh_aktualizace(radky, nova_verze_id: int) -> tuple[Kopie
                 )
             )
             relativni = cil.resolve().relative_to(
-                storage_service.attachments_dir.resolve()
+                _uloziste().attachments_dir.resolve()
             ).as_posix()
             hotove[-1] = KopiePrilohyAktualizace(
                 attachment_id=hotove[-1].attachment_id,

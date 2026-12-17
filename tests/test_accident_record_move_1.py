@@ -338,18 +338,16 @@ class AccidentRecordMoveTest(unittest.TestCase):
         self.assertEqual([item.accident_id for item in po_odeslani], [cil, obsazeny])
         self.assertEqual(po_odeslani[1].nove_poradi, 2)
 
-    def test_aktivace_evidence_zustava_vypnuta(self) -> None:
+    def test_aktivace_ceka_na_migraci_a_prilohy_zustavaji_u_verze(self) -> None:
         from core.dashboard.attention_service import get_attention_items
         from moduly.kniha_urazu.sluzby.accident_service import accident_service
 
-        self.assertNotIn(
-            "accident_record_obligation_attention_items()",
-            inspect.getsource(get_attention_items),
-        )
-        self.assertEqual(
-            inspect.getsource(accident_service._automaticke_zmeny_pri_ulozeni).count("return ()"),
-            1,
-        )
+        seznam = inspect.getsource(get_attention_items)
+        self.assertIn("evidence_aktualizaci_je_aktivni()", seznam)
+        self.assertIn("accident_record_obligation_attention_items()", seznam)
+        automatika = inspect.getsource(accident_service._automaticke_zmeny_pri_ulozeni)
+        self.assertIn("return ()", automatika)
+        self.assertIn("zmeny_po_ulozeni_urazu", automatika)
         import moduly.kniha_urazu.sluzby.accident_record_version_service as verze
 
         self.assertNotIn("presunout_prilohy_aktualizace", inspect.getsource(verze))

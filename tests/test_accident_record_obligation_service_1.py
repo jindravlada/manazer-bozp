@@ -330,14 +330,16 @@ class AccidentRecordObligationServiceTestCase(unittest.TestCase):
         self.assertEqual(self._pocet_tabulky("accident_record_obligation_recipients"), 0)
         self.assertEqual(self._historicke_predani(accident_id), ("2026-04-08", "Historie"))
 
-    def test_start_aplikace_migraci_nespousti(self) -> None:
+    def test_start_aplikace_dokonci_migraci_jednou(self) -> None:
         from core.database.database_initializer import (
             run_kniha_urazu_release_4_3_1_updates,
         )
 
         accident_id = self._accident()
         run_kniha_urazu_release_4_3_1_updates()
-        self.assertEqual(self._pocet_verzi(accident_id), 0)
+        self.assertEqual(self._pocet_verzi(accident_id), 2)
+        run_kniha_urazu_release_4_3_1_updates()
+        self.assertEqual(self._pocet_verzi(accident_id), 2)
 
     def _dokoncit_ostatni(self, version_id: int, datum: str = "2026-04-04") -> None:
         for klic in (

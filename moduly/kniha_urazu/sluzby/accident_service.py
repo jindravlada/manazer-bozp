@@ -265,6 +265,12 @@ class AccidentService:
     def _zapsat_ulozeni_urazu(self, accident_id: int, data: dict, zmeny_obdobi):
         """Jedna transakce pro údaje úrazu a případné automatické důvody."""
         from core.database.session import transaction
+        from moduly.kniha_urazu.sluzby.accident_record_auto_change import (
+            sejmout_stav_pred_ulozenim,
+        )
+        from moduly.kniha_urazu.sluzby.accident_record_version_migration import (
+            evidence_aktualizaci_je_aktivni,
+        )
         from moduly.kniha_urazu.sluzby.accident_record_version_service import (
             accident_record_version_service,
         )
@@ -273,6 +279,11 @@ class AccidentService:
             accident = session.get(Accident, accident_id)
             if accident is None:
                 return None, None
+            pred = (
+                sejmout_stav_pred_ulozenim(session, accident)
+                if evidence_aktualizaci_je_aktivni()
+                else None
+            )
             previous_dpn_do = accident.dpn_do
             for key, value in data.items():
                 if hasattr(accident, key):
@@ -286,19 +297,24 @@ class AccidentService:
             accident_record_version_service.zpracovat_automaticke_zmeny(
                 session,
                 int(accident.id),
-                self._automaticke_zmeny_pri_ulozeni(session, accident),
+                self._automaticke_zmeny_pri_ulozeni(session, accident, pred),
             )
         saved = self.repository.get_by_id(accident_id)
         return saved, previous_dpn_do
 
-    def _automaticke_zmeny_pri_ulozeni(self, session, accident) -> tuple:
-        """Produkční uložení automatický důvod nezakládá.
+    def _automaticke_zmeny_pri_ulozeni(self, session, accident, pred=None) -> tuple:
+        """Po úspěšné migraci předá rozdíly schválenému zpracování.
 
-        Prvotní i další DPN umí sestavit ``zapsat_obdobi_dpn``, druh
-        ``zapsat_druh_urazu`` a hospitalizaci ``zapsat_hospitalizaci``.
-        Tohle uložení je nevolá.
+        Bez příznaku migrace nevrátí žádnou změnu. Druh úrazu nepřepočítává,
+        zapíše jen druh zvolený uživatelem.
         """
-        return ()
+        if pred is None:
+            return ()
+        from moduly.kniha_urazu.sluzby.accident_record_auto_change import (
+            zmeny_po_ulozeni_urazu,
+        )
+
+        return zmeny_po_ulozeni_urazu(session, accident, pred)
 
     def _zmeny_obdobi(self, navrh_obdobi, navrh_hospitalizace):
         from moduly.kniha_urazu.sluzby.accident_episode_service import (

@@ -1,4 +1,7 @@
-"""Čtecí zdroj povinností aktualizací. Produkční seznam se nezapíná."""
+"""Čtecí zdroj povinností aktualizací.
+
+Produkční seznam ho zařadí až po úspěšné migraci.
+"""
 
 from __future__ import annotations
 

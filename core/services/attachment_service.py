@@ -23,10 +23,15 @@ from core.services.photo_optimization import (
     optimize_image_bytes,
     write_internal_photo_bytes,
 )
-from core.services.storage_service import storage_service
+from core.services import storage_service as storage_module
 from core.utils.confined_path import resolve_confined_path
 
 logger = logging.getLogger(__name__)
+
+
+def _storage():
+    """Aktuální úložiště. Po obnově modulu v testu nesmí zůstat původní instance."""
+    return storage_module.storage_service
 
 _IMAGE_SUFFIXES = {
     ".bmp",
@@ -93,7 +98,7 @@ class AttachmentService:
             return None
 
         safe_name = _safe_filename(target_filename)
-        target_dir = storage_service.attachment_dir(type_value, ident)
+        target_dir = _storage().attachment_dir(type_value, ident)
         try:
             _assert_under_attachments_root(target_dir)
         except AttachmentStagingError:
@@ -123,7 +128,7 @@ class AttachmentService:
         return self.repository.add(attachment)
 
     def resolve_path(self, attachment) -> Path:
-        return storage_service.attachment_absolute(attachment.stored_path)
+        return _storage().attachment_absolute(attachment.stored_path)
 
     def delete(self, attachment_id: int) -> AttachmentRemovalResult:
         """Smaže řádek a až po úspěšném commitu nepoužívanou interní kopii.
@@ -241,7 +246,7 @@ class AttachmentService:
                     attachment.stored_path,
                 )
                 continue
-            target_dir = storage_service.attachment_dir(new_type, new_ident)
+            target_dir = _storage().attachment_dir(new_type, new_ident)
             try:
                 _assert_under_attachments_root(target_dir)
             except AttachmentStagingError:
@@ -319,7 +324,7 @@ class AttachmentService:
         created: list[Attachment] = []
         try:
             if sources:
-                target_dir = storage_service.attachment_dir(type_value, ident)
+                target_dir = _storage().attachment_dir(type_value, ident)
                 _assert_under_attachments_root(target_dir)
                 for source in sources:
                     safe_name = _safe_filename(source.name)
@@ -527,7 +532,7 @@ class AttachmentService:
 
 
 def _attachments_root() -> Path:
-    return storage_service.attachments_dir.resolve()
+    return _storage().attachments_dir.resolve()
 
 
 def _normalized_relative(stored_path: str) -> str | None:

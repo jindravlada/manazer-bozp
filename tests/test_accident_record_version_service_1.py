@@ -1,4 +1,7 @@
-"""Servis verzí záznamu. Ostrá databáze se neotevírá a migrace se nespouští."""
+"""Servis verzí záznamu. Ostrá databáze se neotevírá.
+
+Samočinné založení schématu migraci nespouští.
+"""
 
 from __future__ import annotations
 
@@ -418,7 +421,7 @@ class AccidentRecordVersionServiceTestCase(unittest.TestCase):
         self.assertEqual(self._otisk(accident_id), pred)
         self.assertEqual([row[0] for row in self._radky(accident_id)], [0, 1])
 
-    def test_start_aplikace_migraci_nespousti(self) -> None:
+    def test_start_aplikace_dokonci_migraci_jednou(self) -> None:
         from core.database.database_initializer import (
             initialize_database,
             run_kniha_urazu_release_4_3_1_updates,
@@ -426,10 +429,18 @@ class AccidentRecordVersionServiceTestCase(unittest.TestCase):
 
         accident_id = self._accident(send_date="2026-03-01")
         initialize_database()
-        run_kniha_urazu_release_4_3_1_updates()
         self.assertEqual(self._radky(accident_id), [])
         self.assertEqual(self._pocet_priznaku(), 0)
-        self.assertEqual(self.service.nacti_verze(accident_id), [])
+        run_kniha_urazu_release_4_3_1_updates()
+        self.assertEqual([row[0] for row in self._radky(accident_id)], [0, 1])
+        self.assertEqual(self._pocet_priznaku(), 1)
+        self.assertEqual(
+            [verze.poradi for verze in self.service.nacti_verze(accident_id)],
+            [0, 1],
+        )
+        run_kniha_urazu_release_4_3_1_updates()
+        self.assertEqual([row[0] for row in self._radky(accident_id)], [0, 1])
+        self.assertEqual(self._pocet_priznaku(), 1)
 
     def test_stara_tabulka_duvodu_doplni_klic_zmeny(self) -> None:
         from core.database.database_initializer import (

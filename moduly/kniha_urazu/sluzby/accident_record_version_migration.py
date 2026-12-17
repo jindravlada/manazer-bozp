@@ -1,9 +1,11 @@
 """Jednorázový převod historické aktualizace záznamu do verzí.
 
-Start aplikace tuto funkci nevolá. JSON šetření zůstává aktivním zdrojem,
-dokud přechod neschválí pozdější etapa. Převod zapíše nejvýš jednu aktualizaci
-na úraz vzniklý od 1. 1. 2026 a referenční prvotní záznam bez jeho povinností.
-Doplnění zákonné pojišťovně se přenese jen na tuto jednu aktualizaci.
+Standardní aktualizace databáze ji spouští až po ověřené záloze. Příznak
+dokončení je jediný spínač nové evidence. Když převod selže, příznak se
+nezapíše, JSON zůstane a nové rozhraní, automatika ani upozornění se nezapnou.
+Převod zapíše nejvýš jednu aktualizaci na úraz vzniklý od 1. 1. 2026
+a referenční prvotní záznam bez jeho povinností. Doplnění zákonné pojišťovně
+se přenese jen na tuto jednu aktualizaci.
 """
 
 from __future__ import annotations
@@ -133,7 +135,7 @@ class VysledekMigraceVerzi:
 
 
 def migrovat_historii_verzi_zaznamu() -> VysledekMigraceVerzi:
-    """Převede historické aktualizace. Volá se až při budoucí aktivaci.
+    """Převede historické aktualizace. Volá ji standardní aktualizace databáze.
 
     Příznak dokončení se zapíše v téže transakci jako data. Bez něj se
     existující verze samy o sobě za hotovou migraci nepovažují.
@@ -169,6 +171,20 @@ def _priznak_existuje() -> bool:
     from core.database.database_initializer import _data_migration_applied
 
     return _data_migration_applied(MIGRACE_VERZI_ZAZNAMU)
+
+
+def evidence_aktualizaci_je_aktivni() -> bool:
+    """Nová evidence platí jen po příznaku zapsaném v transakci migrace."""
+    return _priznak_existuje()
+
+
+def nove_rozhrani_aktualizaci_je_aktivni(accident) -> bool:
+    """Produkční rozhraní aktualizací jen u úrazu od 1. 1. 2026 po migraci."""
+    if accident is None or getattr(accident, "id", None) is None:
+        return False
+    if not evidence_aktualizaci_je_aktivni():
+        return False
+    return je_novy_rezim_druhu_urazu(accident_event_date(accident))
 
 
 def _zaloha_pred_zapisem() -> Path | None:
