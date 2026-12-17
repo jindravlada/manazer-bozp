@@ -16,7 +16,10 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
-from core.dashboard.attention_item import ITEM_TYPE_ACCIDENT_EXTRAORDINARY_EXAM
+from core.dashboard.attention_item import (
+    ITEM_TYPE_ACCIDENT_EXTRAORDINARY_EXAM,
+    ITEM_TYPE_ACCIDENT_RECORD_OBLIGATION,
+)
 from core.dashboard.attention_service import get_attention_items
 from moduly.agenda.sluzby.agenda_service import get_agenda_items
 from moduly.kniha_urazu.modely.accident import STAV_HOSPITALIZACE_ANO
@@ -43,6 +46,7 @@ from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
 )
 from moduly.kniha_urazu.sluzby.accident_service import accident_service
 from moduly.kniha_urazu.zobrazeni_aktualizaci_zaznamu import (
+    NAHLED_BEZPECNOSTNI_VETA,
     UPOZORNENI_STARSI_PRAVNI_REZIM,
 )
 
@@ -316,6 +320,9 @@ class AccidentRecordActivationTests(unittest.TestCase):
         novy = self._dialog(accident_id)
         pred = self._dialog(stary)
         self.assertTrue(self._ma_tlacitko_aktualizace(novy))
+        self.assertFalse(novy._vyvojovy_nahled)
+        self.assertNotIn(NAHLED_BEZPECNOSTNI_VETA, self._texty(novy))
+        self.assertNotIn(NAHLED_BEZPECNOSTNI_VETA, self._texty(pred))
         self.assertIn("Prvotní záznam", self._oznaceni(novy))
         self.assertIn("Aktualizace č. 1", self._oznaceni(novy))
         self.assertIn("ZÁKONNÁ POJIŠŤOVNA", self._oznaceni(novy))
@@ -356,6 +363,83 @@ class AccidentRecordActivationTests(unittest.TestCase):
         self.assertNotIn("Aktualizace č. 1", self._oznaceni(pred))
         novy.close()
         pred.close()
+
+    def test_otevreni_povinnosti_vede_na_aktualizaci(self) -> None:
+        from unittest.mock import MagicMock
+
+        from PySide6.QtWidgets import QApplication
+
+        from core.windows.main_window import MainWindow
+
+        accident_id = self._accident()
+        self._start()
+        self._nastav_lhutu(accident_id, OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL, "2026-03-04")
+        polozky = [
+            item
+            for item in get_attention_items()
+            if item.item_type == ITEM_TYPE_ACCIDENT_RECORD_OBLIGATION
+            and int(item.source_id) == accident_id
+        ]
+        self.assertEqual(len(polozky), 1)
+        polozka = polozky[0]
+        self.assertEqual(polozka.open_metadata.get("poradi"), 1)
+        self.assertEqual(
+            polozka.open_metadata.get("obligation_key"),
+            OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL,
+        )
+
+        okno = MagicMock()
+        MainWindow._open_attention_item(okno, polozka)
+        okno._open_accident_reporting_by_id.assert_called_once_with(
+            accident_id,
+            focus_obligation_key=OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL,
+            focus_poradi=1,
+        )
+
+        agenda = [
+            item
+            for item in get_agenda_items()
+            if item.identity_key == polozka.identity_key
+        ]
+        self.assertEqual(len(agenda), 1)
+        self.assertIs(agenda[0].attention.item_type, polozka.item_type)
+        agenda_okno = MagicMock()
+        MainWindow._open_attention_item(agenda_okno, agenda[0].attention)
+        agenda_okno._open_accident_reporting_by_id.assert_called_once_with(
+            accident_id,
+            focus_obligation_key=OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL,
+            focus_poradi=1,
+        )
+
+        dialog = self._dialog(
+            accident_id,
+            focus_obligation_key=OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL,
+            focus_poradi=1,
+        )
+        self.assertFalse(dialog._vyvojovy_nahled)
+        self.assertNotIn(NAHLED_BEZPECNOSTNI_VETA, self._texty(dialog))
+        blok = next(
+            kandidat
+            for kandidat in dialog.nahled_bloky
+            if getattr(kandidat, "je_aktualizace", False) and kandidat.poradi == 1
+        )
+        formular = next(
+            radek
+            for radek in dialog._evidence_formulare
+            if radek.get("klic") == OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL
+            and radek.get("version_id") == blok.verze_id
+            and not radek.get("prijemce")
+        )
+        blok.nastav_rozbaleni(False)
+        dialog._zamirit_na_povinnost()
+        self.assertTrue(blok.je_rozbaleny())
+        dialog.show()
+        QApplication.instance().processEvents()
+        fokus = dialog.focusWidget()
+        self.assertTrue(
+            fokus is formular["datum"] or formular["datum"].isAncestorOf(fokus)
+        )
+        dialog.close()
 
     def _start(self) -> None:
         from core.database.database_initializer import (
@@ -459,7 +543,7 @@ class AccidentRecordActivationTests(unittest.TestCase):
         finally:
             connection.close()
 
-    def _dialog(self, accident_id: int):
+    def _dialog(self, accident_id: int, **kwargs):
         from PySide6.QtWidgets import QApplication, QMessageBox
 
         from moduly.kniha_urazu.ui.setreni.setreni_dialog import SetreniDialog
@@ -472,7 +556,12 @@ class AccidentRecordActivationTests(unittest.TestCase):
             patch.object(QMessageBox, "information", return_value=QMessageBox.StandardButton.Ok),
             patch.object(SetreniDialog, "_show_save_confirmation", return_value=None),
         ):
-            return SetreniDialog(accident=accident)
+            return SetreniDialog(accident=accident, **kwargs)
+
+    def _texty(self, dialog) -> list[str]:
+        from PySide6.QtWidgets import QLabel
+
+        return [label.text() for label in dialog.findChildren(QLabel)]
 
     def _skupiny(self, dialog):
         from PySide6.QtWidgets import QGroupBox

@@ -280,6 +280,7 @@ class KnihaUrazuPage(QWidget):
         self,
         accident_id: int | None = None,
         focus_obligation_key: str | None = None,
+        focus_poradi: int | None = None,
     ):
         if accident_id is None:
             accident_id = self._selected_accident_id()
@@ -297,6 +298,7 @@ class KnihaUrazuPage(QWidget):
             self,
             accident=accident,
             focus_obligation_key=focus_obligation_key,
+            focus_poradi=focus_poradi,
         )
         exec_maximized(dialog)
         self.refresh()

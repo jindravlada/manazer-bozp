@@ -682,6 +682,7 @@ class MainWindow(QMainWindow):
         from core.dashboard.attention_item import (
             ITEM_TYPE_ACCIDENT_DPN_RECORD_UPDATE,
             ITEM_TYPE_ACCIDENT_EXTRAORDINARY_EXAM,
+            ITEM_TYPE_ACCIDENT_RECORD_OBLIGATION,
             ITEM_TYPE_ACCIDENT_SIGNED_RECORD,
             ITEM_TYPE_ACCIDENT_UPDATED_RECORD_DISTRIBUTION,
             ITEM_TYPE_AUDIT,
@@ -774,6 +775,14 @@ class MainWindow(QMainWindow):
                 target_tab=metadata.get("target_tab"),
                 focus_kind=metadata.get("kind"),
                 focus_child_id=metadata.get("child_id"),
+            )
+            return
+        if item_type == ITEM_TYPE_ACCIDENT_RECORD_OBLIGATION and entity_id is not None:
+            metadata = getattr(item, "open_metadata", None) or {}
+            self._open_accident_reporting_by_id(
+                int(entity_id),
+                focus_obligation_key=metadata.get("obligation_key"),
+                focus_poradi=metadata.get("poradi"),
             )
             return
         if item_type in {
@@ -889,6 +898,7 @@ class MainWindow(QMainWindow):
         accident_id: int,
         *,
         focus_obligation_key: str | None = None,
+        focus_poradi: int | None = None,
     ) -> None:
         from moduly.kniha_urazu.sluzby.accident_service import accident_service
 
@@ -906,6 +916,7 @@ class MainWindow(QMainWindow):
             page.open_investigation(
                 accident_id,
                 focus_obligation_key=focus_obligation_key,
+                focus_poradi=focus_poradi,
             )
 
         dashboard = self._page_widgets.get("dashboard")

@@ -258,18 +258,21 @@ class SetreniDialog(QDialog):
         accident=None,
         *,
         focus_obligation_key=None,
+        focus_poradi: int | None = None,
         nahled_rozlozeni: bool = False,
     ):
         super().__init__(parent)
 
         self.accident = accident
-        self._nahled_rozlozeni = bool(nahled_rozlozeni)
+        self._vyvojovy_nahled = bool(nahled_rozlozeni)
+        self._nahled_rozlozeni = self._vyvojovy_nahled
         if not self._nahled_rozlozeni:
             from moduly.kniha_urazu.sluzby.accident_record_version_migration import (
                 nove_rozhrani_aktualizaci_je_aktivni,
             )
 
             self._nahled_rozlozeni = nove_rozhrani_aktualizaci_je_aktivni(accident)
+        self._focus_poradi = None if focus_poradi is None else int(focus_poradi)
         self.nahled_bloky: list[RozbalovaciBlok] = []
         self._evidence_formulare: list[dict] = []
         self._zruseni_navrh: dict | None = None
@@ -339,7 +342,7 @@ class SetreniDialog(QDialog):
         self._editor.set_snapshot_provider(self._snapshot)
 
         configure_form_tab_navigation(self)
-        self._focus_obligation_row(self._focus_obligation_key)
+        self._zamirit_na_povinnost()
         self._capture_baseline()
 
     def showEvent(self, event) -> None:  # noqa: N802
@@ -348,6 +351,7 @@ class SetreniDialog(QDialog):
         if not self._baseline_after_show:
             self._baseline_after_show = True
             self._capture_baseline()
+            self._zamirit_na_povinnost()
 
     @property
     def was_saved(self) -> bool:
@@ -3626,6 +3630,52 @@ class SetreniDialog(QDialog):
         refresh()
         return label
 
+    def _zamirit_na_povinnost(self) -> None:
+        if getattr(self, "_nahled_rozlozeni", False):
+            self._zamirit_na_aktualizaci()
+            return
+        self._focus_obligation_row(self._focus_obligation_key)
+
+    def _zamirit_na_aktualizaci(self) -> None:
+        poradi = getattr(self, "_focus_poradi", None)
+        klic = self._focus_obligation_key
+        if poradi is None and not klic:
+            return
+        cil = None
+        for blok in self.nahled_bloky:
+            if not getattr(blok, "je_aktualizace", False):
+                continue
+            if poradi is not None and int(getattr(blok, "poradi", -1)) != int(poradi):
+                continue
+            if klic and not any(
+                formular.get("klic") == klic
+                and not formular.get("prijemce")
+                and formular.get("version_id") == getattr(blok, "verze_id", None)
+                for formular in self._evidence_formulare
+            ):
+                continue
+            cil = blok
+            break
+        if cil is None:
+            return
+        if not cil.je_rozbaleny():
+            cil.nastav_rozbaleni(True)
+        widget = None
+        for formular in self._evidence_formulare:
+            if formular.get("version_id") != getattr(cil, "verze_id", None):
+                continue
+            if klic and formular.get("klic") != klic:
+                continue
+            if formular.get("prijemce"):
+                continue
+            widget = formular.get("datum")
+            break
+        scroll = getattr(self, "_ohlaseni_scroll", None)
+        if scroll is not None:
+            scroll.ensureWidgetVisible(widget or cil)
+        if widget is not None:
+            widget.setFocus()
+
     def _focus_obligation_row(self, obligation_key: str | None) -> None:
         key = (obligation_key or "").strip()
         if not key:
@@ -5202,6 +5252,7 @@ class SetreniDialog(QDialog):
             podrobnosti=podrobnosti_bloku(verze),
         )
         blok.verze_id = verze_id
+        blok.poradi = verze.poradi
         blok.je_aktualizace = je_aktualizace
         blok.je_navrh = je_navrh
         for text in uvod:
@@ -5271,10 +5322,11 @@ class SetreniDialog(QDialog):
         layout.addWidget(self.starsi_rezim_upozorneni)
 
         if self._nahled_rozlozeni:
-            veta = QLabel(NAHLED_BEZPECNOSTNI_VETA)
-            veta.setObjectName("InfoText")
-            veta.setWordWrap(True)
-            layout.addWidget(veta)
+            if self._vyvojovy_nahled:
+                veta = QLabel(NAHLED_BEZPECNOSTNI_VETA)
+                veta.setObjectName("InfoText")
+                veta.setWordWrap(True)
+                layout.addWidget(veta)
             self._sloz_nahled_rozlozeni(layout)
             layout.addStretch()
             content.setMinimumWidth(0)

@@ -143,6 +143,7 @@ class RecordVersionLayoutTests(unittest.TestCase):
         self.assertIsInstance(okno, SetreniDialog)
         self.assertTrue(okno.windowTitle().startswith("Administrace úrazu"))
         texty = [label.text() for label in okno.findChildren(QLabel)]
+        self.assertTrue(okno._vyvojovy_nahled)
         self.assertIn(NAHLED_BEZPECNOSTNI_VETA, texty)
         self.assertIn(SEKCE_ZAZNAMY, texty)
         self.assertEqual(okno.admin_setreni_funkce.text(), "technik BOZP")
@@ -216,6 +217,7 @@ class RecordVersionLayoutTests(unittest.TestCase):
         self.assertTrue(dialog_novy.starsi_rezim_upozorneni.isHidden())
         self.assertEqual(dialog_bez_data.starsi_rezim_upozorneni.text(), "")
         for dialog in (dialog_starsi, dialog_novy, dialog_bez_data):
+            self.assertFalse(dialog._vyvojovy_nahled)
             self.assertEqual(dialog.findChildren(RozbalovaciBlok), [])
             texty = [label.text() for label in dialog.findChildren(QLabel)]
             self.assertNotIn(SEKCE_ZAZNAMY, texty)

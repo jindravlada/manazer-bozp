@@ -1,8 +1,8 @@
 """Rozložení evidence aktualizací na záložce Ohlašovací povinnosti.
 
-Náhled skládá skutečné formuláře dialogu Administrace úrazu. Nic nového
-neukládá a verze záznamu nezakládá. Běžné otevření úrazu nové bloky
-nesestavuje.
+Vývojový náhled skládá stejné formuláře nad ukázkovými daty v dočasné
+databázi. Po aktivaci migrace toto rozložení používá běžná administrace
+úrazu vzniklého od 1. 1. 2026 a ukládá do evidence.
 """
 
 from __future__ import annotations
@@ -362,6 +362,11 @@ class RozbalovaciBlok(QWidget):
 
     def je_rozbaleny(self) -> bool:
         return self._rozbaleny
+
+    def nastav_rozbaleni(self, rozbaleny: bool) -> None:
+        if self._rozbaleny == bool(rozbaleny):
+            return
+        self._aplikuj_rozbaleni(bool(rozbaleny))
 
     def prepnout(self) -> None:
         self._aplikuj_rozbaleni(not self._rozbaleny)
