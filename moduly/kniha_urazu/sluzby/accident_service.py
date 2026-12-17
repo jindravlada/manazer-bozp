@@ -292,7 +292,10 @@ class AccidentService:
         return saved, previous_dpn_do
 
     def _automaticke_zmeny_pri_ulozeni(self, session, accident) -> tuple:
-        """Sestavení slotů doplní další etapy. Teď se žádná změna nehlásí."""
+        """Produkční uložení automatický důvod nezakládá.
+
+        Prvotní DPN umí sestavit ``zapsat_prvotni_dpn``. Tohle uložení ji nevolá.
+        """
         return ()
 
     def _zmeny_obdobi(self, navrh_obdobi, navrh_hospitalizace):

@@ -8,6 +8,8 @@ Kotva identity zůstává u zdrojového úrazu. Budoucí přesun odnese řádek 
 a kotvu nekopíruje. Ruční důvod se nevybírá ani nepřepisuje. Odeslaná, splněná,
 zrušená a přesunutá verze se nepřepisuje. Stažený důvod zůstává na své verzi
 jako neaktivní. Nová verze vzniká jen při zrušení aktualizace bez platného důvodu.
+
+Prvotní DPN je jeden slot ``dpn:prvotni``. Produkční uložení úrazu ho nevolá.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ import hashlib
 import re
 import uuid
 from dataclasses import dataclass
+from datetime import date, datetime
 from types import SimpleNamespace
 
 from sqlalchemy import func, select
@@ -31,6 +34,7 @@ from moduly.kniha_urazu.modely.accident_record_version import (
     STAV_PRESUNUTA,
     STAV_SPLNENA,
     STAV_ZRUSENA,
+    PUVOD_DPN,
     STAV_IDENTITY_DRZENA,
     STAV_IDENTITY_OTEVRENA,
     STAV_IDENTITY_STAZENA,
@@ -71,6 +75,8 @@ CHYBA_RUCNI_PUVOD = "Automatická změna nemůže mít ruční původ."
 # Schvaluje se spolu s rezervací čísla. Verze se nesmaže a povinnosti
 # neodeslané aktualizace po návratu k výchozí hodnotě už nevyžadují plnění.
 DUVOD_NAVRATU = "Údaje se před odesláním vrátily k poslednímu odeslanému stavu."
+
+SLOT_PRVOTNI_DPN = "dpn:prvotni"
 
 _ZMRAZENE = {STAV_ODESLANA, STAV_SPLNENA, STAV_PRESUNUTA}
 
@@ -289,11 +295,13 @@ def _provest(
         session.add(duvod_radku)
         session.flush()
         doplnene = True
+        kanon = polozka.vychozi if otisk_kanonicky(polozka.vychozi) == vychozi else ""
         _zalozit_kotvu(
             session,
             accident_id,
             _KlicZmeny(polozka.slot, identita, vychozi, cil),
             STAV_IDENTITY_OTEVRENA,
+            kanon_vychozi=kanon,
         )
     if verze is not None and (zalozene or doplnene):
         accident_record_version_service._sladit_povinnosti(session, verze)
@@ -377,6 +385,7 @@ def _zalozit_kotvu(
     accident_id: int,
     klic: _KlicZmeny,
     stav: str,
+    kanon_vychozi: str = "",
 ) -> AccidentRecordChangeIdentity:
     nejvyssi = session.scalar(
         select(func.max(AccidentRecordChangeIdentity.poradi)).where(
@@ -399,6 +408,7 @@ def _zalozit_kotvu(
         klic_zmeny=text,
         poradi=int(nejvyssi or 0) + 1,
         stav=stav,
+        kanon_vychozi=kanon_vychozi,
     )
     session.add(kotva)
     session.flush()
@@ -456,4 +466,189 @@ def _duvody_verze(session: Session, version_id: int) -> list[AccidentRecordVersi
             .where(AccidentRecordVersionReason.version_id == version_id)
             .order_by(AccidentRecordVersionReason.id)
         ).all()
+    )
+
+
+def kanon_prvotni_dpn(dpn_od, dpn_do) -> str:
+    """Stabilní znění obou dat prvotní DPN. Prázdné datum je prázdný text."""
+    od = _datum_dpn(dpn_od)
+    konec = _datum_dpn(dpn_do)
+    return (
+        f"od={od.isoformat() if od else ''};"
+        f"do={konec.isoformat() if konec else ''}"
+    )
+
+
+def zmena_prvotni_dpn(pred_od, pred_do, po_od, po_do) -> AutomatickaZmena | None:
+    """Jeden důvod slotu dpn:prvotni, nebo nic, když se data nezměnila."""
+    pred_od = _datum_dpn(pred_od)
+    pred_do = _datum_dpn(pred_do)
+    po_od = _datum_dpn(po_od)
+    po_do = _datum_dpn(po_do)
+    if pred_od == po_od and pred_do == po_do:
+        return None
+    return AutomatickaZmena(
+        slot=SLOT_PRVOTNI_DPN,
+        puvod=PUVOD_DPN,
+        vychozi=kanon_prvotni_dpn(pred_od, pred_do),
+        hodnota=kanon_prvotni_dpn(po_od, po_do),
+        duvod=duvod_zmeny_prvotni_dpn(pred_od, pred_do, po_od, po_do),
+    )
+
+
+def zapsat_prvotni_dpn(session: Session, accident, dpn_od, dpn_do) -> None:
+    """Zapíše obě data prvotní DPN a případný jeden automatický důvod.
+
+    Transakci neotevírá. Druh pracovního úrazu nemění. Stejná data důvod nezaloží.
+    Rozpracovaný důvod popisuje rozdíl vůči uchované výchozí hodnotě.
+    """
+    pred_od = _datum_dpn(accident.dpn_od)
+    pred_do = _datum_dpn(accident.dpn_do)
+    po_od = _datum_dpn(dpn_od)
+    po_do = _datum_dpn(dpn_do)
+    accident.dpn_od = po_od
+    accident.dpn_do = po_do
+    if pred_od == po_od and pred_do == po_do:
+        zpracovat_automaticke_zmeny(session, int(accident.id), ())
+        return
+    vychozi_od, vychozi_do = _uchovana_vychozi_prvotni_dpn(
+        session,
+        int(accident.id),
+        pred_od,
+        pred_do,
+    )
+    zpracovat_automaticke_zmeny(
+        session,
+        int(accident.id),
+        (_zmena_vuci_vychozi(vychozi_od, vychozi_do, po_od, po_do),),
+    )
+
+
+def rozlozit_kanon_prvotni_dpn(text: str) -> tuple[date | None, date | None] | None:
+    """Vrátí obě data z kanonického znění, nebo nic, když znění nesedí."""
+    if not text.startswith("od=") or ";do=" not in text:
+        return None
+    leva, prava = text.split(";do=", 1)
+    try:
+        od = date.fromisoformat(leva[3:]) if leva[3:] else None
+        konec = date.fromisoformat(prava) if prava else None
+    except ValueError:
+        return None
+    if kanon_prvotni_dpn(od, konec) != text:
+        return None
+    return od, konec
+
+
+def _uchovana_vychozi_prvotni_dpn(
+    session: Session,
+    accident_id: int,
+    pred_od: date | None,
+    pred_do: date | None,
+) -> tuple[date | None, date | None]:
+    """Výchozí data otevřeného důvodu. Bez nich platí hodnota před tímto uložením."""
+    verze = _neodeslana_aktualizace(session, accident_id)
+    otevrena = _otevrena_kotva(session, accident_id, SLOT_PRVOTNI_DPN, verze)
+    if otevrena is None:
+        return pred_od, pred_do
+    kotva, _duvod_radku = otevrena
+    kanon = kotva.kanon_vychozi or ""
+    if otisk_kanonicky(kanon) != kotva.otisk_vychozi:
+        return pred_od, pred_do
+    rozlozene = rozlozit_kanon_prvotni_dpn(kanon)
+    if rozlozene is None:
+        return pred_od, pred_do
+    return rozlozene
+
+
+def _zmena_vuci_vychozi(
+    vychozi_od: date | None,
+    vychozi_do: date | None,
+    po_od: date | None,
+    po_do: date | None,
+) -> AutomatickaZmena:
+    if vychozi_od == po_od and vychozi_do == po_do:
+        duvod = "Návrat k výchozím údajům prvotní DPN."
+    else:
+        duvod = duvod_zmeny_prvotni_dpn(vychozi_od, vychozi_do, po_od, po_do)
+    return AutomatickaZmena(
+        slot=SLOT_PRVOTNI_DPN,
+        puvod=PUVOD_DPN,
+        vychozi=kanon_prvotni_dpn(vychozi_od, vychozi_do),
+        hodnota=kanon_prvotni_dpn(po_od, po_do),
+        duvod=duvod,
+    )
+
+
+def duvod_zmeny_prvotni_dpn(pred_od, pred_do, po_od, po_do) -> str:
+    """Srozumitelný popis změny. Oba údaje v jednom uložení jsou jedna věta."""
+    pred_od = _datum_dpn(pred_od)
+    pred_do = _datum_dpn(pred_do)
+    po_od = _datum_dpn(po_od)
+    po_do = _datum_dpn(po_do)
+    if pred_od is None and pred_do is None:
+        if po_od is not None and po_do is not None:
+            return (
+                "Dodatečně vznikla pracovní neschopnost "
+                f"od {_text_data(po_od)} do {_text_data(po_do)}."
+            )
+        if po_od is not None:
+            return f"Dodatečně vznikla pracovní neschopnost od {_text_data(po_od)}."
+        return f"Bylo doplněno datum ukončení pracovní neschopnosti {_text_data(po_do)}."
+    if po_od is None and po_do is None:
+        return (
+            "Údaje o pracovní neschopnosti"
+            f"{_rozsah_dpn(pred_od, pred_do)} byly odstraněny."
+        )
+    casti = []
+    if pred_od != po_od:
+        casti.append(_veta_zahajeni_dpn(pred_od, po_od))
+    if pred_do != po_do:
+        casti.append(_veta_ukonceni_dpn(pred_do, po_do))
+    text = " a ".join(casti)
+    return text[:1].upper() + text[1:] + "."
+
+
+def _datum_dpn(value) -> date | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    raise VerzeZaznamuChyba("Datum prvotní DPN není platné.")
+
+
+def _text_data(value: date) -> str:
+    return f"{value.day}. {value.month}. {value.year}"
+
+
+def _rozsah_dpn(dpn_od: date | None, dpn_do: date | None) -> str:
+    if dpn_od is not None and dpn_do is not None:
+        return f" od {_text_data(dpn_od)} do {_text_data(dpn_do)}"
+    if dpn_od is not None:
+        return f" od {_text_data(dpn_od)}"
+    if dpn_do is not None:
+        return f" s ukončením {_text_data(dpn_do)}"
+    return ""
+
+
+def _veta_zahajeni_dpn(pred: date | None, po: date | None) -> str:
+    if pred is None:
+        return f"bylo doplněno datum zahájení pracovní neschopnosti {_text_data(po)}"
+    if po is None:
+        return f"datum zahájení pracovní neschopnosti {_text_data(pred)} bylo odstraněno"
+    return (
+        "datum zahájení pracovní neschopnosti se změnilo "
+        f"z {_text_data(pred)} na {_text_data(po)}"
+    )
+
+
+def _veta_ukonceni_dpn(pred: date | None, po: date | None) -> str:
+    if pred is None:
+        return f"pracovní neschopnost byla ukončena {_text_data(po)}"
+    if po is None:
+        return f"datum ukončení pracovní neschopnosti {_text_data(pred)} bylo odstraněno"
+    return (
+        "datum ukončení pracovní neschopnosti se změnilo "
+        f"z {_text_data(pred)} na {_text_data(po)}"
     )

@@ -397,7 +397,8 @@ class AccidentRecordObligationRecipient(Base):
 
 
 # Kotva změny zůstává u zdrojového úrazu i poté, co se řádek důvodu přesune.
-# Nenese znění důvodu. Otevřená drží výchozí otisk po dobu rozpracování.
+# Nenese znění důvodu. Otevřená drží výchozí kanonickou hodnotu a její otisk
+# po dobu rozpracování.
 STAV_IDENTITY_OTEVRENA = "otevrena"
 STAV_IDENTITY_DRZENA = "drzena"
 STAV_IDENTITY_STAZENA = "stazena"
@@ -450,3 +451,10 @@ class AccidentRecordChangeIdentity(Base):
     klic_zmeny: Mapped[str] = mapped_column(String(KLIC_ZMENY_MAX_DELKA), nullable=False)
     poradi: Mapped[int] = mapped_column(Integer, nullable=False)
     stav: Mapped[str] = mapped_column(String(20), nullable=False)
+    # Kanonický obsah výchozí hodnoty. Znění důvodu se z něj sestavuje znovu.
+    kanon_vychozi: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        default="",
+        server_default=text("''"),
+    )

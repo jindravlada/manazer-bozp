@@ -936,6 +936,7 @@ def _ensure_accident_columns() -> None:
     _ensure_accident_episode_guards()
     _ensure_accident_record_version_shape()
     _ensure_accident_record_reason_shape()
+    _ensure_accident_record_change_identity_shape()
     _ensure_accident_record_obligation_shape()
     _ensure_accident_record_version_guards()
 
@@ -1202,6 +1203,17 @@ def _ensure_accident_record_reason_shape() -> None:
             )
         )
         connection.commit()
+
+
+def _ensure_accident_record_change_identity_shape() -> None:
+    """Doplní kanonický základ otevřené změny. Opakované spuštění sloupec nezakládá."""
+    if not _table_exists("accident_record_change_identities"):
+        return
+    if "kanon_vychozi" not in _table_columns("accident_record_change_identities"):
+        _add_column(
+            "accident_record_change_identities",
+            "kanon_vychozi TEXT NOT NULL DEFAULT ''",
+        )
 
 
 def _ensure_accident_record_obligation_shape() -> None:
