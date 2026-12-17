@@ -1149,9 +1149,11 @@ def _ensure_accident_record_version_shape() -> None:
         return
     with _db_engine().connect() as connection:
         create_sql = _table_create_sql(connection, "accident_record_versions") or ""
-    needs_rebuild = "ck_accident_record_version_zjisteni" in create_sql
     columns = _table_columns("accident_record_versions")
-    if needs_rebuild:
+    if (
+        "ck_accident_record_version_zjisteni" in create_sql
+        or "ck_accident_record_version_zruseni" not in create_sql
+    ):
         _rebuild_accident_record_versions(columns)
         return
     if "poznamka_zjisteni" not in columns:
@@ -1260,11 +1262,17 @@ def _rebuild_accident_record_versions(old_columns: set[str]) -> None:
         "cilova_verze_id",
         "cilovy_accident_id",
         "cilove_poradi",
+        "datum_zruseni",
+        "cas_zruseni",
+        "duvod_zruseni",
     )
     defaults = {
         "poznamka_zjisteni": "''",
         "zalozeno": "NULL",
         "vznik_migraci": "0",
+        "datum_zruseni": "NULL",
+        "cas_zruseni": "''",
+        "duvod_zruseni": "''",
     }
     select_list = []
     for name in new_columns:
@@ -1291,6 +1299,9 @@ def _rebuild_accident_record_versions(old_columns: set[str]) -> None:
             cilova_verze_id INTEGER,
             cilovy_accident_id INTEGER,
             cilove_poradi INTEGER,
+            datum_zruseni DATE,
+            cas_zruseni VARCHAR(20) NOT NULL DEFAULT '',
+            duvod_zruseni VARCHAR(200) NOT NULL DEFAULT '',
             CONSTRAINT ck_accident_record_version_druh_poradi CHECK (
                 (druh = 'prvotni' AND poradi = 0)
                 OR (druh = 'aktualizace' AND poradi >= 1)
@@ -1314,6 +1325,20 @@ def _rebuild_accident_record_versions(old_columns: set[str]) -> None:
             ),
             CONSTRAINT ck_accident_record_version_cilove_poradi CHECK (
                 cilove_poradi IS NULL OR cilove_poradi >= 0
+            ),
+            CONSTRAINT ck_accident_record_version_zruseni CHECK (
+                (
+                    stav = 'zrusena'
+                    AND datum_zruseni IS NOT NULL
+                    AND length(trim(cas_zruseni)) > 0
+                    AND length(trim(duvod_zruseni)) > 0
+                    AND length(duvod_zruseni) <= 200
+                ) OR (
+                    stav <> 'zrusena'
+                    AND datum_zruseni IS NULL
+                    AND cas_zruseni = ''
+                    AND duvod_zruseni = ''
+                )
             )
         )
         """,

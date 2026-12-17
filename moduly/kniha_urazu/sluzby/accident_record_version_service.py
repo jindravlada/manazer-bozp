@@ -6,6 +6,7 @@ nezapisuje a migraci nespouští. Interní termín nové aktualizace počítá
 v českých pracovních dnech. Migrovaná aktualizace si ponechá uloženou lhůtu.
 Stav Neodeslána, Odeslána a Splněna se odvozuje z plnění relevantních
 povinností. Zrušená a přesunutá aktualizace se nepřepočítává.
+Zrušit lze jen neodeslanou aktualizaci bez doloženého odeslání portálem.
 
 Pořadí 0 je referenční prvotní záznam. Aktualizace začínají od 1. Číslo se
 počítá ze všech verzí úrazu, včetně zrušených a přesunutých. Neodeslaná
@@ -35,6 +36,7 @@ from moduly.kniha_urazu.modely.accident import Accident
 from moduly.kniha_urazu.modely.accident_record_version import (
     DRUH_AKTUALIZACE,
     DRUH_PRVOTNI,
+    DUVOD_ZRUSENI_MAX_DELKA,
     KLIC_AKTUALIZACE_RODINA,
     KLIC_PODEPSANY_AKTUALIZOVANY_ZAZNAM,
     KLIC_ZMENY_MAX_DELKA,
@@ -108,6 +110,14 @@ CHYBA_SPOLECNA_POVINNOST = (
 )
 CHYBA_PRIJEMCE = "Předání lze evidovat jen u společné povinnosti a známého příjemce."
 CHYBA_POVINNOST = "Povinnost aktualizace nebyla nalezena."
+CHYBA_ZRUSENI_REFERENCE = "Referenční prvotní záznam nelze zrušit."
+CHYBA_ZRUSENI_ODESLANO = (
+    "Aktualizaci s doloženým odesláním portálem nelze zrušit."
+)
+CHYBA_ZRUSENI_STAV = "Zrušit lze pouze neodeslanou aktualizaci."
+CHYBA_ZRUSENI_DUVOD = "Důvod zrušení musí být vyplněný."
+CHYBA_ZRUSENI_DELKA = "Důvod zrušení může mít nejvýše 200 znaků."
+CHYBA_ZRUSENA = "Zrušenou aktualizaci už nelze měnit."
 
 
 class _Nezadano:
@@ -132,6 +142,9 @@ class VerzeZaznamu:
     poznamka_zjisteni: str
     zalozeno: datetime | None
     vznik_migraci: bool
+    datum_zruseni: date | None
+    cas_zruseni: str
+    duvod_zruseni: str
 
 
 @dataclass(frozen=True)
@@ -254,6 +267,9 @@ class AccidentRecordVersionService:
             row = session.get(AccidentRecordObligation, int(obligation_id))
             if row is None:
                 raise VerzeZaznamuChyba(CHYBA_POVINNOST)
+            _odmitnout_zmenu_zrusene(
+                session.get(AccidentRecordVersion, int(row.version_id))
+            )
             if row.klic == OBLIGATION_AKTUALIZACE_OO and _prijemci(session, int(row.id)):
                 raise VerzeZaznamuChyba(CHYBA_SPOLECNA_POVINNOST)
             _doplnit_udaje(
@@ -296,6 +312,9 @@ class AccidentRecordVersionService:
             povinnost = session.get(AccidentRecordObligation, int(obligation_id))
             if povinnost is None or povinnost.klic != OBLIGATION_AKTUALIZACE_OO:
                 raise VerzeZaznamuChyba(CHYBA_PRIJEMCE)
+            _odmitnout_zmenu_zrusene(
+                session.get(AccidentRecordVersion, int(povinnost.version_id))
+            )
             row = session.scalar(
                 select(AccidentRecordObligationRecipient).where(
                     AccidentRecordObligationRecipient.obligation_id == int(povinnost.id),
@@ -425,11 +444,39 @@ class AccidentRecordVersionService:
                 raise VerzeZaznamuChyba(CHYBA_VERZE)
             if verze.druh != DRUH_AKTUALIZACE:
                 raise VerzeZaznamuChyba(CHYBA_PRVOTNI_ZJISTENI)
+            _odmitnout_zmenu_zrusene(verze)
             if not isinstance(datum_zjisteni, _Nezadano):
                 verze.datum_zjisteni = _datum(datum_zjisteni)
                 _nastav_termin_odeslani(session, verze, zkracovat=True)
             if not isinstance(poznamka_zjisteni, _Nezadano):
                 verze.poznamka_zjisteni = _poznamka(poznamka_zjisteni)
+            session.flush()
+            return _verze_z(verze)
+
+    def zrusit_aktualizaci(self, version_id: int, duvod: str) -> VerzeZaznamu:
+        """Zruší neodeslanou aktualizaci. Důvody, povinnosti a číslo ponechá."""
+        text_duvodu = _duvod_zruseni(duvod)
+        from core.database.session import transaction
+
+        with transaction() as session:
+            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            verze = session.get(AccidentRecordVersion, int(version_id))
+            if verze is None:
+                raise VerzeZaznamuChyba(CHYBA_VERZE)
+            if (
+                verze.druh != DRUH_AKTUALIZACE
+                or verze.poradi == PORADI_PRVOTNIHO_ZAZNAMU
+            ):
+                raise VerzeZaznamuChyba(CHYBA_ZRUSENI_REFERENCE)
+            if _portal_odeslan(session, int(verze.id)):
+                raise VerzeZaznamuChyba(CHYBA_ZRUSENI_ODESLANO)
+            if verze.stav != STAV_NEODESLANA:
+                raise VerzeZaznamuChyba(CHYBA_ZRUSENI_STAV)
+            cas = technicky_cas()
+            verze.stav = STAV_ZRUSENA
+            verze.datum_zruseni = cas.date()
+            verze.cas_zruseni = cas.strftime("%H:%M:%S")
+            verze.duvod_zruseni = text_duvodu
             session.flush()
             return _verze_z(verze)
 
@@ -547,6 +594,10 @@ def doplnit_zjisteni(
     )
 
 
+def zrusit_aktualizaci(version_id: int, duvod: str) -> VerzeZaznamu:
+    return accident_record_version_service.zrusit_aktualizaci(version_id, duvod)
+
+
 def _puvod(value: str) -> str:
     text = str(value or "").strip()
     if text not in PUVODY_DUVODU:
@@ -589,6 +640,20 @@ def _overit_poznamku(value: str) -> None:
         raise VerzeZaznamuChyba(CHYBA_POZNAMKA)
 
 
+def _duvod_zruseni(value: str) -> str:
+    text = str(value or "").strip()
+    if not text:
+        raise VerzeZaznamuChyba(CHYBA_ZRUSENI_DUVOD)
+    if len(text) > DUVOD_ZRUSENI_MAX_DELKA:
+        raise VerzeZaznamuChyba(CHYBA_ZRUSENI_DELKA)
+    return text
+
+
+def _odmitnout_zmenu_zrusene(verze: AccidentRecordVersion | None) -> None:
+    if verze is not None and verze.stav == STAV_ZRUSENA:
+        raise VerzeZaznamuChyba(CHYBA_ZRUSENA)
+
+
 def _verze_z(row: AccidentRecordVersion) -> VerzeZaznamu:
     return VerzeZaznamu(
         id=int(row.id),
@@ -600,6 +665,9 @@ def _verze_z(row: AccidentRecordVersion) -> VerzeZaznamu:
         poznamka_zjisteni=row.poznamka_zjisteni or "",
         zalozeno=row.zalozeno,
         vznik_migraci=bool(row.vznik_migraci),
+        datum_zruseni=row.datum_zruseni,
+        cas_zruseni=row.cas_zruseni or "",
+        duvod_zruseni=row.duvod_zruseni or "",
     )
 
 
@@ -682,6 +750,9 @@ def _zajistit_referenci(session: Session, accident_id: int) -> AccidentRecordVer
         poznamka_zjisteni="",
         zalozeno=technicky_cas(),
         vznik_migraci=False,
+        datum_zruseni=None,
+        cas_zruseni="",
+        duvod_zruseni="",
     )
     session.add(reference)
     session.flush()
@@ -709,6 +780,9 @@ def _nova_aktualizace(
         poznamka_zjisteni=poznamka_zjisteni,
         zalozeno=technicky_cas(),
         vznik_migraci=False,
+        datum_zruseni=None,
+        cas_zruseni="",
+        duvod_zruseni="",
     )
     session.add(verze)
     session.flush()

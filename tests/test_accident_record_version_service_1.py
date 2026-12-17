@@ -629,6 +629,10 @@ class AccidentRecordVersionServiceTestCase(unittest.TestCase):
             connection.close()
 
     def _stav(self, version_id: int, stav: str, **extra) -> None:
+        if stav == "zrusena":
+            extra.setdefault("datum_zruseni", "2026-04-01")
+            extra.setdefault("cas_zruseni", "08:00:00")
+            extra.setdefault("duvod_zruseni", "Chybně založená aktualizace")
         assignments = ["stav = ?"]
         values: list = [stav]
         for column, value in extra.items():

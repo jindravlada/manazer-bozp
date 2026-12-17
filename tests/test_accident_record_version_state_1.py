@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from moduly.kniha_urazu.sluzby.accident_record_version_service import (
+    VerzeZaznamuChyba,
     accident_record_version_service,
 )
 from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
@@ -205,10 +206,11 @@ class AccidentRecordVersionStateTestCase(unittest.TestCase):
         zrusena_zp = self._radek(zrusena.id, "aktualizace_zp")
         presun_lhuta = self._povinnost(presunuta.id, "aktualizace_oip_obu_portal").lhuta
 
-        self.service.zaznamenat_splneni(
-            self._povinnost(zrusena.id, "aktualizace_oip_obu_portal").id,
-            datum="2026-03-04",
-        )
+        with self.assertRaises(VerzeZaznamuChyba):
+            self.service.zaznamenat_splneni(
+                self._povinnost(zrusena.id, "aktualizace_oip_obu_portal").id,
+                datum="2026-03-04",
+            )
         self.service.zaznamenat_splneni(
             self._povinnost(presunuta.id, "aktualizace_oip_obu_portal").id,
             datum="2026-03-10",
@@ -370,6 +372,10 @@ class AccidentRecordVersionStateTestCase(unittest.TestCase):
             connection.close()
 
     def _ulozit_stav(self, version_id: int, stav: str, **extra) -> None:
+        if stav == "zrusena":
+            extra.setdefault("datum_zruseni", "2026-04-01")
+            extra.setdefault("cas_zruseni", "08:00:00")
+            extra.setdefault("duvod_zruseni", "Chybně založená aktualizace")
         assignments = ["stav = ?"]
         values: list = [stav]
         for column, value in extra.items():

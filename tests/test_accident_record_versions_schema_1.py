@@ -64,6 +64,9 @@ _VERSION_COLUMNS = {
     "cilova_verze_id",
     "cilovy_accident_id",
     "cilove_poradi",
+    "datum_zruseni",
+    "cas_zruseni",
+    "duvod_zruseni",
 }
 _LEGACY_EVIDENCE = {
     "dpn_record_update": {
@@ -317,9 +320,26 @@ class AccidentRecordVersionsSchemaTestCase(unittest.TestCase):
                 (update_id,),
                 "Druh verze záznamu nelze změnit.",
             )
-            connection.execute(
+            self._reject_check(
+                connection,
                 "UPDATE accident_record_versions SET stav = 'zrusena' WHERE id = ?",
                 (update_id,),
+                "ck_accident_record_version_zruseni",
+            )
+            connection.execute(
+                """
+                UPDATE accident_record_versions
+                SET stav = 'zrusena', datum_zruseni = '2026-04-02',
+                    cas_zruseni = '09:15:00', duvod_zruseni = 'Chybně založená'
+                WHERE id = ?
+                """,
+                (update_id,),
+            )
+            self._reject_check(
+                connection,
+                "UPDATE accident_record_versions SET duvod_zruseni = 'nelze' WHERE id = ?",
+                (without_discovery,),
+                "ck_accident_record_version_zruseni",
             )
             connection.commit()
             self._reject_unique(
@@ -416,11 +436,99 @@ class AccidentRecordVersionsSchemaTestCase(unittest.TestCase):
             added = connection.execute(
                 "SELECT datum_zjisteni FROM accident_record_versions WHERE poradi = 2"
             ).fetchone()
+            zruseni = connection.execute(
+                "SELECT datum_zruseni, cas_zruseni, duvod_zruseni "
+                "FROM accident_record_versions WHERE poradi = 1"
+            ).fetchone()
         finally:
             connection.close()
         self.assertNotIn("ck_accident_record_version_zjisteni", create_sql)
+        self.assertIn("ck_accident_record_version_zruseni", create_sql)
         self.assertEqual(kept, (1, "2026-05-01", "", None, 0))
+        self.assertEqual(zruseni, (None, "", ""))
         self.assertEqual(added, (None,))
+
+    def test_doplni_udaje_zruseni_a_ponecha_dosavadni_radky(self) -> None:
+        from core.database.database_initializer import (
+            _ensure_accident_record_version_shape,
+        )
+
+        accident_id = self._insert_accident()
+        connection = sqlite3.connect(str(self.database))
+        try:
+            for name in _TRIGGERS:
+                if (
+                    "accident_record_version" in name
+                    or name == "accidents_delete_record_versions"
+                ):
+                    connection.execute(f'DROP TRIGGER IF EXISTS "{name}"')
+            connection.execute("DROP TABLE accident_record_versions")
+            connection.execute(
+                """
+                CREATE TABLE accident_record_versions (
+                    id INTEGER PRIMARY KEY,
+                    accident_id INTEGER NOT NULL,
+                    poradi INTEGER NOT NULL,
+                    druh VARCHAR(20) NOT NULL,
+                    stav VARCHAR(20) NOT NULL DEFAULT 'neodeslana',
+                    datum_zjisteni DATE,
+                    poznamka_zjisteni VARCHAR(200) NOT NULL DEFAULT '',
+                    zalozeno DATETIME,
+                    vznik_migraci INTEGER NOT NULL DEFAULT 0,
+                    puvodni_verze_id INTEGER,
+                    puvodni_accident_id INTEGER,
+                    puvodni_poradi INTEGER,
+                    cilova_verze_id INTEGER,
+                    cilovy_accident_id INTEGER,
+                    cilove_poradi INTEGER
+                )
+                """
+            )
+            connection.execute(
+                """
+                INSERT INTO accident_record_versions(
+                    accident_id, poradi, druh, stav, datum_zjisteni,
+                    poznamka_zjisteni, zalozeno, vznik_migraci
+                ) VALUES (?, 1, 'aktualizace', 'odeslana', '2026-05-01',
+                          'poznámka', '2026-05-01 10:00:00', 0)
+                """,
+                (accident_id,),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        _ensure_accident_record_version_shape()
+        _ensure_accident_record_version_shape()
+
+        connection = sqlite3.connect(str(self.database))
+        try:
+            create_sql = connection.execute(
+                "SELECT sql FROM sqlite_master WHERE name = 'accident_record_versions'"
+            ).fetchone()[0]
+            kept = connection.execute(
+                """
+                SELECT poradi, stav, datum_zjisteni, poznamka_zjisteni, zalozeno,
+                       datum_zruseni, cas_zruseni, duvod_zruseni
+                FROM accident_record_versions
+                """
+            ).fetchone()
+        finally:
+            connection.close()
+        self.assertIn("ck_accident_record_version_zruseni", create_sql)
+        self.assertEqual(
+            kept,
+            (
+                1,
+                "odeslana",
+                "2026-05-01",
+                "poznámka",
+                "2026-05-01 10:00:00",
+                None,
+                "",
+                "",
+            ),
+        )
 
     def test_povinnosti_verzi_jsou_nezavisle_a_duvodu_muze_byt_vic(self) -> None:
         accident_id = self._insert_accident()

@@ -62,6 +62,7 @@ PUVODY_DUVODU = (
 
 # Krátká poznámka ke zjištění. Prázdná hodnota je platný stav.
 POZNAMKA_ZJISTENI_MAX_DELKA = 200
+DUVOD_ZRUSENI_MAX_DELKA = 200
 
 # Identita jedné změny. Prázdný klíč je historický řádek bez identity.
 # Stejný klíč u úrazu je opakované zpracování, jiný klíč je nová změna.
@@ -126,6 +127,21 @@ class AccidentRecordVersion(Base):
             "cilove_poradi IS NULL OR cilove_poradi >= 0",
             name="ck_accident_record_version_cilove_poradi",
         ),
+        CheckConstraint(
+            "("
+            "stav = 'zrusena' "
+            "AND datum_zruseni IS NOT NULL "
+            "AND length(trim(cas_zruseni)) > 0 "
+            "AND length(trim(duvod_zruseni)) > 0 "
+            "AND length(duvod_zruseni) <= 200"
+            ") OR ("
+            "stav <> 'zrusena' "
+            "AND datum_zruseni IS NULL "
+            "AND cas_zruseni = '' "
+            "AND duvod_zruseni = ''"
+            ")",
+            name="ck_accident_record_version_zruseni",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -161,6 +177,19 @@ class AccidentRecordVersion(Base):
     cilova_verze_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cilovy_accident_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cilove_poradi: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    datum_zruseni: Mapped[date | None] = mapped_column(Date, nullable=True)
+    cas_zruseni: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="",
+        server_default=text("''"),
+    )
+    duvod_zruseni: Mapped[str] = mapped_column(
+        String(DUVOD_ZRUSENI_MAX_DELKA),
+        nullable=False,
+        default="",
+        server_default=text("''"),
+    )
 
 
 class AccidentRecordVersionReason(Base):
