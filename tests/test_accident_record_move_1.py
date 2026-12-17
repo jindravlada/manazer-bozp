@@ -28,6 +28,7 @@ from moduly.kniha_urazu.sluzby.accident_record_version_service import (
     CHYBA_PRESUN_STAV,
     VerzeZaznamuChyba,
     accident_record_version_service,
+    cile_presunu,
     presunout_aktualizaci,
 )
 from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
@@ -310,6 +311,26 @@ class AccidentRecordMoveTest(unittest.TestCase):
             [row.filename for row in prilohy_aktualizace(verze_id)],
             ["chybi.txt", "kopie.txt"],
         )
+
+    def test_nabidka_cilu_obsahuje_jen_zpusobile(self) -> None:
+        zdroj = self._accident(number="30/2026")
+        cil = self._accident(number="31/2026")
+        self._accident(number="1/2025", accident_date=date(2025, 12, 31))
+        self._accident(number="32/2026", send_date="")
+        obsazeny = self._accident(number="33/2026")
+        self._zmena(zdroj, hodnota="B", duvod="Hodnota B")
+        self._zmena(obsazeny, hodnota="X", duvod="Jiná změna")
+
+        nabidka = cile_presunu(self._verze_id(zdroj, 1))
+
+        self.assertEqual([item.accident_id for item in nabidka], [cil])
+        self.assertEqual(nabidka[0].cislo, "31/2026")
+        self.assertEqual(nabidka[0].jmeno, "Jan Novák")
+        self.assertEqual(nabidka[0].nove_poradi, 1)
+        self._nastav_stav(self._verze_id(zdroj, 1), "odeslana")
+        po_odeslani = cile_presunu(self._verze_id(zdroj, 1))
+        self.assertEqual([item.accident_id for item in po_odeslani], [cil, obsazeny])
+        self.assertEqual(po_odeslani[1].nove_poradi, 2)
 
     def test_aktivace_evidence_zustava_vypnuta(self) -> None:
         from core.dashboard.attention_service import get_attention_items

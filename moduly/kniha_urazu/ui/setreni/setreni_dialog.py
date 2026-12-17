@@ -116,7 +116,9 @@ from moduly.kniha_urazu.modely.accident_record_version import (
     PRIJEMCE_ZASTUPCE_BOZP,
     PUVOD_RUCNI,
     STAV_NEODESLANA,
+    STAV_ODESLANA,
     STAV_PRESUNUTA,
+    STAV_SPLNENA,
     STAV_ZRUSENA,
 )
 from moduly.kniha_urazu.sluzby.accident_record_version_service import (
@@ -164,6 +166,17 @@ UNSAVED_CHANGES_PROMPT = (
 UNSAVED_DISCARD_LABEL = "Zahodit změny"
 SAVE_CONFIRMATION_TITLE = "Ohlašovací povinnosti"
 SAVE_CONFIRMATION_TEXT = "Změny byly úspěšně uloženy."
+TEXT_PRESUN_PORTAL = (
+    "Přesun mění pouze evidenci v Manažeru BOZP. "
+    "Podání na Portálu SÚIP se tím nemění."
+)
+TEXT_PRESUN_NEULOZENO = (
+    "Přesun lze provést až po uložení nebo zahození neuložených změn."
+)
+TEXT_PRESUN_BEZ_CILE = (
+    "Není k dispozici jiný pracovní úraz, ke kterému lze aktualizaci přesunout."
+)
+_STAVY_K_PRESUNU_V_ROZHRANI = frozenset({STAV_NEODESLANA, STAV_ODESLANA, STAV_SPLNENA})
 _SAVE_CLOSE_LABEL = "Uložit a zavřít"
 # Přesunutá aktualizace dostane stejné šedé zobrazení v pozdější etapě.
 _VETA_ARCHIVU_POVINNOSTI = {
@@ -4406,6 +4419,8 @@ class SetreniDialog(QDialog):
         if veta_archivu or verze.stav == STAV_PRESUNUTA:
             self.nahled_bloky[-1].nastav_neutralni_zobrazeni()
             self.nahled_bloky[-1].ponechat_pri_skryti = True
+        if verze.stav in _STAVY_K_PRESUNU_V_ROZHRANI:
+            self.nahled_bloky[-1].pridej(self._tlacitko_presunu_aktualizace(verze))
         if verze.stav == STAV_NEODESLANA:
             self.nahled_bloky[-1].pridej(self._tlacitko_zruseni_aktualizace(verze))
 
@@ -4480,6 +4495,13 @@ class SetreniDialog(QDialog):
             uvod.append(f"Datum zrušení: {format_datum(verze.datum_zruseni)}")
             uvod.append(f"Čas zrušení: {verze.cas_zruseni}")
             uvod.append(f"Důvod zrušení: {verze.duvod_zruseni}")
+        elif verze is not None and verze.stav == STAV_PRESUNUTA:
+            uvod.append(f"Cílový pracovní úraz: {self._popis_ciloveho_urazu(verze)}")
+            if verze.cilove_poradi is not None:
+                uvod.append(f"Nové pořadové číslo: {verze.cilove_poradi}")
+            uvod.append(f"Datum přesunu: {format_datum(verze.datum_presunu)}")
+            if verze.cas_presunu:
+                uvod.append(f"Čas přesunu: {verze.cas_presunu}")
         elif verze is not None and self._zruseni_ceka_na(verze.id):
             uvod.append(
                 "Zrušení se zapíše až uložením dialogu. "
@@ -4562,6 +4584,163 @@ class SetreniDialog(QDialog):
         radek.addWidget(tlacitko)
         radek.addStretch(1)
         return obal
+
+    def _tlacitko_presunu_aktualizace(self, verze) -> QWidget:
+        obal = QWidget()
+        radek = QHBoxLayout(obal)
+        radek.setContentsMargins(0, 0, 0, 0)
+        tlacitko = QPushButton("Přesunout aktualizaci")
+        tlacitko.setObjectName("MoveRecordUpdateButton")
+        tlacitko.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        tlacitko.clicked.connect(lambda: self._pozadat_o_presun(int(verze.id)))
+        radek.addWidget(tlacitko)
+        radek.addStretch(1)
+        return obal
+
+    def _presun_je_zablokovan(self) -> bool:
+        if self._formular_ma_obsah():
+            return True
+        editor = getattr(self, "_editor", None)
+        if editor is not None and editor.is_dirty():
+            return True
+        return self._is_dirty()
+
+    def _pozadat_o_presun(self, version_id: int) -> None:
+        if self._presun_je_zablokovan():
+            QMessageBox.warning(self, "Přesunout aktualizaci", TEXT_PRESUN_NEULOZENO)
+            return
+        try:
+            cile = accident_record_version_service.cile_presunu(int(version_id))
+        except VerzeZaznamuChyba as exc:
+            QMessageBox.warning(self, "Přesunout aktualizaci", str(exc))
+            return
+        if not cile:
+            QMessageBox.warning(self, "Přesunout aktualizaci", TEXT_PRESUN_BEZ_CILE)
+            return
+        verze = self._verze_k_presunu(int(version_id))
+        if verze is None:
+            QMessageBox.warning(self, "Přesunout aktualizaci", "Verze záznamu nebyla nalezena.")
+            return
+        dialog = self._dialog_presunu(verze, cile)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        cil = getattr(dialog, "vybrany_cil", None)
+        if cil is None:
+            QMessageBox.warning(self, "Přesunout aktualizaci", TEXT_PRESUN_BEZ_CILE)
+            return
+        self._provest_presun(verze, cil)
+
+    def _verze_k_presunu(self, version_id: int):
+        if self.accident is None:
+            return None
+        for verze in accident_record_version_service.nacti_verze(int(self.accident.id)):
+            if verze.id == int(version_id):
+                return verze
+        return None
+
+    def _dialog_presunu(self, verze, cile) -> QDialog:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Přesunout aktualizaci")
+        dialog.setObjectName("MoveRecordUpdateDialog")
+        dialog.setMinimumWidth(560)
+        dialog.vybrany_cil = None
+        rozlozeni = QVBoxLayout(dialog)
+        upozorneni = QLabel(TEXT_PRESUN_PORTAL)
+        upozorneni.setObjectName("MoveRecordUpdateWarning")
+        upozorneni.setWordWrap(True)
+        rozlozeni.addWidget(upozorneni)
+        rozlozeni.addWidget(QLabel("Cílový pracovní úraz:"))
+        vyber = QComboBox()
+        vyber.setObjectName("MoveRecordUpdateTarget")
+        vyber.addItem("Vyberte cílový pracovní úraz", None)
+        for cil in cile:
+            vyber.addItem(self._oznaceni_urazu(cil.cislo, cil.jmeno), cil.accident_id)
+        rozlozeni.addWidget(vyber)
+        souhrn = QLabel(self._text_souhrnu_presunu(verze, None))
+        souhrn.setObjectName("MoveRecordUpdateSummary")
+        souhrn.setWordWrap(True)
+        rozlozeni.addWidget(souhrn)
+        tlacitka = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        potvrdit = tlacitka.button(QDialogButtonBox.StandardButton.Ok)
+        storno = tlacitka.button(QDialogButtonBox.StandardButton.Cancel)
+        if potvrdit is not None:
+            potvrdit.setText("Přesunout aktualizaci")
+            potvrdit.setEnabled(False)
+        if storno is not None:
+            storno.setText("Storno")
+
+        def _vybrat() -> None:
+            cil_id = vyber.currentData()
+            cil = next((item for item in cile if item.accident_id == cil_id), None)
+            dialog.vybrany_cil = cil
+            souhrn.setText(self._text_souhrnu_presunu(verze, cil))
+            if potvrdit is not None:
+                potvrdit.setEnabled(cil is not None)
+
+        vyber.currentIndexChanged.connect(lambda _index: _vybrat())
+        tlacitka.accepted.connect(dialog.accept)
+        tlacitka.rejected.connect(dialog.reject)
+        rozlozeni.addWidget(tlacitka)
+        return dialog
+
+    def _text_souhrnu_presunu(self, verze, cil) -> str:
+        zdroj = self._oznaceni_urazu(
+            "" if self.accident is None else self.accident.number,
+            "" if self.accident is None else self.accident.jmeno_prijmeni,
+        )
+        stav = NAZVY_STAVU.get(verze.stav, verze.stav)
+        radky = [
+            f"Zdroj: {zdroj}",
+            f"Aktualizace č. {verze.poradi}, stav {stav}",
+        ]
+        if cil is None:
+            radky.append("Cíl zatím není vybrán.")
+        else:
+            radky.append(f"Cíl: {self._oznaceni_urazu(cil.cislo, cil.jmeno)}")
+            radky.append(f"Nové pořadové číslo: {cil.nove_poradi}")
+        radky.append(TEXT_PRESUN_PORTAL)
+        return "\n".join(radky)
+
+    def _provest_presun(self, verze, cil) -> None:
+        try:
+            vysledek = accident_record_version_service.presunout_aktualizaci(
+                int(verze.id),
+                int(cil.accident_id),
+            )
+        except VerzeZaznamuChyba as exc:
+            QMessageBox.warning(self, "Přesunout aktualizaci", str(exc))
+            return
+        self._was_saved = True
+        self._obnov_bloky_aktualizaci(rozbalit_id=int(verze.id))
+        self._nastav_dostupnost_aktualizace()
+        self._capture_baseline()
+        if vysledek.varovani_priloh:
+            QMessageBox.warning(
+                self,
+                "Přesunout aktualizaci",
+                "\n".join(vysledek.varovani_priloh),
+            )
+
+    def _popis_ciloveho_urazu(self, verze) -> str:
+        from moduly.kniha_urazu.sluzby.accident_service import accident_service
+
+        cil_id = getattr(verze, "cilovy_accident_id", None)
+        if not cil_id:
+            return "není zaznamenán"
+        cil = accident_service.get_by_id(int(cil_id))
+        if cil is None:
+            return "už v evidenci není"
+        return self._oznaceni_urazu(cil.number, cil.jmeno_prijmeni)
+
+    @staticmethod
+    def _oznaceni_urazu(cislo, jmeno) -> str:
+        cislo_text = str(cislo or "").strip()
+        jmeno_text = str(jmeno or "").strip()
+        if cislo_text and jmeno_text:
+            return f"{cislo_text} – {jmeno_text}"
+        return cislo_text or jmeno_text or "bez označení"
 
     def _dialog_zruseni(self, poradi: int) -> QDialog:
         dialog = QDialog(self)
@@ -5014,6 +5193,14 @@ class SetreniDialog(QDialog):
                 nazev = "RecordUpdateCancellationTime"
             elif text.startswith("Důvod:"):
                 nazev = "RecordUpdateReason"
+            elif text.startswith("Cílový pracovní úraz:"):
+                nazev = "RecordUpdateMoveTarget"
+            elif text.startswith("Nové pořadové číslo:"):
+                nazev = "RecordUpdateMoveSequence"
+            elif text.startswith("Datum přesunu:"):
+                nazev = "RecordUpdateMoveDate"
+            elif text.startswith("Čas přesunu:"):
+                nazev = "RecordUpdateMoveTime"
             else:
                 nazev = "InfoText"
             popisek.setObjectName(nazev)

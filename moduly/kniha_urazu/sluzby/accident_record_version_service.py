@@ -178,6 +178,8 @@ class VerzeZaznamu:
     duvod_zruseni: str
     datum_presunu: date | None = None
     cas_presunu: str = ""
+    cilovy_accident_id: int | None = None
+    cilove_poradi: int | None = None
 
 
 @dataclass(frozen=True)
@@ -187,6 +189,16 @@ class VysledekPresunu:
     zdroj: VerzeZaznamu
     cil: VerzeZaznamu
     varovani_priloh: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class CilPresunu:
+    """Pracovní úraz, do kterého lze aktualizaci přesunout, a nové pořadí."""
+
+    accident_id: int
+    cislo: str
+    jmeno: str
+    nove_poradi: int
 
 
 @dataclass(frozen=True)
@@ -645,6 +657,31 @@ class AccidentRecordVersionService:
             varovani_priloh=varovani,
         )
 
+    def cile_presunu(self, version_id: int) -> tuple[CilPresunu, ...]:
+        """Vrátí jen úrazy, do kterých lze tuto aktualizaci přesunout."""
+        from core.database.session import transaction
+
+        with transaction() as session:
+            zdroj = session.get(AccidentRecordVersion, int(version_id))
+            if zdroj is None:
+                raise VerzeZaznamuChyba(CHYBA_VERZE)
+            if not _lze_presouvat(zdroj):
+                raise VerzeZaznamuChyba(CHYBA_PRESUN_STAV)
+            nabidka = []
+            urazy = session.scalars(select(Accident).order_by(Accident.id)).all()
+            for uraz in urazy:
+                if not _cil_je_zpusobily(session, zdroj, uraz):
+                    continue
+                nabidka.append(
+                    CilPresunu(
+                        accident_id=int(uraz.id),
+                        cislo=str(uraz.number or ""),
+                        jmeno=str(uraz.jmeno_prijmeni or ""),
+                        nove_poradi=_dalsi_poradi_aktualizace(session, int(uraz.id)),
+                    )
+                )
+            return tuple(nabidka)
+
     def zpracovat_automaticke_zmeny(self, session: Session, accident_id: int, zmeny) -> None:
         """Zapíše automatické důvody do probíhající transakce volajícího.
 
@@ -790,6 +827,10 @@ def presunout_aktualizaci(version_id: int, cilovy_accident_id: int) -> VysledekP
     )
 
 
+def cile_presunu(version_id: int) -> tuple[CilPresunu, ...]:
+    return accident_record_version_service.cile_presunu(version_id)
+
+
 def _puvod(value: str) -> str:
     text = str(value or "").strip()
     if text not in PUVODY_DUVODU:
@@ -844,33 +885,57 @@ def _duvod_zruseni(value: str) -> str:
 _STAVY_K_PRESUNU = frozenset({STAV_NEODESLANA, STAV_ODESLANA, STAV_SPLNENA})
 
 
+def _lze_presouvat(zdroj: AccidentRecordVersion) -> bool:
+    return (
+        zdroj.druh == DRUH_AKTUALIZACE
+        and zdroj.poradi != PORADI_PRVOTNIHO_ZAZNAMU
+        and zdroj.stav in _STAVY_K_PRESUNU
+    )
+
+
+def _cil_je_zpusobily(
+    session: Session,
+    zdroj: AccidentRecordVersion,
+    cil: Accident,
+) -> bool:
+    if int(zdroj.accident_id) == int(cil.id):
+        return False
+    vznik = accident_event_date(SimpleNamespace(accident_date=cil.accident_date))
+    if not je_novy_rezim_druhu_urazu(vznik) or not _prvotni_zaznam_odeslan(
+        session,
+        int(cil.id),
+    ):
+        return False
+    if zdroj.stav == STAV_NEODESLANA and _ma_neodeslanou_aktualizaci(
+        session,
+        int(cil.id),
+    ):
+        return False
+    return True
+
+
 def _overit_presun(
     session: Session,
     zdroj: AccidentRecordVersion,
     cilovy_accident_id: int,
 ) -> None:
-    if (
-        zdroj.druh != DRUH_AKTUALIZACE
-        or zdroj.poradi == PORADI_PRVOTNIHO_ZAZNAMU
-        or zdroj.stav not in _STAVY_K_PRESUNU
-    ):
+    if not _lze_presouvat(zdroj):
         raise VerzeZaznamuChyba(CHYBA_PRESUN_STAV)
     if int(zdroj.accident_id) == int(cilovy_accident_id):
         raise VerzeZaznamuChyba(CHYBA_PRESUN_CIL)
     cil = session.get(Accident, int(cilovy_accident_id))
-    if cil is None:
+    if cil is None or not _cil_je_zpusobily(session, zdroj, cil):
+        if (
+            cil is not None
+            and zdroj.stav == STAV_NEODESLANA
+            and _ma_neodeslanou_aktualizaci(session, int(cilovy_accident_id))
+            and je_novy_rezim_druhu_urazu(
+                accident_event_date(SimpleNamespace(accident_date=cil.accident_date))
+            )
+            and _prvotni_zaznam_odeslan(session, int(cilovy_accident_id))
+        ):
+            raise VerzeZaznamuChyba(CHYBA_PRESUN_OTEVRENA)
         raise VerzeZaznamuChyba(CHYBA_PRESUN_CIL)
-    vznik = accident_event_date(SimpleNamespace(accident_date=cil.accident_date))
-    if not je_novy_rezim_druhu_urazu(vznik) or not _prvotni_zaznam_odeslan(
-        session,
-        int(cilovy_accident_id),
-    ):
-        raise VerzeZaznamuChyba(CHYBA_PRESUN_CIL)
-    if zdroj.stav == STAV_NEODESLANA and _ma_neodeslanou_aktualizaci(
-        session,
-        int(cilovy_accident_id),
-    ):
-        raise VerzeZaznamuChyba(CHYBA_PRESUN_OTEVRENA)
     klice = [
         row.klic_zmeny
         for row in _duvody_verze(session, int(zdroj.id))
@@ -1004,6 +1069,8 @@ def _verze_z(row: AccidentRecordVersion) -> VerzeZaznamu:
         duvod_zruseni=row.duvod_zruseni or "",
         datum_presunu=row.datum_presunu,
         cas_presunu=row.cas_presunu or "",
+        cilovy_accident_id=row.cilovy_accident_id,
+        cilove_poradi=row.cilove_poradi,
     )
 
 
