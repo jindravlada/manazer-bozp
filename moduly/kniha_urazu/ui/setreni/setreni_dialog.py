@@ -3874,7 +3874,7 @@ class SetreniDialog(QDialog):
             )
             self.zakonna_together_checkbox.setVisible(aktualizace_visible)
             widgety.append(self.zakonna_together_checkbox)
-            for row in zakonna:
+            for row in self._radky_zakonne_pojistovny_k_editaci(zakonna):
                 mode = (
                     "nahlášení"
                     if row.get("key") == OBLIGATION_ZAKONNA_POJISTOVNA_HLASENI
@@ -4918,14 +4918,15 @@ class SetreniDialog(QDialog):
         form = QFormLayout(group)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         form.addRow("Stav:", self._stav_povinnosti_verze(povinnost, neutralni=neutralni_stav))
-        lhuta = self._new_date_edit()
-        lhuta.setObjectName("RecordUpdateDeadline")
-        if povinnost.lhuta:
-            self._set_date_widget(lhuta, povinnost.lhuta)
-        lhuta.line_edit.setReadOnly(True)
-        lhuta.calendar_button.setVisible(False)
-        lhuta.clear_button.setVisible(False)
-        form.addRow("Lhůta do:", lhuta)
+        if getattr(povinnost, "klic", "") != OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU:
+            lhuta = self._new_date_edit()
+            lhuta.setObjectName("RecordUpdateDeadline")
+            if povinnost.lhuta:
+                self._set_date_widget(lhuta, povinnost.lhuta)
+            lhuta.line_edit.setReadOnly(True)
+            lhuta.calendar_button.setVisible(False)
+            lhuta.clear_button.setVisible(False)
+            form.addRow("Lhůta do:", lhuta)
         prijemci = [
             prijemce
             for prijemce in getattr(povinnost, "prijemci", ())
@@ -5030,6 +5031,8 @@ class SetreniDialog(QDialog):
         upresneni.setObjectName("RecordUpdateFulfillmentDetail")
         if klic == OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL and not prijemce:
             upresneni.setPlaceholderText("číslo podání nebo poznámka k aktualizaci")
+        elif klic == OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU and not prijemce:
+            upresneni.setPlaceholderText("poznámka k doplnění ZoÚ")
         else:
             upresneni.setPlaceholderText("Upřesnit způsob odeslání / předání")
         formular = {
@@ -5120,6 +5123,19 @@ class SetreniDialog(QDialog):
         if neutralni:
             label.setStyleSheet(STYL_STAVU["neutral"])
         return label
+
+    def _json_doplneni_zou_se_nabizi(self) -> bool:
+        """Produkce eviduje doplnění v JSON. Nové rozhraní ho má v bloku aktualizace."""
+        return not bool(getattr(self, "_nahled_rozlozeni", False))
+
+    def _radky_zakonne_pojistovny_k_editaci(self, rows):
+        if self._json_doplneni_zou_se_nabizi():
+            return rows
+        return [
+            row
+            for row in rows
+            if row.get("key") != OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU
+        ]
 
     def _viditelne_admin_radky(self, rows):
         return [row for row in rows if self._admin_row_relevant(row)]

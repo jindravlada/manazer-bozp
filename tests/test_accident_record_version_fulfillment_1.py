@@ -55,8 +55,9 @@ with patch.object(Path, "home", return_value=_TMP):
         OBLIGATION_AKTUALIZACE_POLICIE,
         OBLIGATION_AKTUALIZACE_ZAMESTNANEC,
         OBLIGATION_AKTUALIZACE_ZP,
-        OBLIGATION_OIP_OBU_ZASLANI,
-    )
+    OBLIGATION_OIP_OBU_ZASLANI,
+    OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU,
+)
     from moduly.kniha_urazu.sluzby.investigation_service import investigation_service
     from moduly.kniha_urazu.ui.setreni.setreni_dialog import SetreniDialog
     from moduly.kniha_urazu.zobrazeni_aktualizaci_zaznamu import vytvor_nahled
@@ -110,10 +111,26 @@ class RecordVersionFulfillmentTests(unittest.TestCase):
             self.assertEqual(portal_radek.lhuta, "2026-03-03")
             self.assertEqual(self._povinnost(okno, KLIC_PODPIS).lhuta, "2026-03-06")
             self.assertEqual(self._povinnost(okno, OBLIGATION_AKTUALIZACE_ZP).lhuta, "")
+            pojistovna = self._skupina(okno, OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU)
+            self.assertEqual(pojistovna.findChildren(NullableDateEdit, "RecordUpdateDeadline"), [])
+            self.assertEqual(
+                pojistovna.findChildren(QLineEdit, "RecordUpdateFulfillmentDetail")[0].placeholderText(),
+                "poznámka k doplnění ZoÚ",
+            )
+            self.assertTrue(self._datum(pojistovna).isEnabled())
+            self.assertEqual(self._povinnost(okno, OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU).lhuta, "")
             self.assertEqual(self._stav(okno), STAV_ODESLANA)
             blok = self._blok(okno, "Aktualizace č. 1")
             self.assertEqual(blok.odznak.text(), "Odesláno")
-            self.assertIn("1/6", blok.text_zahlavi())
+            self.assertIn("1/7", blok.text_zahlavi())
+            self.assertEqual(self._json_doplneni(okno), [])
+            self.assertTrue(
+                any(
+                    "nahlášení pojistné události" in skupina.title()
+                    for skupina in okno.findChildren(QGroupBox, "ReportingObligation")
+                )
+            )
+            self.assertFalse(okno.zakonna_together_checkbox.isHidden())
 
             podpis = self._skupina(okno, KLIC_PODPIS)
             self._datum(podpis).set_date_value(date(2026, 3, 6))
@@ -127,8 +144,12 @@ class RecordVersionFulfillmentTests(unittest.TestCase):
             ):
                 self.assertEqual(self._povinnost(okno, klic).lhuta, "2026-03-10")
             self.assertEqual(self._povinnost(okno, OBLIGATION_AKTUALIZACE_OO).lhuta, "2026-03-10")
+            self.assertEqual(
+                self._povinnost(okno, OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU).lhuta,
+                "",
+            )
             self.assertEqual(self._stav(okno), STAV_ODESLANA)
-            self.assertIn("2/6", self._blok(okno, "Aktualizace č. 1").text_zahlavi())
+            self.assertIn("2/7", self._blok(okno, "Aktualizace č. 1").text_zahlavi())
 
             oo = self._skupina(okno, OBLIGATION_AKTUALIZACE_OO)
             odbory = self._prijemce(oo, PRIJEMCE_ODBOROVA_ORGANIZACE)
@@ -154,14 +175,19 @@ class RecordVersionFulfillmentTests(unittest.TestCase):
                 OBLIGATION_AKTUALIZACE_ZP,
                 OBLIGATION_AKTUALIZACE_ZAMESTNANEC,
                 OBLIGATION_AKTUALIZACE_POLICIE,
+                OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU,
             ):
                 self._datum(self._skupina(okno, klic)).set_date_value(date(2026, 3, 12))
             self.assertTrue(okno._persist())
             self.assertTrue(self._povinnost(okno, OBLIGATION_AKTUALIZACE_OO).splneno)
             self.assertFalse(self._povinnost(okno, OBLIGATION_AKTUALIZACE_OO).castecne_splneno)
+            self.assertEqual(
+                self._povinnost(okno, OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU).lhuta,
+                "",
+            )
             self.assertEqual(self._stav(okno), STAV_SPLNENA)
             self.assertEqual(self._blok(okno, "Aktualizace č. 1").odznak.text(), "Splněno")
-            self.assertIn("6/6", self._blok(okno, "Aktualizace č. 1").text_zahlavi())
+            self.assertIn("7/7", self._blok(okno, "Aktualizace č. 1").text_zahlavi())
 
             policie = self._skupina(okno, OBLIGATION_AKTUALIZACE_POLICIE)
             self._datum(policie).clear_date()
@@ -169,7 +195,7 @@ class RecordVersionFulfillmentTests(unittest.TestCase):
             self.assertEqual(self._povinnost(okno, OBLIGATION_AKTUALIZACE_POLICIE).datum, "")
             self.assertEqual(self._povinnost(okno, OBLIGATION_AKTUALIZACE_POLICIE).lhuta, "2026-03-10")
             self.assertEqual(self._stav(okno), STAV_ODESLANA)
-            self.assertIn("5/6", self._blok(okno, "Aktualizace č. 1").text_zahlavi())
+            self.assertIn("6/7", self._blok(okno, "Aktualizace č. 1").text_zahlavi())
 
             prvni_id = self._aktualizace(okno)[0].id
             okno._zobraz_navrh_aktualizace()
@@ -248,6 +274,8 @@ class RecordVersionFulfillmentTests(unittest.TestCase):
 
             produkce = SetreniDialog(accident=okno.accident)
             self.assertEqual(produkce.findChildren(QGroupBox, "RecordUpdateObligation"), [])
+            self.assertEqual(len(self._json_doplneni(produkce)), 1)
+            self.assertFalse(produkce.zakonna_together_checkbox.isHidden())
             produkce.close()
 
     def test_dialog_zobrazi_rozpor_dat_a_neulozi_je(self) -> None:
@@ -349,6 +377,14 @@ class RecordVersionFulfillmentTests(unittest.TestCase):
         okno._navrh_datum.set_date_value(date(2026, 3, 2))
         okno._potvrdit_navrh()
         self.assertTrue(okno._persist())
+
+    def _json_doplneni(self, okno) -> list[QGroupBox]:
+        return [
+            skupina
+            for skupina in okno.findChildren(QGroupBox, "ReportingObligation")
+            if skupina.title()
+            == "Zákonná pojišťovna – doplnění aktualizovaného záznamu o pracovním úrazu"
+        ]
 
     def _skupina(self, okno, klic: str) -> QGroupBox:
         return next(

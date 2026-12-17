@@ -105,6 +105,10 @@ class AccidentRecordObligationDeadlineTestCase(unittest.TestCase):
         self.service.zaznamenat_splneni(podpis.id, datum="2026-03-06", zpusob="osobně")
         for klic in ("aktualizace_zp", "aktualizace_zamestnanec", "aktualizace_oo"):
             self.assertEqual(self._povinnost(verze.id, klic).lhuta, "2026-03-10")
+        self.assertEqual(
+            self._povinnost(verze.id, "zakonna_pojistovna_aktualizace_zou").lhuta,
+            "",
+        )
         oo = self._povinnost(verze.id, "aktualizace_oo")
         self.assertEqual(len(oo.prijemci), 1)
         self.service.zaznamenat_predani(

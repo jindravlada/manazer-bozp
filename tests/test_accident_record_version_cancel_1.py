@@ -101,6 +101,14 @@ class AccidentRecordVersionCancelTestCase(unittest.TestCase):
             zjisteni,
         )
         self.assertEqual(self._povinnosti(verze.id), pred_povinnosti)
+        pojistovna = [
+            row
+            for row in self._povinnosti(verze.id)
+            if row[0] == "zakonna_pojistovna_aktualizace_zou"
+        ]
+        self.assertEqual(len(pojistovna), 1)
+        self.assertEqual(pojistovna[0][1], 1)
+        self.assertEqual(pojistovna[0][4], "")
         self.assertEqual(self._prijemci(verze.id), pred_prijemci)
         self.assertEqual(self._duvody(verze.id), pred_duvody)
         self.assertEqual(self._json(accident_id), json_pred)

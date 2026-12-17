@@ -76,8 +76,10 @@ from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
     OBLIGATION_LABELS,
     OBLIGATION_OIP_OBU_ZASLANI,
     OBLIGATION_VYHOTOVENI_ZASLANI_ZAZNAMU,
+    OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU,
     RECORD_DUTY_GENERATION_COMBINED,
     SECTION_AKTUALIZACE_PO_DPN,
+    SECTION_ZAKONNA_POJISTOVNA,
     accident_event_date,
     collect_obligation_rows_from_saved_data,
     employer_bozp_representative_active,
@@ -752,7 +754,11 @@ class AccidentRecordVersionService:
             version_id=version_id,
             klic=klic,
             nazev=_NAZVY_POVINNOSTI[klic],
-            sekce=SECTION_AKTUALIZACE_PO_DPN,
+            sekce=(
+                SECTION_ZAKONNA_POJISTOVNA
+                if klic == OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU
+                else SECTION_AKTUALIZACE_PO_DPN
+            ),
             predano=False,
             kompletni=False,
             lhuta="",
@@ -1232,6 +1238,7 @@ _KLICE_AKTUALIZACE = (
     KLIC_AKTUALIZACE_RODINA,
     OBLIGATION_AKTUALIZACE_OO,
     OBLIGATION_AKTUALIZACE_POLICIE,
+    OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU,
 )
 _KLICE_PREDANI = (
     OBLIGATION_AKTUALIZACE_ZP,
@@ -1252,6 +1259,9 @@ _NAZVY_POVINNOSTI = {
     KLIC_AKTUALIZACE_RODINA: NAZEV_AKTUALIZACE_RODINA,
     OBLIGATION_AKTUALIZACE_OO: OBLIGATION_LABELS[OBLIGATION_AKTUALIZACE_OO],
     OBLIGATION_AKTUALIZACE_POLICIE: OBLIGATION_LABELS[OBLIGATION_AKTUALIZACE_POLICIE],
+    OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU: OBLIGATION_LABELS[
+        OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU
+    ],
 }
 
 
@@ -1272,6 +1282,7 @@ def relevantni_klice_aktualizace(accident) -> list[str]:
         klice.append(OBLIGATION_AKTUALIZACE_OO)
     if requires_police_obligation(accident):
         klice.append(OBLIGATION_AKTUALIZACE_POLICIE)
+    klice.append(OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU)
     return klice
 
 
@@ -1631,6 +1642,16 @@ def _overit_chronologii_plneni(session: Session, verze: AccidentRecordVersion) -
                 _overit_ze_neni_v_budoucnosti(_den_splneni(prijemce.datum), dnes)
             continue
         _overit_ze_neni_v_budoucnosti(_den_splneni(row.datum), dnes)
+    pojistovna = next(
+        (
+            item
+            for item in rows
+            if item.klic == OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU
+        ),
+        None,
+    )
+    if pojistovna is not None:
+        _overit_ze_neni_v_budoucnosti(_den_splneni(pojistovna.datum), dnes)
 
 
 def _overit_predani(den: date | None, podpis: date | None, komu: str) -> None:
@@ -1691,6 +1712,9 @@ def _zapsat_predani(
 
 
 def _doplnit_udaje(row, **fields) -> None:
+    if getattr(row, "klic", "") == OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU:
+        fields = {name: value for name, value in fields.items() if name != "lhuta"}
+        row.lhuta = ""
     for name, value in fields.items():
         if isinstance(value, _Nezadano):
             continue

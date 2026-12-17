@@ -105,6 +105,12 @@ class AccidentRecordMoveTest(unittest.TestCase):
             (row[0], vysledek.cil.id, *row[2:]) for row in povinnosti
         ])
         self.assertEqual(self._povinnosti(verze_id), [])
+        pojistovna = [
+            row for row in self._povinnosti(vysledek.cil.id)
+            if row[2] == "zakonna_pojistovna_aktualizace_zou"
+        ]
+        self.assertEqual(len(pojistovna), 1)
+        self.assertEqual(pojistovna[0][6], "")
         self.assertEqual(self._prijemci(vysledek.cil.id), prijemci)
         self.assertEqual(self._snimek(verze_id)[3:], (
             None,

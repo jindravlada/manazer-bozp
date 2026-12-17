@@ -37,9 +37,14 @@ from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
     OBLIGATION_AKTUALIZACE_ZP,
     OBLIGATION_OIP_OBU_ZASLANI,
     OBLIGATION_VYHOTOVENI_ZASLANI_ZAZNAMU,
+    OBLIGATION_LABELS,
     OBLIGATION_VYHOTOVENI_ZAZNAMU,
+    OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU,
+    OBLIGATION_ZAKONNA_POJISTOVNA_HLASENI,
     RECORD_DUTY_GENERATION_COMBINED,
     RECORD_DUTY_GENERATION_KEY,
+    SECTION_ZAKONNA_POJISTOVNA,
+    SITUACE_CIZI_ZAMESTNANEC_NA_NASEM,
 )
 
 _DRUH_NAD_3 = "pracovní úraz s pracovní neschopností delší než 3 kalendářní dny"
@@ -109,6 +114,11 @@ class AccidentRecordVersionMigrationTestCase(unittest.TestCase):
         self.assertEqual(portal["predano"], 0)
         self.assertIn(_KLIC_PODPISU, self._klice(accident_id))
         self.assertNotIn(OBLIGATION_AKTUALIZACE_POLICIE, self._klice(accident_id))
+        pojistovna = self._povinnost(accident_id, OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU)
+        self.assertEqual(pojistovna["lhuta"], "")
+        self.assertEqual(pojistovna["datum"], "")
+        self.assertEqual(pojistovna["predano"], 0)
+        self.assertNotIn(OBLIGATION_ZAKONNA_POJISTOVNA_HLASENI, self._klice(accident_id))
         self.assertEqual(self._duvody(accident_id), 0)
 
     def test_ukonceni_dpn_pred_odeslanim_nevytvori_prazdnou_aktualizaci(self) -> None:
@@ -508,6 +518,158 @@ class AccidentRecordVersionMigrationTestCase(unittest.TestCase):
         migrovat_historii_verzi_zaznamu()
         self.assertEqual(len(self._verze(accident_id)), 2)
 
+    def test_historicke_doplneni_pojistovny_se_prenese_a_json_zustane(self) -> None:
+        accident_id = self._accident(
+            number="11/2026",
+            dpn_do=date(2026, 3, 20),
+            send_date="2026-03-01",
+            rows=[
+                self._row(
+                    OBLIGATION_ZAKONNA_POJISTOVNA_HLASENI,
+                    datum="2026-03-05",
+                    zpusob="Datová schránka",
+                    upresneni="PU 77",
+                    predano=True,
+                ),
+                self._row(
+                    OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU,
+                    datum="2026-03-18",
+                    cas="11:20",
+                    zpusob="Listinná podoba",
+                    upresneni="předáno na pobočce",
+                    lhuta="2026-04-01",
+                    predano=True,
+                ),
+                self._row(
+                    OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU,
+                    datum="2026-09-09",
+                    predano=True,
+                ),
+            ],
+        )
+        original = self._json(accident_id)
+        result = migrovat_historii_verzi_zaznamu()
+        duty = self._povinnost(accident_id, OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU)
+        self.assertEqual(duty["datum"], "2026-03-18")
+        self.assertEqual(duty["cas"], "11:20")
+        self.assertEqual(duty["zpusob"], "Listinná podoba")
+        self.assertEqual(duty["upresneni"], "předáno na pobočce")
+        self.assertEqual(duty["lhuta"], "")
+        self.assertEqual(duty["predano"], 1)
+        self.assertEqual(
+            self._povinnost_meta(accident_id, OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU),
+            (
+                OBLIGATION_LABELS[OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU],
+                SECTION_ZAKONNA_POJISTOVNA,
+                1,
+            ),
+        )
+        self.assertEqual(
+            self._pocet_klice(accident_id, OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU),
+            1,
+        )
+        self.assertNotIn(OBLIGATION_ZAKONNA_POJISTOVNA_HLASENI, self._klice(accident_id))
+        self.assertEqual(self._json(accident_id), original)
+        self.assertIn(
+            (accident_id, OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU, KOD_DALSI_VYSKYT),
+            [(item.accident_id, item.klic, item.kod) for item in result.ignorovane],
+        )
+
+    def test_nesplnene_doplneni_brani_stavu_splnena(self) -> None:
+        accident_id = self._accident(
+            number="12/2026",
+            dpn_do=date(2026, 4, 10),
+            send_date="2026-04-01",
+            rows=[
+                row
+                for row in self._done_updates()
+                if row["key"] != OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU
+            ],
+            signed=True,
+            signed_date="2026-04-03",
+        )
+        migrovat_historii_verzi_zaznamu()
+        self.assertEqual(self._verze(accident_id)[1][1], "odeslana")
+        duty = self._povinnost(accident_id, OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU)
+        self.assertEqual(duty["datum"], "")
+        self.assertEqual(duty["lhuta"], "")
+        self.assertEqual(duty["predano"], 0)
+
+    def test_samotne_doplneni_pojistovny_nezalozi_aktualizaci(self) -> None:
+        accident_id = self._accident(
+            number="13/2026",
+            dpn_do=date(2026, 3, 10),
+            rows=[
+                self._row(
+                    OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU,
+                    datum="2026-03-12",
+                    predano=True,
+                )
+            ],
+        )
+        original = self._json(accident_id)
+        migrovat_historii_verzi_zaznamu()
+        self.assertEqual(self._verze(accident_id), [])
+        self.assertEqual(self._json(accident_id), original)
+
+    def test_cizi_zamestnanec_si_ponecha_doplneni_bez_vlivu_na_splneni(self) -> None:
+        accident_id = self._accident(
+            number="14/2026",
+            dpn_do=date(2026, 3, 20),
+            rows=[
+                self._row(OBLIGATION_AKTUALIZACE_ZP, datum="2026-03-12", predano=True),
+                self._row(
+                    OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU,
+                    datum="2026-03-15",
+                    zpusob="E-mail",
+                    predano=True,
+                ),
+            ],
+            cizi=True,
+        )
+        original = self._json(accident_id)
+        migrovat_historii_verzi_zaznamu()
+        duty = self._povinnost(accident_id, OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU)
+        self.assertEqual(duty["datum"], "2026-03-15")
+        self.assertEqual(duty["zpusob"], "E-mail")
+        self.assertEqual(duty["lhuta"], "")
+        self.assertEqual(
+            self._povinnost_meta(accident_id, OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU)[2],
+            0,
+        )
+        self.assertNotIn(OBLIGATION_ZAKONNA_POJISTOVNA_HLASENI, self._klice(accident_id))
+        self.assertEqual(self._json(accident_id), original)
+
+    def test_existujici_verze_neprevezme_doplneni_pojistovny(self) -> None:
+        accident_id = self._accident(
+            number="15/2026",
+            dpn_do=date(2026, 3, 20),
+            send_date="2026-03-01",
+            rows=[
+                self._row(
+                    OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU,
+                    datum="2026-03-18",
+                    predano=True,
+                )
+            ],
+        )
+        original = self._json(accident_id)
+        connection = sqlite3.connect(str(self.database))
+        try:
+            connection.execute(
+                "INSERT INTO accident_record_versions(accident_id, poradi, druh) "
+                "VALUES (?, 0, 'prvotni')",
+                (accident_id,),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        with self.assertRaises(MigraceVerziChyba):
+            migrovat_historii_verzi_zaznamu()
+        self.assertEqual(len(self._verze(accident_id)), 1)
+        self.assertEqual(self._json(accident_id), original)
+        self.assertFalse(self._priznak())
+
     def _accident(
         self,
         *,
@@ -521,6 +683,7 @@ class AccidentRecordVersionMigrationTestCase(unittest.TestCase):
         signed: bool = False,
         signed_date: str = "",
         closed: bool = False,
+        cizi: bool = False,
         extra: dict | None = None,
     ) -> int:
         from moduly.kniha_urazu.modely.accident import Accident
@@ -549,6 +712,9 @@ class AccidentRecordVersionMigrationTestCase(unittest.TestCase):
                 dpn_od=date(2026, 3, 2) if accident_date else None,
                 dpn_do=dpn_do,
                 druh_urazu=_DRUH_NAD_3,
+                dalsi_zamestnavatel_typ=(
+                    SITUACE_CIZI_ZAMESTNANEC_NA_NASEM if cizi else ""
+                ),
                 closed=closed,
             )
             session.add(accident)
@@ -590,6 +756,13 @@ class AccidentRecordVersionMigrationTestCase(unittest.TestCase):
                 predano=True,
             ),
             self._row("aktualizace_oo", datum="2026-04-04", predano=True),
+            self._row(
+                OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU,
+                datum="2026-04-04",
+                predano=True,
+                nazev=OBLIGATION_LABELS[OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU],
+                section=SECTION_ZAKONNA_POJISTOVNA,
+            ),
         ]
 
     def _insert_period(self, accident_id: int) -> None:
@@ -658,6 +831,42 @@ class AccidentRecordVersionMigrationTestCase(unittest.TestCase):
             "zpusob": row[5],
             "upresneni": row[6],
         }
+
+    def _povinnost_meta(self, accident_id: int, key: str) -> tuple:
+        connection = sqlite3.connect(str(self.database))
+        try:
+            row = connection.execute(
+                """
+                SELECT nazev, sekce, ovlivnuje_splneni
+                FROM accident_record_obligations
+                WHERE klic = ?
+                  AND version_id IN (
+                      SELECT id FROM accident_record_versions
+                      WHERE accident_id = ? AND poradi = 1
+                  )
+                """,
+                (key, accident_id),
+            ).fetchone()
+        finally:
+            connection.close()
+        self.assertIsNotNone(row)
+        return (row[0], row[1], row[2])
+
+    def _pocet_klice(self, accident_id: int, key: str) -> int:
+        connection = sqlite3.connect(str(self.database))
+        try:
+            return connection.execute(
+                """
+                SELECT COUNT(*) FROM accident_record_obligations
+                WHERE klic = ?
+                  AND version_id IN (
+                      SELECT id FROM accident_record_versions WHERE accident_id = ?
+                  )
+                """,
+                (key, accident_id),
+            ).fetchone()[0]
+        finally:
+            connection.close()
 
     def _klice(self, accident_id: int) -> set[str]:
         connection = sqlite3.connect(str(self.database))

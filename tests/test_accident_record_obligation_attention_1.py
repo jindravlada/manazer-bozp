@@ -163,6 +163,7 @@ class AccidentRecordObligationAttentionTest(unittest.TestCase):
         self.assertNotIn("podepsany_aktualizovany_zaznam", klice)
         self.assertNotIn(OBLIGATION_AKTUALIZACE_ZAMESTNANEC, klice)
         self.assertNotIn("aktualizace_rodina", klice)
+        self.assertNotIn("zakonna_pojistovna_aktualizace_zou", klice)
         self.assertIn(OBLIGATION_AKTUALIZACE_ZP, klice)
         zp = next(
             item

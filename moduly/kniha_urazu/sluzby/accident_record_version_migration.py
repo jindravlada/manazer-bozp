@@ -3,6 +3,7 @@
 Start aplikace tuto funkci nevolá. JSON šetření zůstává aktivním zdrojem,
 dokud přechod neschválí pozdější etapa. Převod zapíše nejvýš jednu aktualizaci
 na úraz vzniklý od 1. 1. 2026 a referenční prvotní záznam bez jeho povinností.
+Doplnění zákonné pojišťovně se přenese jen na tuto jednu aktualizaci.
 """
 
 from __future__ import annotations
@@ -33,10 +34,12 @@ from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
     OBLIGATION_LABELS,
     OBLIGATION_OIP_OBU_ZASLANI,
     OBLIGATION_VYHOTOVENI_ZASLANI_ZAZNAMU,
+    OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU,
     POST_DPN_OBLIGATION_KEYS,
     POST_DPN_SOURCE_OBLIGATION,
     RECORD_DUTY_GENERATION_COMBINED,
     SECTION_AKTUALIZACE_PO_DPN,
+    SECTION_ZAKONNA_POJISTOVNA,
     accident_event_date,
     dpn_record_update_from_saved_data,
     employer_union_organization_active,
@@ -202,12 +205,12 @@ def _sestavit(session: Session) -> tuple[_Plan, _Snimek]:
         if not je_novy_rezim_druhu_urazu(accident_event_date(accident)):
             continue
         saved = _json_urazu(session, int(accident.id))
-        radky, poznamky = _radky_aktualizaci(int(accident.id), saved)
+        radky, pojistovna, poznamky = _radky_aktualizaci(int(accident.id), saved)
         ignorovane.extend(poznamky)
         rozhodnuti = _rozhodnout(accident, saved, radky, odbory)
         if rozhodnuti is None:
             continue
-        urazy.append(rozhodnuti)
+        urazy.append(_doplnit_zakonnou_pojistovnu(accident, rozhodnuti, pojistovna))
     return (
         _Plan(urazy=tuple(urazy), ignorovane=tuple(ignorovane)),
         snimek,
@@ -274,11 +277,20 @@ def _prvni_radek(saved: dict, key: str) -> dict:
 def _radky_aktualizaci(
     accident_id: int,
     saved: dict,
-) -> tuple[dict[str, dict], list[IgnorovanyRadek]]:
+) -> tuple[dict[str, dict], dict, list[IgnorovanyRadek]]:
     vybrane: dict[str, dict] = {}
+    pojistovna: dict = {}
     ignorovane: list[IgnorovanyRadek] = []
     for seznam, row in _prochazet_radky(saved):
         key = obligation_key_from_row(row)
+        if key == OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU:
+            if pojistovna:
+                ignorovane.append(
+                    IgnorovanyRadek(accident_id, seznam, key, KOD_DALSI_VYSKYT)
+                )
+                continue
+            pojistovna = row
+            continue
         if key in POST_DPN_OBLIGATION_KEYS:
             if key in vybrane:
                 ignorovane.append(
@@ -292,7 +304,7 @@ def _radky_aktualizaci(
             ignorovane.append(
                 IgnorovanyRadek(accident_id, seznam, key, kod)
             )
-    return vybrane, ignorovane
+    return vybrane, pojistovna, ignorovane
 
 
 def _kod_ignorovaneho_radku(row: dict, key: str) -> str:
@@ -317,6 +329,53 @@ def _prochazet_radky(saved: dict):
         for row in rows:
             if isinstance(row, dict):
                 yield seznam, row
+
+
+def _doplnit_zakonnou_pojistovnu(accident, uraz: _Uraz, row: dict) -> _Uraz:
+    """Doplnění ZoÚ patří k jediné zakládané aktualizaci. Samo aktualizaci nezaloží."""
+    povinnost = _povinnost_zakonne_pojistovny(accident, row)
+    if povinnost is None:
+        return uraz
+    return _Uraz(
+        accident_id=uraz.accident_id,
+        stav=_stav([*uraz.povinnosti, povinnost]),
+        povinnosti=(*uraz.povinnosti, povinnost),
+    )
+
+
+def _povinnost_zakonne_pojistovny(accident, row: dict) -> _Povinnost | None:
+    relevantni = not is_cizi_zamestnanec_na_nasem_pracovisti(accident)
+    vecny = post_dpn_row_is_historical_record(row)
+    if not vecny and not relevantni:
+        return None
+    nazev = OBLIGATION_LABELS[OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU]
+    if vecny:
+        return _Povinnost(
+            klic=OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU,
+            nazev=nazev,
+            sekce=SECTION_ZAKONNA_POJISTOVNA,
+            predano=_bit(row.get("predano")),
+            kompletni=_bit(row.get("kompletni")),
+            lhuta="",
+            datum=_text(row.get("datum")),
+            cas=_text(row.get("cas")),
+            zpusob=_text(row.get("zpusob")),
+            upresneni=_text(row.get("upresneni")),
+            ovlivnuje_splneni=relevantni,
+        )
+    return _Povinnost(
+        klic=OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU,
+        nazev=nazev,
+        sekce=SECTION_ZAKONNA_POJISTOVNA,
+        predano=0,
+        kompletni=0,
+        lhuta="",
+        datum="",
+        cas="",
+        zpusob="",
+        upresneni="",
+        ovlivnuje_splneni=True,
+    )
 
 
 def _povinnosti(accident, saved: dict, radky: dict[str, dict], odbory: bool) -> list[_Povinnost]:

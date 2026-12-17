@@ -927,9 +927,8 @@ def _load_accident_investigation_saved_data(accident_id: int) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-# Krátké názvy povinností aktualizace. Zákonná pojišťovna
-# (zakonna_pojistovna_aktualizace_zou) je otevřený bod před F.10:
-# v evidenci aktualizací ani v tomto zdroji zatím není.
+# Krátké názvy povinností aktualizace se stanovenou lhůtou.
+# Doplnění zákonné pojišťovně lhůtu nemá, proto z tohoto zdroje nevzniká.
 _KRATKE_NAZVY_POVINNOSTI_AKTUALIZACE = {
     "aktualizace_oip_obu_portal": "Zaslat aktualizaci záznamu přes Portál SÚIP",
     "podepsany_aktualizovany_zaznam": "Zajistit podpisy aktualizovaného záznamu",
@@ -998,7 +997,8 @@ def accident_record_obligation_attention_items() -> list[AttentionItem]:
     """Upozornění na nesplněné povinnosti aktualizací se stanovenou lhůtou.
 
     Čte uloženou evidenci a nezakládá úkoly. Do ``get_attention_items`` se
-    zatím nezařazuje. Zákonná pojišťovna zůstává otevřeným bodem před F.10.
+    zatím nezařazuje. Povinnost bez uložené lhůty, včetně doplnění zákonné
+    pojišťovně, se přeskakuje.
     """
     from moduly.kniha_urazu.modely.accident_record_version import DRUH_AKTUALIZACE
     from moduly.kniha_urazu.sluzby.accident_record_version_service import (

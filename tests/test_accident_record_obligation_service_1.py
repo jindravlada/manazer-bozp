@@ -16,6 +16,7 @@ from moduly.kniha_urazu.sluzby.accident_record_version_migration import (
     migrovat_historii_verzi_zaznamu,
 )
 from moduly.kniha_urazu.sluzby.accident_record_version_service import (
+    CHYBA_DATUM_BUDOUCNOST,
     CHYBA_SPOLECNA_POVINNOST,
     VerzeZaznamuChyba,
     accident_record_version_service,
@@ -85,9 +86,20 @@ class AccidentRecordObligationServiceTestCase(unittest.TestCase):
                 "aktualizace_zamestnanec",
                 "aktualizace_zp",
                 "podepsany_aktualizovany_zaznam",
+                "zakonna_pojistovna_aktualizace_zou",
             ],
         )
         portal = self.service.nacti_povinnosti(vysledek.verze.id)
+        pojistovna = next(
+            item for item in portal if item.klic == "zakonna_pojistovna_aktualizace_zou"
+        )
+        self.assertEqual(pojistovna.lhuta, "")
+        self.assertEqual(pojistovna.prijemci, ())
+        self.assertEqual(
+            pojistovna.nazev,
+            "Zákonná pojišťovna – doplnění aktualizovaného záznamu o pracovním úrazu",
+        )
+        self.assertNotIn("zakonna_pojistovna_hlaseni", klice)
         self.assertTrue(all(item.ovlivnuje_splneni for item in portal))
         self.assertTrue(all(item.zpusob == "" and not item.splneno for item in portal))
         oo = next(item for item in portal if item.klic == "aktualizace_oo")
@@ -98,6 +110,44 @@ class AccidentRecordObligationServiceTestCase(unittest.TestCase):
         vysledek = self._zmena(accident_id, "zmena-1")
         self.assertIn("aktualizace_zp", self._klice(vysledek.verze.id))
         self.assertIn("aktualizace_oip_obu_portal", self._klice(vysledek.verze.id))
+        self.assertIn("zakonna_pojistovna_aktualizace_zou", self._klice(vysledek.verze.id))
+
+    def test_doplneni_pojistovne_rozhoduje_o_splneni_bez_lhuty(self) -> None:
+        accident_id = self._accident(dpn_do=None)
+        verze_id = self._zmena(accident_id, "zmena-1").verze.id
+        pojistovna = self._povinnost(verze_id, "zakonna_pojistovna_aktualizace_zou")
+        self.service.zaznamenat_splneni(
+            pojistovna.id,
+            lhuta="2026-04-01",
+            datum="2026-04-02",
+            zpusob="Datová schránka",
+            upresneni="číslo 15",
+        )
+        ulozena = self._povinnost(verze_id, "zakonna_pojistovna_aktualizace_zou")
+        self.assertEqual(ulozena.lhuta, "")
+        self.assertEqual(ulozena.datum, "2026-04-02")
+        self.assertEqual(ulozena.zpusob, "Datová schránka")
+        self.assertEqual(ulozena.upresneni, "číslo 15")
+        self._dokoncit_ostatni(verze_id)
+        self.assertEqual(self._stav_verze(verze_id), "splnena")
+
+        druha = self._zmena(accident_id, "zmena-2").verze.id
+        self._dokoncit_ostatni(druha, datum="2026-04-08")
+        self.assertEqual(self._stav_verze(druha), "odeslana")
+        self.assertEqual(
+            self._povinnost(druha, "zakonna_pojistovna_aktualizace_zou").lhuta,
+            "",
+        )
+        with self.assertRaises(VerzeZaznamuChyba) as chyba:
+            self.service.zaznamenat_splneni(
+                self._povinnost(druha, "zakonna_pojistovna_aktualizace_zou").id,
+                datum="2099-01-01",
+            )
+        self.assertEqual(str(chyba.exception), CHYBA_DATUM_BUDOUCNOST)
+        self.assertEqual(
+            self._povinnost(druha, "zakonna_pojistovna_aktualizace_zou").datum,
+            "",
+        )
 
     def test_smrtelny_uraz_ma_rodinu_a_policii(self) -> None:
         accident_id = self._accident(druh="smrtelný pracovní úraz")
@@ -288,6 +338,21 @@ class AccidentRecordObligationServiceTestCase(unittest.TestCase):
         accident_id = self._accident()
         run_kniha_urazu_release_4_3_1_updates()
         self.assertEqual(self._pocet_verzi(accident_id), 0)
+
+    def _dokoncit_ostatni(self, version_id: int, datum: str = "2026-04-04") -> None:
+        for klic in (
+            "aktualizace_oip_obu_portal",
+            "podepsany_aktualizovany_zaznam",
+            "aktualizace_zp",
+            "aktualizace_zamestnanec",
+        ):
+            row = self._povinnost(version_id, klic)
+            if not row.splneno:
+                self.service.zaznamenat_splneni(row.id, datum=datum)
+        oo = self._oo(version_id)
+        for prijemce in oo.prijemci:
+            if prijemce.ovlivnuje_splneni and not prijemce.splneno:
+                self.service.zaznamenat_predani(oo.id, prijemce.prijemce, datum=datum)
 
     def _zmena(self, accident_id: int, klic: str, **kwargs):
         return self.service.zaznamenat_zmenu(

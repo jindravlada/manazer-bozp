@@ -291,6 +291,7 @@ class AccidentRecordVersionStateTestCase(unittest.TestCase):
             "podepsany_aktualizovany_zaznam",
             "aktualizace_zp",
             "aktualizace_zamestnanec",
+            "zakonna_pojistovna_aktualizace_zou",
         ):
             if klic in preskocit:
                 continue
