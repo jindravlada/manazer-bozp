@@ -1,5 +1,6 @@
 import json
 import unicodedata
+import uuid
 from datetime import datetime, timedelta, time, date
 from pathlib import Path
 
@@ -52,7 +53,9 @@ from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
     OBLIGATION_AKTUALIZACE_OO,
     OBLIGATION_AKTUALIZACE_ZAMESTNANEC,
     OBLIGATION_CSSZ_USSZ_NEMOCENSKE,
+    OBLIGATION_LABELS,
     OBLIGATION_OIP_OBU_OHLASENI,
+    OBLIGATION_OIP_OBU_ZASLANI,
     OBLIGATION_OO_OHLASENI,
     OBLIGATION_OZNAMENI_ZAMESTNAVATELI_POSTIZENEHO,
     OBLIGATION_VYHOTOVENI_ZASLANI_ZAZNAMU,
@@ -60,6 +63,7 @@ from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
     OBLIGATION_ZAKONNA_POJISTOVNA_HLASENI,
     METHOD_PORTAL_SUIP,
     POST_DPN_OBLIGATION_KEYS,
+    RECORD_DUTY_GENERATION_COMBINED,
     SECTION_AKTUALIZACE_PO_DPN,
     SECTION_NEMOCENSKE,
     SECTION_ODESLANI,
@@ -97,6 +101,26 @@ from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
     zakonna_row_ui_state,
     zakonna_together_checkbox_default,
 )
+from moduly.kniha_urazu.modely.accident_record_version import (
+    DRUH_AKTUALIZACE,
+    KLIC_AKTUALIZACE_RODINA,
+    KLIC_PODEPSANY_AKTUALIZOVANY_ZAZNAM,
+    NAZEV_AKTUALIZACE_RODINA,
+    NAZEV_PODEPSANY_AKTUALIZOVANY_ZAZNAM,
+    POZNAMKA_ZJISTENI_MAX_DELKA,
+    PRIJEMCE_ODBOROVA_ORGANIZACE,
+    PRIJEMCE_ZASTUPCE_BOZP,
+    PUVOD_RUCNI,
+    STAV_NEODESLANA,
+)
+from moduly.kniha_urazu.sluzby.accident_record_version_service import (
+    CHYBA_DATUM,
+    CHYBA_DUVOD,
+    CHYBA_POZNAMKA,
+    VerzeZaznamuChyba,
+    accident_record_version_service,
+    relevantni_klice_aktualizace,
+)
 from moduly.kniha_urazu.sluzby.investigation_service import investigation_service
 from moduly.kniha_urazu.zobrazeni_aktualizaci_zaznamu import (
     NAHLED_BEZPECNOSTNI_VETA,
@@ -109,6 +133,7 @@ from moduly.kniha_urazu.zobrazeni_aktualizaci_zaznamu import (
     RozbalovaciBlok,
     blok_je_rozbaleny,
     druh_stavu_verze,
+    format_datum,
     nastav_upozorneni_starsiho_rezimu,
     nazev_bloku,
     podrobnosti_bloku,
@@ -290,10 +315,16 @@ class SetreniDialog(QDialog):
             footer.addWidget(button)
         return footer
 
-    def _snapshot(self):
+    def _administrativni_snapshot(self):
         return json.loads(
             json.dumps(self._administrativa_save_data(), ensure_ascii=False, sort_keys=True)
         )
+
+    def _snapshot(self):
+        data = self._administrativni_snapshot()
+        if getattr(self, "_nahled_rozlozeni", False):
+            data["navrh_aktualizace"] = self._navrh_snapshot()
+        return data
 
     def _capture_baseline(self) -> None:
         self._baseline = self._snapshot()
@@ -316,13 +347,24 @@ class SetreniDialog(QDialog):
         """Zápis jen při úpravě, nebo když uložený JSON neodpovídá formuláři.
 
         Zavření bez úprav sem nevede, takže samo otevření nic nepřepisuje.
-        Stejný formulář podruhé už zápis nespouští.
+        Stejný formulář podruhé už zápis nespouští. Návrh aktualizace se do
+        JSON ohlašovacích povinností nezapisuje.
         """
         if self.accident is None:
             return False
-        if self._is_dirty():
+        current = self._administrativni_snapshot()
+        baseline = self._baseline if isinstance(self._baseline, dict) else {}
+        baseline_admin = {
+            key: value
+            for key, value in baseline.items()
+            if key != "navrh_aktualizace"
+        }
+        if baseline and current != baseline_admin:
             return True
-        return self._snapshot() != self._stored_administrativa()
+        stored = self._zajisteni_saved_data if isinstance(self._zajisteni_saved_data, dict) else {}
+        comparable = {key: stored.get(key) for key in current}
+        comparable = json.loads(json.dumps(comparable, ensure_ascii=False, sort_keys=True))
+        return current != comparable
 
     def _show_save_confirmation(self) -> None:
         box = QMessageBox(self)
@@ -363,10 +405,30 @@ class SetreniDialog(QDialog):
 
     def _persist(self) -> bool:
         """Společný zápis pro Uložit, Uložit a zavřít i Uložit v dotazu při zavření."""
-        if not self._needs_write():
+        navrhy = []
+        if getattr(self, "_nahled_rozlozeni", False):
+            if self._formular_ma_obsah():
+                QMessageBox.warning(
+                    self,
+                    "Aktualizace záznamu",
+                    "Rozpracovaný návrh potvrďte tlačítkem Přidat, "
+                    "nebo ho zrušte tlačítkem Storno.",
+                )
+                return False
+            navrhy = list(getattr(self, "_potvrzene_navrhy", []))
+        if not navrhy and not self._needs_write():
             return True
         try:
-            self._save_administrativa()
+            if self._needs_write():
+                self._save_administrativa()
+            if navrhy:
+                posledni = self._uloz_potvrzene_navrhy(navrhy)
+                self._potvrzene_navrhy.clear()
+                self._obnov_bloky_aktualizaci(rozbalit_id=posledni)
+                self._nastav_dostupnost_aktualizace()
+        except VerzeZaznamuChyba as exc:
+            QMessageBox.warning(self, "Aktualizace záznamu", str(exc))
+            return False
         except Exception as exc:
             QMessageBox.warning(
                 self,
@@ -3752,7 +3814,7 @@ class SetreniDialog(QDialog):
             layout,
             BlokVerze(
                 0,
-                "splnena" if relevantni and splnene >= relevantni else "neodeslana",
+                self._stav_prvotniho_zaznamu(prvotni_radky),
                 getattr(self.accident, "accident_date", None),
                 splnene,
                 relevantni,
@@ -3761,53 +3823,486 @@ class SetreniDialog(QDialog):
             prvotni_formulare,
         )
 
-        aktualizace = self._viditelne_admin_radky(getattr(self, "admin_dpn_rows", []))
+        self._aktualizace_obsah = QWidget()
+        self._aktualizace_layout = QVBoxLayout(self._aktualizace_obsah)
+        self._aktualizace_layout.setContentsMargins(0, 0, 0, 0)
+        self._aktualizace_layout.setSpacing(8)
+        layout.addWidget(self._aktualizace_obsah)
+        self._navrh_klic = ""
+        self._potvrzene_navrhy = []
+        self._sloz_ovladani_aktualizace(layout)
+        self._obnov_bloky_aktualizaci()
+
+    def _sloz_ovladani_aktualizace(self, layout) -> None:
+        self._tlacitko_aktualizace = QPushButton("+ Přidat aktualizaci")
+        self._tlacitko_aktualizace.setObjectName("AddRecordUpdateButton")
+        self._tlacitko_aktualizace.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
+        self._tlacitko_aktualizace.clicked.connect(self._zobraz_navrh_aktualizace)
+        radek = QHBoxLayout()
+        radek.setContentsMargins(0, 0, 0, 0)
+        radek.addWidget(self._tlacitko_aktualizace)
+        radek.addStretch(1)
+        layout.addLayout(radek)
+
+        formular = QWidget()
+        formular.setObjectName("RecordUpdateDraft")
+        obal = QVBoxLayout(formular)
+        obal.setContentsMargins(0, 0, 0, 0)
+        mrizka = QFormLayout()
+        mrizka.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self._navrh_napoveda = QLabel()
+        self._navrh_napoveda.setWordWrap(True)
+        self._navrh_napoveda.setObjectName("InfoText")
+        self._navrh_duvod = QLineEdit()
+        self._navrh_duvod.setObjectName("RecordUpdateReasonInput")
+        self._navrh_duvod.setPlaceholderText("Povinný údaj")
+        self._navrh_datum = self._new_date_edit("např. 16.03.2026")
+        self._navrh_poznamka = QLineEdit()
+        self._navrh_poznamka.setObjectName("RecordUpdateNoteInput")
+        self._navrh_poznamka.setMaxLength(POZNAMKA_ZJISTENI_MAX_DELKA)
+        self._navrh_poznamka.setPlaceholderText(
+            f"Nepovinná, nejvýše {POZNAMKA_ZJISTENI_MAX_DELKA} znaků"
+        )
+        mrizka.addRow(self._navrh_napoveda)
+        mrizka.addRow("Důvod aktualizace:", self._navrh_duvod)
+        mrizka.addRow("Datum zjištění změny:", self._navrh_datum)
+        mrizka.addRow("Poznámka ke zjištění:", self._navrh_poznamka)
+        obal.addLayout(mrizka)
+        akce = QHBoxLayout()
+        akce.setContentsMargins(0, 0, 0, 0)
+        self._tlacitko_potvrdit_navrh = QPushButton("Přidat")
+        self._tlacitko_potvrdit_navrh.setObjectName("ConfirmRecordUpdateButton")
+        self._tlacitko_storno_navrh = QPushButton("Storno")
+        self._tlacitko_storno_navrh.setObjectName("CancelRecordUpdateButton")
+        for tlacitko in (self._tlacitko_potvrdit_navrh, self._tlacitko_storno_navrh):
+            tlacitko.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self._tlacitko_potvrdit_navrh.clicked.connect(self._potvrdit_navrh)
+        self._tlacitko_storno_navrh.clicked.connect(self._storno_navrhu)
+        akce.addWidget(self._tlacitko_potvrdit_navrh)
+        akce.addWidget(self._tlacitko_storno_navrh)
+        akce.addStretch(1)
+        obal.addLayout(akce)
+        formular.setVisible(False)
+        self._navrh_formular = formular
+        layout.addWidget(formular)
+        self._nastav_dostupnost_aktualizace()
+
+    def _zobraz_navrh_aktualizace(self) -> None:
+        self._navrh_formular.setVisible(True)
+        self._navrh_duvod.setFocus()
+
+    def _nastav_dostupnost_aktualizace(self) -> None:
+        if not hasattr(self, "_tlacitko_aktualizace"):
+            return
+        dostupne = self._aktualizace_lze_evidovat()
+        self._tlacitko_aktualizace.setVisible(dostupne)
+        if not dostupne:
+            self._navrh_formular.setVisible(False)
+            return
+        if self._je_neodeslana_aktualizace():
+            self._tlacitko_aktualizace.setText("+ Přidat důvod")
+            self._navrh_napoveda.setText(
+                "Další důvod se přidá k neodeslané aktualizaci. "
+                "Datum a poznámku ke zjištění lze doplnit i bez nového důvodu."
+            )
+        else:
+            self._tlacitko_aktualizace.setText("+ Přidat aktualizaci")
+            self._navrh_napoveda.setText(
+                "Pořadí, stav a termíny se doplní při uložení dialogu."
+            )
+
+    def _je_neodeslana_aktualizace(self) -> bool:
+        if self._neodeslana_aktualizace_id() is not None:
+            return True
+        return bool(getattr(self, "_potvrzene_navrhy", []))
+
+    def _aktualizace_lze_evidovat(self) -> bool:
+        if not getattr(self, "_nahled_rozlozeni", False) or self.accident is None:
+            return False
+        return accident_record_version_service.lze_evidovat_aktualizaci(int(self.accident.id))
+
+    def _neodeslana_aktualizace_id(self) -> int | None:
+        if self.accident is None:
+            return None
+        nalezena = None
+        for verze in accident_record_version_service.nacti_verze(int(self.accident.id)):
+            if verze.druh == DRUH_AKTUALIZACE and verze.stav == STAV_NEODESLANA:
+                nalezena = verze
+        if nalezena is None:
+            return None
+        return int(nalezena.id)
+
+    def _navrh_snapshot(self) -> dict:
+        if not hasattr(self, "_navrh_duvod"):
+            return {"formular": {"duvod": "", "datum": "", "poznamka": ""}, "potvrzene": []}
+        text_data = self._navrh_datum.line_edit.text().strip()
+        hodnota = self._date_value(self._navrh_datum)
+        potvrzene = []
+        for item in getattr(self, "_potvrzene_navrhy", []):
+            datum = item.get("datum")
+            potvrzene.append(
+                {
+                    "duvod": item.get("duvod", ""),
+                    "datum": datum.isoformat() if datum else "",
+                    "poznamka": item.get("poznamka", ""),
+                    "klic": item.get("klic", ""),
+                }
+            )
+        return {
+            "formular": {
+                "duvod": self._navrh_duvod.text().strip(),
+                "datum": hodnota.isoformat() if hodnota is not None else text_data,
+                "poznamka": self._navrh_poznamka.text().strip(),
+            },
+            "potvrzene": potvrzene,
+        }
+
+    def _formular_ma_obsah(self) -> bool:
+        if not hasattr(self, "_navrh_duvod") or self._navrh_formular.isHidden():
+            return False
+        text_data = self._navrh_datum.line_edit.text().strip()
+        return bool(
+            self._navrh_duvod.text().strip()
+            or self._navrh_poznamka.text().strip()
+            or text_data
+        )
+
+    def _potvrdit_navrh(self) -> None:
+        navrh, chyba = self._priprav_navrh_aktualizace()
+        if chyba:
+            QMessageBox.warning(self, "Aktualizace záznamu", chyba)
+            return
+        if navrh is None:
+            QMessageBox.warning(self, "Aktualizace záznamu", CHYBA_DUVOD)
+            return
+        self._potvrzene_navrhy.append(navrh)
+        rozbalit = None if navrh["nova_aktualizace"] else navrh["verze_id"]
+        self._vycistit_navrh()
+        self._obnov_bloky_aktualizaci(
+            rozbalit_id=rozbalit,
+            rozbalit_navrh=navrh["nova_aktualizace"],
+        )
+        self._nastav_dostupnost_aktualizace()
+
+    def _storno_navrhu(self) -> None:
+        self._navrh_klic = ""
+        self._vycistit_navrh()
+
+    def _priprav_navrh_aktualizace(self) -> tuple[dict | None, str]:
+        if not hasattr(self, "_navrh_duvod"):
+            return None, ""
+        duvod = self._navrh_duvod.text().strip()
+        poznamka = self._navrh_poznamka.text().strip()
+        text_data = self._navrh_datum.line_edit.text().strip()
+        datum = self._date_value(self._navrh_datum)
+        if text_data and datum is None:
+            return None, CHYBA_DATUM
+        if len(poznamka) > POZNAMKA_ZJISTENI_MAX_DELKA:
+            return None, CHYBA_POZNAMKA
+        if not duvod and not text_data and not poznamka:
+            return None, ""
+        neodeslana = self._neodeslana_aktualizace_id()
+        if not duvod and neodeslana is None and not self._potvrzene_navrhy:
+            return None, CHYBA_DUVOD
+        return {
+            "duvod": duvod,
+            "datum": datum,
+            "datum_zadano": bool(text_data),
+            "poznamka": poznamka,
+            "poznamka_zadana": bool(poznamka),
+            "klic": self._klic_navrhu() if duvod else "",
+            "verze_id": neodeslana,
+            "nova_aktualizace": neodeslana is None and not self._potvrzene_navrhy and bool(duvod),
+        }, ""
+
+    def _klic_navrhu(self) -> str:
+        if not self._navrh_klic:
+            self._navrh_klic = f"rucni:{uuid.uuid4().hex}"
+        return self._navrh_klic
+
+    def _vycistit_navrh(self) -> None:
+        self._navrh_klic = ""
+        self._navrh_duvod.clear()
+        self._navrh_poznamka.clear()
+        self._navrh_datum.clear_date()
+        self._navrh_formular.setVisible(False)
+
+    def _uloz_potvrzene_navrhy(self, navrhy: list[dict]) -> int | None:
+        posledni = None
+        for navrh in navrhy:
+            je_nova = (
+                navrh["nova_aktualizace"]
+                and posledni is None
+                and navrh["verze_id"] is None
+            )
+            if navrh["duvod"]:
+                vysledek = accident_record_version_service.zaznamenat_zmenu(
+                    int(self.accident.id),
+                    puvod=PUVOD_RUCNI,
+                    duvod=navrh["duvod"],
+                    klic_zmeny=navrh["klic"],
+                    datum_zjisteni=navrh["datum"] if je_nova else None,
+                    poznamka_zjisteni=navrh["poznamka"] if je_nova else "",
+                )
+                posledni = int(vysledek.verze.id)
+                if not je_nova:
+                    self._dopln_zjisteni_z_navrhu(posledni, navrh)
+                continue
+            cil = navrh["verze_id"] or posledni
+            if cil is None:
+                continue
+            self._dopln_zjisteni_z_navrhu(cil, navrh)
+            posledni = cil
+        return posledni
+
+    def _dopln_zjisteni_z_navrhu(self, version_id: int, navrh: dict) -> None:
+        kwargs = {}
+        if navrh["datum_zadano"]:
+            kwargs["datum_zjisteni"] = navrh["datum"]
+        if navrh["poznamka_zadana"]:
+            kwargs["poznamka_zjisteni"] = navrh["poznamka"]
+        if kwargs:
+            accident_record_version_service.doplnit_zjisteni(version_id, **kwargs)
+
+    def _obnov_bloky_aktualizaci(
+        self,
+        rozbalit_id: int | None = None,
+        rozbalit_navrh: bool = False,
+    ) -> None:
+        self.nahled_bloky = [
+            blok for blok in self.nahled_bloky if not getattr(blok, "je_aktualizace", False)
+        ]
+        while self._aktualizace_layout.count():
+            polozka = self._aktualizace_layout.takeAt(0)
+            widget = polozka.widget()
+            if widget is not None:
+                widget.setParent(None)
+                widget.deleteLater()
+        neodeslana = self._neodeslana_aktualizace_id()
+        if self.accident is not None:
+            for verze in accident_record_version_service.nacti_verze(int(self.accident.id)):
+                if verze.druh != DRUH_AKTUALIZACE:
+                    continue
+                navrhy = self._potvrzene_navrhy if verze.id == neodeslana else []
+                self._pridej_blok_verze(
+                    verze,
+                    verze.id == rozbalit_id or bool(navrhy),
+                    navrhy,
+                )
+        if self._potvrzene_navrhy and neodeslana is None:
+            self._pridej_blok_neulozeneho_navrhu()
+        self._osvez_prilepene_zahlavi()
+        if getattr(self, "_ohlaseni_scroll", None) is None:
+            return
+        for blok in self.nahled_bloky:
+            if rozbalit_id is not None and getattr(blok, "verze_id", None) == rozbalit_id:
+                self._ohlaseni_scroll.ensureWidgetVisible(blok)
+            if rozbalit_navrh and getattr(blok, "je_navrh", False):
+                self._ohlaseni_scroll.ensureWidgetVisible(blok)
+
+    def _osvez_prilepene_zahlavi(self) -> None:
+        zahlavi = getattr(self, "_prilepene_zahlavi", None)
+        if zahlavi is not None:
+            zahlavi.nastav_bloky(self.nahled_bloky)
+
+    def _pridej_blok_verze(self, verze, vynutit_rozbaleni: bool, navrhy=()) -> None:
+        duvody = [duvod.duvod for duvod in accident_record_version_service.nacti_duvody(verze.id)]
+        duvody.extend(navrh["duvod"] for navrh in navrhy if navrh.get("duvod"))
+        datum = verze.datum_zjisteni
+        poznamka = verze.poznamka_zjisteni
+        for navrh in navrhy:
+            if navrh.get("datum_zadano"):
+                datum = navrh.get("datum")
+            if navrh.get("poznamka_zadana"):
+                poznamka = navrh.get("poznamka", "")
+        povinnosti = [
+            row
+            for row in accident_record_version_service.nacti_povinnosti(verze.id)
+            if row.ovlivnuje_splneni
+        ]
+        blok_verze = BlokVerze(
+            verze.poradi,
+            verze.stav,
+            verze.zalozeno,
+            sum(1 for row in povinnosti if row.splneno),
+            len(povinnosti),
+            druh=verze.druh,
+        )
         self._pridej_verzi_nahledu(
-            layout,
-            self._verze_z_radku(1, self._stav_aktualizace(aktualizace), date(2026, 3, 16), aktualizace),
-            [self._admin_row_group(row, self._rezim_formulare_aktualizace(row)) for row in aktualizace],
-            (
-                "Zjištěno 13. 3. 2026 · Doplněna délka pracovní neschopnosti.",
-                "Důvod: Ukončení prvotní DPN.",
-                "Důvod: Změna druhu pracovního úrazu.",
+            self._aktualizace_layout,
+            blok_verze,
+            [self._formular_povinnosti_verze(row) for row in povinnosti],
+            tuple(self._uvod_aktualizace(datum, poznamka, duvody)),
+            rozbaleny=True if vynutit_rozbaleni else None,
+            verze_id=int(verze.id),
+            je_aktualizace=True,
+        )
+
+    def _pridej_blok_neulozeneho_navrhu(self) -> None:
+        from types import SimpleNamespace
+
+        from core.shared.working_days import add_czech_workdays
+
+        duvody = []
+        datum = None
+        poznamka = ""
+        for navrh in self._potvrzene_navrhy:
+            if navrh.get("duvod"):
+                duvody.append(navrh["duvod"])
+            if navrh.get("datum_zadano"):
+                datum = navrh.get("datum")
+            if navrh.get("poznamka_zadana"):
+                poznamka = navrh.get("poznamka", "")
+        klice = relevantni_klice_aktualizace(self.accident) if self.accident is not None else []
+        povinnosti = []
+        for klic in klice:
+            lhuta = ""
+            if klic == OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL and datum is not None:
+                lhuta = add_czech_workdays(datum, 1).isoformat()
+            povinnosti.append(
+                SimpleNamespace(
+                    nazev=self._nazev_povinnosti_aktualizace(klic),
+                    lhuta=lhuta,
+                    datum="",
+                    cas="",
+                    zpusob="",
+                    upresneni="",
+                    predano=False,
+                    kompletni=False,
+                    splneno=False,
+                    prijemci=(),
+                )
+            )
+        poradi = 1
+        if self.accident is not None:
+            for verze in accident_record_version_service.nacti_verze(int(self.accident.id)):
+                if verze.druh == DRUH_AKTUALIZACE:
+                    poradi = max(poradi, verze.poradi + 1)
+        self._pridej_verzi_nahledu(
+            self._aktualizace_layout,
+            BlokVerze(
+                poradi,
+                STAV_NEODESLANA,
+                None,
+                0,
+                len(povinnosti),
+                druh=DRUH_AKTUALIZACE,
             ),
+            [self._formular_povinnosti_verze(row) for row in povinnosti],
+            tuple(self._uvod_aktualizace(datum, poznamka, duvody)),
+            rozbaleny=True,
+            je_aktualizace=True,
+            je_navrh=True,
         )
-        self._pridej_dalsi_ukazkovou_aktualizaci(
-            layout,
-            aktualizace,
-            poradi=2,
-            stav="splnena",
-            zalozeno=date(2026, 4, 2),
-            data={"datum": "2026-04-03", "cas": "10:20", "zpusob": "E-mail", "upresneni": "předáno"},
-            uvod=("Důvod: Ukončení dalšího období DPN.",),
+
+    def _uvod_aktualizace(self, datum, poznamka: str, duvody: list[str]) -> list[str]:
+        uvod = []
+        if datum is not None:
+            uvod.append(f"Zjištěno {format_datum(datum)}")
+        if poznamka:
+            uvod.append(f"Poznámka ke zjištění: {poznamka}")
+        uvod.extend(f"Důvod: {duvod}" for duvod in duvody)
+        return uvod
+
+    def _nazev_povinnosti_aktualizace(self, klic: str) -> str:
+        if klic == KLIC_PODEPSANY_AKTUALIZOVANY_ZAZNAM:
+            return NAZEV_PODEPSANY_AKTUALIZOVANY_ZAZNAM
+        if klic == KLIC_AKTUALIZACE_RODINA:
+            return NAZEV_AKTUALIZACE_RODINA
+        return OBLIGATION_LABELS.get(klic, klic)
+
+    def _klic_odeslani_prvotniho_zaznamu(self) -> str:
+        saved = self._zajisteni_saved_data if isinstance(self._zajisteni_saved_data, dict) else {}
+        if resolve_record_duty_generation(saved) == RECORD_DUTY_GENERATION_COMBINED:
+            return OBLIGATION_VYHOTOVENI_ZASLANI_ZAZNAMU
+        return OBLIGATION_OIP_OBU_ZASLANI
+
+    def _stav_prvotniho_zaznamu(self, rows) -> str:
+        splnene, relevantni = self._spocitej_splneni(rows)
+        if relevantni and splnene >= relevantni:
+            return "splnena"
+        klic = self._klic_odeslani_prvotniho_zaznamu()
+        for row in rows:
+            if row.get("key") != klic:
+                continue
+            if row_is_done(self._admin_row_state_dict(row)):
+                return "odeslana"
+        return "neodeslana"
+
+    def _formular_povinnosti_verze(self, povinnost) -> QGroupBox:
+        group = QGroupBox(povinnost.nazev)
+        group.setObjectName("RecordUpdateObligation")
+        group.setMinimumWidth(0)
+        form = QFormLayout(group)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        form.addRow("Stav:", self._stav_povinnosti_verze(povinnost))
+        lhuta = self._new_date_edit()
+        if povinnost.lhuta:
+            self._set_date_widget(lhuta, povinnost.lhuta)
+        lhuta.line_edit.setReadOnly(True)
+        lhuta.calendar_button.setVisible(False)
+        lhuta.clear_button.setVisible(False)
+        form.addRow("Lhůta do:", lhuta)
+        datum = self._new_date_edit()
+        if povinnost.datum:
+            self._set_date_widget(datum, povinnost.datum)
+        datum.setEnabled(False)
+        form.addRow("Datum:", datum)
+        cas = QLineEdit(povinnost.cas)
+        cas.setEnabled(False)
+        form.addRow("Čas:", cas)
+        zpusob = QLineEdit(povinnost.zpusob)
+        zpusob.setEnabled(False)
+        form.addRow("Způsob:", zpusob)
+        upresneni = QLineEdit(povinnost.upresneni)
+        upresneni.setEnabled(False)
+        form.addRow("Upřesnění:", upresneni)
+        nazvy = {
+            PRIJEMCE_ODBOROVA_ORGANIZACE: "Odborová organizace",
+            PRIJEMCE_ZASTUPCE_BOZP: "Zástupce zaměstnanců pro BOZP",
+        }
+        for prijemce in povinnost.prijemci:
+            if not prijemce.ovlivnuje_splneni:
+                continue
+            popisek = QLabel(nazvy.get(prijemce.prijemce, prijemce.prijemce))
+            popisek.setObjectName("RecordUpdateRecipient")
+            form.addRow("Příjemce:", popisek)
+        return group
+
+    def _stav_povinnosti_verze(self, povinnost) -> QLabel:
+        label = QLabel()
+        label.setMinimumHeight(26)
+        label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        stav = row_status(
+            {
+                "predano": povinnost.predano,
+                "kompletni": povinnost.kompletni,
+                "datum": povinnost.datum,
+                "lhuta": povinnost.lhuta,
+            },
+            datetime.now().date(),
         )
-        self._pridej_dalsi_ukazkovou_aktualizaci(
-            layout,
-            aktualizace,
-            poradi=3,
-            stav="zrusena",
-            zalozeno=date(2026, 4, 8),
-            data={},
-            uvod=("Zrušení 8. 4. 2026 08:00:00 · Aktualizace byla založena omylem.",),
-        )
-        self._pridej_dalsi_ukazkovou_aktualizaci(
-            layout,
-            aktualizace,
-            poradi=4,
-            stav="presunuta",
-            zalozeno=date(2026, 5, 4),
-            data={},
-            vyplnit_prvni={"datum": "2026-05-05", "cas": "09:00", "zpusob": "Datová schránka"},
-        )
-        self._pridej_dalsi_ukazkovou_aktualizaci(
-            layout,
-            aktualizace,
-            poradi=5,
-            stav="neodeslana",
-            zalozeno=None,
-            data={},
-            uvod=("Důvod: Nová hospitalizace.",),
-        )
+        if povinnost.splneno or stav == "done":
+            label.setText("✔ Odesláno / předáno")
+            label.setStyleSheet(
+                "font-weight: bold; color: #0b5d1e; background: #d9f0dd; "
+                "border: 1px solid #91c79c; border-radius: 3px;"
+            )
+        elif stav == "overdue":
+            label.setText("Po termínu")
+            label.setStyleSheet(
+                "font-weight: bold; color: #842029; background: #f8d7da; "
+                "border: 1px solid #d39a9f; border-radius: 3px;"
+            )
+        else:
+            label.setText("Nevyřízeno")
+            label.setStyleSheet(
+                "font-weight: bold; color: #7a4b00; background: #fff3cd; "
+                "border: 1px solid #d6b656; border-radius: 3px;"
+            )
+        return label
 
     def _viditelne_admin_radky(self, rows):
         return [row for row in rows if self._admin_row_relevant(row)]
@@ -3821,35 +4316,11 @@ class SetreniDialog(QDialog):
             return "ohlášení"
         return "odeslání"
 
-    def _rezim_formulare_aktualizace(self, row) -> str:
-        key = row.get("key")
-        if key == OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL:
-            return "aktualizace"
-        if key in {OBLIGATION_AKTUALIZACE_ZAMESTNANEC, OBLIGATION_AKTUALIZACE_OO}:
-            return "předání"
-        return "odeslání"
-
     def _spocitej_splneni(self, rows) -> tuple[int, int]:
         hotovo = sum(
             1 for row in rows if row_is_done(self._admin_row_state_dict(row))
         )
         return hotovo, len(rows)
-
-    def _stav_aktualizace(self, rows) -> str:
-        splnene, relevantni = self._spocitej_splneni(rows)
-        if relevantni and splnene >= relevantni:
-            return "splnena"
-        portal = next(
-            (row for row in rows if row.get("key") == OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL),
-            None,
-        )
-        if portal is not None and row_is_done(self._admin_row_state_dict(portal)):
-            return "odeslana"
-        return "neodeslana"
-
-    def _verze_z_radku(self, poradi: int, stav: str, zalozeno, rows) -> BlokVerze:
-        splnene, relevantni = self._spocitej_splneni(rows)
-        return BlokVerze(poradi, stav, zalozeno, splnene, relevantni)
 
     def _texty_stavovych_pruhu(self, widgety) -> list[str]:
         texty = []
@@ -3872,57 +4343,39 @@ class SetreniDialog(QDialog):
         self.nahled_bloky.append(blok)
         layout.addWidget(blok)
 
-    def _pridej_verzi_nahledu(self, layout, verze: BlokVerze, widgety, uvod=()) -> None:
+    def _pridej_verzi_nahledu(
+        self,
+        layout,
+        verze: BlokVerze,
+        widgety,
+        uvod=(),
+        *,
+        rozbaleny: bool | None = None,
+        verze_id: int | None = None,
+        je_aktualizace: bool = False,
+        je_navrh: bool = False,
+    ) -> None:
         blok = RozbalovaciBlok(
             oznaceni=nazev_bloku(verze),
             stav=NAZVY_STAVU.get(verze.stav, verze.stav),
             druh=druh_stavu_verze(verze.stav),
-            rozbaleny=blok_je_rozbaleny(verze),
+            rozbaleny=blok_je_rozbaleny(verze) if rozbaleny is None else rozbaleny,
             podrobnosti=podrobnosti_bloku(verze),
         )
+        blok.verze_id = verze_id
+        blok.je_aktualizace = je_aktualizace
+        blok.je_navrh = je_navrh
         for text in uvod:
             popisek = QLabel(text)
             popisek.setWordWrap(True)
-            popisek.setObjectName("InfoText")
+            popisek.setObjectName(
+                "RecordUpdateReason" if text.startswith("Důvod:") else "InfoText"
+            )
             blok.pridej(popisek)
         for widget in widgety:
             blok.pridej(widget)
         self.nahled_bloky.append(blok)
         layout.addWidget(blok)
-
-    def _pridej_dalsi_ukazkovou_aktualizaci(
-        self,
-        layout,
-        vzor,
-        *,
-        poradi: int,
-        stav: str,
-        zalozeno,
-        data: dict,
-        uvod=(),
-        vyplnit_prvni: dict | None = None,
-    ) -> None:
-        radky = []
-        for index, row in enumerate(vzor):
-            podklad = dict(vyplnit_prvni or data) if index == 0 and vyplnit_prvni else dict(data)
-            radky.append(
-                self._make_admin_row(
-                    row["nazev"],
-                    podklad,
-                    agenda=row.get("agenda", ""),
-                    section=row.get("section", ""),
-                    key=row.get("key", ""),
-                )
-            )
-        self._pridej_verzi_nahledu(
-            layout,
-            self._verze_z_radku(poradi, stav, zalozeno, radky),
-            [
-                self._admin_row_group(row, self._rezim_formulare_aktualizace(row))
-                for row in radky
-            ],
-            uvod,
-        )
 
     def _tab_ohlasovaci_povinnosti(self):
         w = QWidget()

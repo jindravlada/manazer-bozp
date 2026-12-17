@@ -492,11 +492,22 @@ class PrilepeneZahlavi(_ZahlaviBloku):
         radek.addWidget(self._odznak)
         self.kliknuto.connect(self._prepnout_aktivni)
         scroll.verticalScrollBar().valueChanged.connect(self.obnov)
-        scroll.verticalScrollBar().rangeChanged.connect(lambda *_args: self.obnov())
+        scroll.verticalScrollBar().rangeChanged.connect(self.obnov)
         scroll.viewport().installEventFilter(self)
         for blok in self._bloky:
-            blok.zmena_rozbaleni.connect(lambda *_args: self.obnov())
+            blok.zmena_rozbaleni.connect(self.obnov)
         self.hide()
+
+    def nastav_bloky(self, bloky: list[RozbalovaciBlok]) -> None:
+        for blok in self._bloky:
+            try:
+                blok.zmena_rozbaleni.disconnect(self.obnov)
+            except (RuntimeError, TypeError):
+                pass
+        self._bloky = list(bloky)
+        for blok in self._bloky:
+            blok.zmena_rozbaleni.connect(self.obnov)
+        self.obnov()
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
         if obj is self._scroll.viewport() and event.type() in {
@@ -554,8 +565,8 @@ def vytvor_nahled():
 
     from core.database.database_initializer import initialize_database
     from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
-        OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL,
         OBLIGATION_OIP_OBU_OHLASENI,
+        OBLIGATION_OIP_OBU_ZASLANI,
     )
     from moduly.kniha_urazu.sluzby.accident_service import accident_service
     from moduly.kniha_urazu.sluzby.investigation_service import investigation_service
@@ -593,11 +604,11 @@ def vytvor_nahled():
                     ],
                     "admin_zaslani": [
                         {
-                            "key": OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL,
-                            "datum": "2026-03-16",
-                            "cas": "11:05",
+                            "key": OBLIGATION_OIP_OBU_ZASLANI,
+                            "datum": "2026-03-04",
+                            "cas": "09:10",
                             "zpusob": "Portál SÚIP",
-                            "upresneni": "podání 4602",
+                            "upresneni": "podání 4590",
                         }
                     ],
                 },

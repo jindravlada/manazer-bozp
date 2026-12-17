@@ -338,6 +338,25 @@ class AccidentRecordVersionService:
             session.flush()
             return _prijemce_z(row)
 
+    def lze_evidovat_aktualizaci(self, accident_id: int) -> bool:
+        """Úraz od 1. 1. 2026 s doloženým odesláním prvotního záznamu."""
+        from core.database.session import transaction
+
+        with transaction() as session:
+            uraz = session.execute(
+                select(Accident.id, Accident.accident_date).where(
+                    Accident.id == int(accident_id)
+                )
+            ).one_or_none()
+            if uraz is None:
+                return False
+            vznik = accident_event_date(
+                SimpleNamespace(accident_date=uraz.accident_date)
+            )
+            if not je_novy_rezim_druhu_urazu(vznik):
+                return False
+            return _prvotni_zaznam_odeslan(session, int(accident_id))
+
     def zaznamenat_zmenu(
         self,
         accident_id: int,
@@ -560,6 +579,10 @@ def nacti_verze(accident_id: int) -> list[VerzeZaznamu]:
 
 def nacti_duvody(version_id: int) -> list[DuvodVerze]:
     return accident_record_version_service.nacti_duvody(version_id)
+
+
+def lze_evidovat_aktualizaci(accident_id: int) -> bool:
+    return accident_record_version_service.lze_evidovat_aktualizaci(accident_id)
 
 
 def zaznamenat_zmenu(

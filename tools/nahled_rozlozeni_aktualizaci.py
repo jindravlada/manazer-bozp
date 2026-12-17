@@ -26,6 +26,16 @@ def main() -> None:
     from core.theme.app_style import apply_app_style
     from moduly.kniha_urazu.zobrazeni_aktualizaci_zaznamu import vytvor_nahled
 
+    for modul in (
+        "moduly.kniha_urazu.sluzby.accident_reporting_obligations",
+        "moduly.kniha_urazu.sluzby.accident_record_version_service",
+    ):
+        patch.multiple(
+            modul,
+            employer_union_organization_active=lambda: True,
+            employer_bozp_representative_active=lambda: False,
+        ).start()
+
     aplikace = QApplication([])
     apply_app_style(aplikace)
     okno = vytvor_nahled()

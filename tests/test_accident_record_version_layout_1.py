@@ -16,7 +16,9 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QLabel,
     QLineEdit,
+    QPushButton,
     QRadioButton,
+    QSizePolicy,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -149,56 +151,47 @@ class RecordVersionLayoutTests(unittest.TestCase):
             oznaceni[:3],
             [SKUPINA_OHLASENI, SKUPINA_POJISTOVNA, SKUPINA_NEMOCENSKE],
         )
-        self.assertEqual(
-            oznaceni[3:],
-            [
-                "Prvotní záznam",
-                "Aktualizace č. 1",
-                "Aktualizace č. 2",
-                "Aktualizace č. 3",
-                "Aktualizace č. 4",
-                "Aktualizace č. 5",
-            ],
-        )
+        self.assertEqual(oznaceni[3:], ["Prvotní záznam"])
+        self.assertFalse(any(nazev.startswith("Aktualizace č.") for nazev in oznaceni))
         podle_nazvu = {blok.oznaceni(): blok for blok in okno.nahled_bloky}
-        aktualizace = podle_nazvu["Aktualizace č. 1"]
-        self.assertTrue(aktualizace.je_rozbaleny())
-        self.assertIn("Založeno", aktualizace.text_zahlavi())
-        self.assertIn("/", aktualizace.text_zahlavi())
-        self.assertTrue(aktualizace.obsah.findChildren(NullableDateEdit))
-        self.assertTrue(aktualizace.obsah.findChildren(QLineEdit))
+        prvotni = podle_nazvu["Prvotní záznam"]
+        self.assertTrue(prvotni.je_rozbaleny())
+        self.assertEqual(prvotni.odznak.text(), "Odesláno")
+        self.assertIn("Založeno", prvotni.text_zahlavi())
+        self.assertIn("/", prvotni.text_zahlavi())
+        self.assertTrue(prvotni.obsah.findChildren(NullableDateEdit))
+        self.assertTrue(prvotni.obsah.findChildren(QLineEdit))
         self.assertTrue(
             any(
                 label.text() == "✔ Odesláno / předáno" and "background:" in label.styleSheet()
-                for label in aktualizace.obsah.findChildren(QLabel)
+                for label in prvotni.obsah.findChildren(QLabel)
             )
         )
-        self.assertEqual(aktualizace.zahlavi.findChildren(QCheckBox), [])
+        self.assertEqual(prvotni.zahlavi.findChildren(QCheckBox), [])
         self.assertTrue(
             any(
                 not pole.calendar_button.isHidden()
-                for pole in aktualizace.obsah.findChildren(NullableDateEdit)
+                for pole in prvotni.obsah.findChildren(NullableDateEdit)
             )
         )
-        splnena = podle_nazvu["Aktualizace č. 2"]
-        zrusena = podle_nazvu["Aktualizace č. 3"]
-        presunuta = podle_nazvu["Aktualizace č. 4"]
-        neodeslana = podle_nazvu["Aktualizace č. 5"]
-        self.assertFalse(splnena.je_rozbaleny())
-        self.assertFalse(zrusena.je_rozbaleny())
-        self.assertFalse(presunuta.je_rozbaleny())
-        self.assertTrue(neodeslana.je_rozbaleny())
-        self.assertEqual(splnena.obsah.maximumHeight(), 0)
+        tlacitko = okno.findChildren(QPushButton, "AddRecordUpdateButton")
+        self.assertEqual(len(tlacitko), 1)
+        self.assertEqual(tlacitko[0].text(), "+ Přidat aktualizaci")
+        self.assertEqual(
+            tlacitko[0].sizePolicy().horizontalPolicy(),
+            QSizePolicy.Policy.Fixed,
+        )
+        self.assertFalse(tlacitko[0].isHidden())
+        self.assertEqual(okno._tlacitko_potvrdit_navrh.text(), "Přidat")
+        self.assertEqual(okno._tlacitko_storno_navrh.text(), "Storno")
+        self.assertTrue(okno._navrh_formular.isHidden())
         okno.show()
         self._app.processEvents()
-        self.assertLessEqual(splnena.height(), splnena.zahlavi.height() + 4)
-        self.assertGreater(
-            splnena.obsah.findChildren(NullableDateEdit)[0].sizeHint().height(),
-            0,
-        )
-        self.assertTrue(aktualizace.obsah.property("recordBlockBody"))
-        self.assertGreaterEqual(aktualizace.obsah.layout().contentsMargins().left(), 8)
-        self._over_sirku_a_prilepene_zahlavi(okno, aktualizace)
+        self.assertGreater(tlacitko[0].width(), 0)
+        self.assertLess(tlacitko[0].width(), okno.width() // 2)
+        self.assertTrue(prvotni.obsah.property("recordBlockBody"))
+        self.assertGreaterEqual(prvotni.obsah.layout().contentsMargins().left(), 8)
+        self._over_sirku_a_prilepene_zahlavi(okno, prvotni)
         okno.close()
         self.assertEqual(self._pocet_verzi(), pred)
 
@@ -238,8 +231,8 @@ class RecordVersionLayoutTests(unittest.TestCase):
         self._app.processEvents()
         self.assertTrue(dialog_starsi.starsi_rezim_upozorneni.isVisible())
         dialog_starsi.close()
-        self.assertEqual(self._pocet_verzi(), 0)
         for accident in (starsi, novy, bez_data):
+            self.assertEqual(self._pocet_verzi(accident.id), 0)
             self.assertEqual(self._json(accident.id), json_pred[accident.id])
 
     def _over_sirku_a_prilepene_zahlavi(self, okno, aktualizace) -> None:
@@ -283,7 +276,7 @@ class RecordVersionLayoutTests(unittest.TestCase):
         scroll.verticalScrollBar().setValue(top + aktualizace.zahlavi.height() + 30)
         self._app.processEvents()
         self.assertTrue(zahlavi.isVisible())
-        self.assertIn("Aktualizace č. 1", zahlavi._nadpis.text())
+        self.assertIn("Prvotní záznam", zahlavi._nadpis.text())
         self.assertIn("Založeno", zahlavi._nadpis.text())
         self.assertEqual(zahlavi._odznak.text(), aktualizace.odznak.text())
 
@@ -313,10 +306,13 @@ class RecordVersionLayoutTests(unittest.TestCase):
         investigation = investigation_service.get_or_create(accident_id)
         return getattr(investigation, "zajisteni_dukazu_json", "") or ""
 
-    def _pocet_verzi(self) -> int:
+    def _pocet_verzi(self, accident_id: int | None = None) -> int:
         session = get_session()
         try:
-            return session.query(AccidentRecordVersion).count()
+            dotaz = session.query(AccidentRecordVersion)
+            if accident_id is not None:
+                dotaz = dotaz.filter(AccidentRecordVersion.accident_id == accident_id)
+            return dotaz.count()
         finally:
             session.close()
 
