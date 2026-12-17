@@ -9,6 +9,7 @@ from PySide6.QtGui import QColor
 
 from PySide6.QtWidgets import (
     QDialog,
+    QDialogButtonBox,
     QFormLayout,
     QLabel,
     QLineEdit,
@@ -106,6 +107,7 @@ from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
 from moduly.kniha_urazu.modely.accident_record_version import (
     DRUH_AKTUALIZACE,
     KLIC_AKTUALIZACE_RODINA,
+    DUVOD_ZRUSENI_MAX_DELKA,
     KLIC_PODEPSANY_AKTUALIZOVANY_ZAZNAM,
     NAZEV_AKTUALIZACE_RODINA,
     NAZEV_PODEPSANY_AKTUALIZOVANY_ZAZNAM,
@@ -129,6 +131,7 @@ from moduly.kniha_urazu.sluzby.investigation_service import investigation_servic
 from moduly.kniha_urazu.zobrazeni_aktualizaci_zaznamu import (
     NAHLED_BEZPECNOSTNI_VETA,
     NAZVY_STAVU,
+    STYL_STAVU,
     SEKCE_ZAZNAMY,
     BlokVerze,
     DvaSloupce,
@@ -157,6 +160,12 @@ UNSAVED_DISCARD_LABEL = "Zahodit změny"
 SAVE_CONFIRMATION_TITLE = "Ohlašovací povinnosti"
 SAVE_CONFIRMATION_TEXT = "Změny byly úspěšně uloženy."
 _SAVE_CLOSE_LABEL = "Uložit a zavřít"
+# Přesunutá aktualizace dostane stejné šedé zobrazení v pozdější etapě.
+_VETA_ARCHIVU_POVINNOSTI = {
+    STAV_ZRUSENA: (
+        "Aktualizace byla zrušena. Evidované povinnosti již nevyžadují plnění."
+    ),
+}
 
 
 def _exec_message_box(box: QMessageBox) -> int:
@@ -213,6 +222,7 @@ class SetreniDialog(QDialog):
         self._nahled_rozlozeni = nahled_rozlozeni
         self.nahled_bloky: list[RozbalovaciBlok] = []
         self._evidence_formulare: list[dict] = []
+        self._zruseni_navrh: dict | None = None
         self.open_mu_after_close = False
         self._baseline = None
         self._closing = False
@@ -330,6 +340,7 @@ class SetreniDialog(QDialog):
         if getattr(self, "_nahled_rozlozeni", False):
             data["navrh_aktualizace"] = self._navrh_snapshot()
             data["evidence_plneni"] = self._evidence_snapshot()
+            data["zruseni_aktualizace"] = self._zruseni_snapshot()
         return data
 
     def _capture_baseline(self) -> None:
@@ -363,7 +374,7 @@ class SetreniDialog(QDialog):
         baseline_admin = {
             key: value
             for key, value in baseline.items()
-            if key not in {"navrh_aktualizace", "evidence_plneni"}
+            if key not in {"navrh_aktualizace", "evidence_plneni", "zruseni_aktualizace"}
         }
         if baseline and current != baseline_admin:
             return True
@@ -397,7 +408,11 @@ class SetreniDialog(QDialog):
             return True
         if not getattr(self, "_nahled_rozlozeni", False):
             return False
-        return bool(getattr(self, "_potvrzene_navrhy", [])) or bool(self._zmeny_evidence())
+        return (
+            bool(getattr(self, "_potvrzene_navrhy", []))
+            or bool(self._zmeny_evidence())
+            or bool(getattr(self, "_zruseni_navrh", None))
+        )
 
     def _save_and_close(self) -> None:
         if self._closing or (self._editor is not None and self._editor._closing):
@@ -420,6 +435,7 @@ class SetreniDialog(QDialog):
         """Společný zápis pro Uložit, Uložit a zavřít i Uložit v dotazu při zavření."""
         navrhy = []
         evidence = []
+        zruseni = None
         if getattr(self, "_nahled_rozlozeni", False):
             if self._formular_ma_obsah():
                 QMessageBox.warning(
@@ -431,7 +447,14 @@ class SetreniDialog(QDialog):
                 return False
             navrhy = list(getattr(self, "_potvrzene_navrhy", []))
             evidence = self._zmeny_evidence()
-        if not navrhy and not evidence and not self._needs_write():
+            zruseni = getattr(self, "_zruseni_navrh", None)
+            if zruseni:
+                evidence = [
+                    polozka
+                    for polozka in evidence
+                    if polozka.get("version_id") != zruseni.get("version_id")
+                ]
+        if not navrhy and not evidence and not zruseni and not self._needs_write():
             return True
         try:
             if self._needs_write():
@@ -444,7 +467,15 @@ class SetreniDialog(QDialog):
                 accident_record_version_service.ulozit_evidenci_plneni(evidence)
                 if posledni is None:
                     posledni = evidence[-1].get("version_id")
-            if navrhy or evidence:
+            if zruseni:
+                accident_record_version_service.zrusit_aktualizaci(
+                    int(zruseni["version_id"]),
+                    zruseni["duvod"],
+                )
+                self._zruseni_navrh = None
+                if posledni == zruseni.get("version_id"):
+                    posledni = None
+            if navrhy or evidence or zruseni:
                 self._obnov_bloky_aktualizaci(rozbalit_id=posledni)
                 self._nastav_dostupnost_aktualizace()
         except VerzeZaznamuChyba as exc:
@@ -4208,18 +4239,30 @@ class SetreniDialog(QDialog):
             druh=verze.druh,
         )
         jen_cteni = verze.stav in {STAV_ZRUSENA, STAV_PRESUNUTA}
+        veta_archivu = _VETA_ARCHIVU_POVINNOSTI.get(verze.stav)
+        formulare = [
+            self._formular_povinnosti_verze(
+                row,
+                jen_cteni=jen_cteni,
+                neutralni_stav=veta_archivu is not None,
+            )
+            for row in povinnosti
+        ]
+        if veta_archivu:
+            formulare = [self._sekce_historie_povinnosti(formulare, veta_archivu)]
         self._pridej_verzi_nahledu(
             self._aktualizace_layout,
             blok_verze,
-            [
-                self._formular_povinnosti_verze(row, jen_cteni=jen_cteni)
-                for row in povinnosti
-            ],
-            tuple(self._uvod_aktualizace(datum, poznamka, duvody)),
+            formulare,
+            tuple(self._uvod_aktualizace(datum, poznamka, duvody, verze)),
             rozbaleny=True if vynutit_rozbaleni else None,
             verze_id=int(verze.id),
             je_aktualizace=True,
         )
+        if veta_archivu:
+            self.nahled_bloky[-1].nastav_neutralni_zobrazeni()
+        if verze.stav == STAV_NEODESLANA:
+            self.nahled_bloky[-1].pridej(self._tlacitko_zruseni_aktualizace(verze))
 
     def _pridej_blok_neulozeneho_navrhu(self) -> None:
         from types import SimpleNamespace
@@ -4282,14 +4325,139 @@ class SetreniDialog(QDialog):
             je_navrh=True,
         )
 
-    def _uvod_aktualizace(self, datum, poznamka: str, duvody: list[str]) -> list[str]:
+    def _uvod_aktualizace(self, datum, poznamka: str, duvody: list[str], verze=None) -> list[str]:
         uvod = []
+        if verze is not None and verze.stav == STAV_ZRUSENA:
+            uvod.append(f"Datum zrušení: {format_datum(verze.datum_zruseni)}")
+            uvod.append(f"Čas zrušení: {verze.cas_zruseni}")
+            uvod.append(f"Důvod zrušení: {verze.duvod_zruseni}")
+        elif verze is not None and self._zruseni_ceka_na(verze.id):
+            uvod.append(
+                "Zrušení se zapíše až uložením dialogu. "
+                f"Důvod zrušení: {self._zruseni_navrh['duvod']}"
+            )
         if datum is not None:
             uvod.append(f"Zjištěno {format_datum(datum)}")
         if poznamka:
             uvod.append(f"Poznámka ke zjištění: {poznamka}")
         uvod.extend(f"Důvod: {duvod}" for duvod in duvody)
         return uvod
+
+    def _sekce_historie_povinnosti(self, widgety, veta: str) -> QWidget:
+        obal = QWidget()
+        rozlozeni = QVBoxLayout(obal)
+        rozlozeni.setContentsMargins(0, 0, 0, 0)
+        rozlozeni.setSpacing(8)
+        info = QLabel(veta)
+        info.setObjectName("RecordUpdateCancellationNotice")
+        info.setWordWrap(True)
+        info.setStyleSheet("color: #64748b;")
+        rozlozeni.addWidget(info)
+        historie = RozbalovaciBlok(
+            oznaceni="Historie povinností",
+            stav="",
+            druh="neutral",
+            rozbaleny=False,
+            zobrazit_odznak=False,
+        )
+        historie.setObjectName("RecordUpdateObligationHistory")
+        historie.nastav_neutralni_zobrazeni()
+        for widget in widgety:
+            historie.pridej(widget)
+        rozlozeni.addWidget(historie)
+        return obal
+
+    def _zruseni_ceka_na(self, version_id: int) -> bool:
+        navr = getattr(self, "_zruseni_navrh", None) or {}
+        return navr.get("version_id") == version_id
+
+    def _tlacitko_zruseni_aktualizace(self, verze) -> QWidget:
+        obal = QWidget()
+        radek = QHBoxLayout(obal)
+        radek.setContentsMargins(0, 0, 0, 0)
+        tlacitko = QPushButton("Zrušit aktualizaci")
+        tlacitko.setObjectName("CancelSavedUpdateButton")
+        tlacitko.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        tlacitko.clicked.connect(
+            lambda: self._pozadat_o_zruseni(int(verze.id), int(verze.poradi))
+        )
+        radek.addWidget(tlacitko)
+        radek.addStretch(1)
+        return obal
+
+    def _dialog_zruseni(self, poradi: int) -> QDialog:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Zrušit aktualizaci")
+        dialog.setObjectName("CancelRecordUpdateDialog")
+        rozlozeni = QVBoxLayout(dialog)
+        upozorneni = QLabel(
+            f"Zrušení aktualizace č. {poradi} je nevratné. "
+            "Aktualizace zůstane v evidenci ve stavu Zrušeno a nepůjde ji obnovit ani smazat. "
+            "Zrušení se zapíše až uložením dialogu."
+        )
+        upozorneni.setWordWrap(True)
+        upozorneni.setObjectName("CancelRecordUpdateWarning")
+        duvod = QLineEdit()
+        duvod.setObjectName("CancelRecordUpdateReason")
+        duvod.setMaxLength(DUVOD_ZRUSENI_MAX_DELKA)
+        duvod.setPlaceholderText(f"Povinný údaj, nejvýše {DUVOD_ZRUSENI_MAX_DELKA} znaků")
+        rozlozeni.addWidget(upozorneni)
+        rozlozeni.addWidget(QLabel("Důvod zrušení:"))
+        rozlozeni.addWidget(duvod)
+        tlacitka = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        potvrdit = tlacitka.button(QDialogButtonBox.StandardButton.Ok)
+        storno = tlacitka.button(QDialogButtonBox.StandardButton.Cancel)
+        if potvrdit is not None:
+            potvrdit.setText("Zrušit aktualizaci")
+            potvrdit.setEnabled(False)
+        if storno is not None:
+            storno.setText("Storno")
+        duvod.textChanged.connect(
+            lambda text: potvrdit.setEnabled(bool(text.strip())) if potvrdit is not None else None
+        )
+        tlacitka.accepted.connect(dialog.accept)
+        tlacitka.rejected.connect(dialog.reject)
+        rozlozeni.addWidget(tlacitka)
+        return dialog
+
+    def _pozadat_o_zruseni(self, version_id: int, poradi: int) -> None:
+        dialog = self._dialog_zruseni(poradi)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        duvod = dialog.findChild(QLineEdit, "CancelRecordUpdateReason")
+        self._prijmout_zruseni(version_id, poradi, "" if duvod is None else duvod.text())
+
+    def _prijmout_zruseni(self, version_id: int, poradi: int, duvod: str) -> None:
+        text = str(duvod or "").strip()
+        if not text:
+            QMessageBox.warning(
+                self,
+                "Zrušit aktualizaci",
+                "Důvod zrušení musí být vyplněný.",
+            )
+            return
+        if len(text) > DUVOD_ZRUSENI_MAX_DELKA:
+            QMessageBox.warning(
+                self,
+                "Zrušit aktualizaci",
+                f"Důvod zrušení může mít nejvýše {DUVOD_ZRUSENI_MAX_DELKA} znaků.",
+            )
+            return
+        self._zruseni_navrh = {
+            "version_id": int(version_id),
+            "poradi": int(poradi),
+            "duvod": text,
+        }
+        self._obnov_bloky_aktualizaci(rozbalit_id=int(version_id))
+
+    def _zruseni_snapshot(self) -> dict:
+        navr = getattr(self, "_zruseni_navrh", None) or {}
+        return {
+            "version_id": int(navr.get("version_id") or 0),
+            "duvod": navr.get("duvod", ""),
+        }
 
     def _nazev_povinnosti_aktualizace(self, klic: str) -> str:
         if klic == KLIC_PODEPSANY_AKTUALIZOVANY_ZAZNAM:
@@ -4316,14 +4484,20 @@ class SetreniDialog(QDialog):
                 return "odeslana"
         return "neodeslana"
 
-    def _formular_povinnosti_verze(self, povinnost, *, jen_cteni: bool = False) -> QGroupBox:
+    def _formular_povinnosti_verze(
+        self,
+        povinnost,
+        *,
+        jen_cteni: bool = False,
+        neutralni_stav: bool = False,
+    ) -> QGroupBox:
         group = QGroupBox(povinnost.nazev)
         group.setObjectName("RecordUpdateObligation")
         group.setProperty("obligationKey", getattr(povinnost, "klic", ""))
         group.setMinimumWidth(0)
         form = QFormLayout(group)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        form.addRow("Stav:", self._stav_povinnosti_verze(povinnost))
+        form.addRow("Stav:", self._stav_povinnosti_verze(povinnost, neutralni=neutralni_stav))
         lhuta = self._new_date_edit()
         lhuta.setObjectName("RecordUpdateDeadline")
         if povinnost.lhuta:
@@ -4344,6 +4518,7 @@ class SetreniDialog(QDialog):
                         povinnost,
                         prijemce,
                         jen_cteni=jen_cteni or not prijemce.ovlivnuje_splneni,
+                        neutralni_stav=neutralni_stav,
                     )
                 )
             return group
@@ -4366,7 +4541,14 @@ class SetreniDialog(QDialog):
             or (prijemce.upresneni or "").strip()
         )
 
-    def _evidence_prijemce(self, povinnost, prijemce, *, jen_cteni: bool) -> QGroupBox:
+    def _evidence_prijemce(
+        self,
+        povinnost,
+        prijemce,
+        *,
+        jen_cteni: bool,
+        neutralni_stav: bool = False,
+    ) -> QGroupBox:
         nazvy = {
             PRIJEMCE_ODBOROVA_ORGANIZACE: "Odborová organizace",
             PRIJEMCE_ZASTUPCE_BOZP: "Zástupce zaměstnanců pro BOZP",
@@ -4376,7 +4558,7 @@ class SetreniDialog(QDialog):
         obal.setProperty("recipientCode", prijemce.prijemce)
         mrizka = QFormLayout(obal)
         mrizka.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        mrizka.addRow("Stav:", self._stav_povinnosti_verze(prijemce))
+        mrizka.addRow("Stav:", self._stav_povinnosti_verze(prijemce, neutralni=neutralni_stav))
         self._pridej_radky_evidence(
             mrizka,
             self._zaloz_evidence(
@@ -4472,7 +4654,7 @@ class SetreniDialog(QDialog):
             return ["Osobně", "E-mail", "Datová schránka", "Listinná podoba", "Jiný způsob"]
         return ["Datová schránka", "E-mail", "Listinná podoba", "Jiný způsob"]
 
-    def _stav_povinnosti_verze(self, povinnost) -> QLabel:
+    def _stav_povinnosti_verze(self, povinnost, *, neutralni: bool = False) -> QLabel:
         label = QLabel()
         label.setObjectName("RecordUpdateObligationStatus")
         label.setMinimumHeight(26)
@@ -4480,8 +4662,12 @@ class SetreniDialog(QDialog):
         if getattr(povinnost, "castecne_splneno", False) and not getattr(povinnost, "splneno", False):
             label.setText("Částečně splněno")
             label.setStyleSheet(
-                "font-weight: bold; color: #7a4b00; background: #fff3cd; "
-                "border: 1px solid #d6b656; border-radius: 3px;"
+                STYL_STAVU["neutral"]
+                if neutralni
+                else (
+                    "font-weight: bold; color: #7a4b00; background: #fff3cd; "
+                    "border: 1px solid #d6b656; border-radius: 3px;"
+                )
             )
             return label
         stav = row_status(
@@ -4511,6 +4697,8 @@ class SetreniDialog(QDialog):
                 "font-weight: bold; color: #7a4b00; background: #fff3cd; "
                 "border: 1px solid #d6b656; border-radius: 3px;"
             )
+        if neutralni:
+            label.setStyleSheet(STYL_STAVU["neutral"])
         return label
 
     def _viditelne_admin_radky(self, rows):
@@ -4577,9 +4765,17 @@ class SetreniDialog(QDialog):
         for text in uvod:
             popisek = QLabel(text)
             popisek.setWordWrap(True)
-            popisek.setObjectName(
-                "RecordUpdateReason" if text.startswith("Důvod:") else "InfoText"
-            )
+            if text.startswith("Důvod zrušení:"):
+                nazev = "RecordUpdateCancellationReason"
+            elif text.startswith("Datum zrušení:"):
+                nazev = "RecordUpdateCancellationDate"
+            elif text.startswith("Čas zrušení:"):
+                nazev = "RecordUpdateCancellationTime"
+            elif text.startswith("Důvod:"):
+                nazev = "RecordUpdateReason"
+            else:
+                nazev = "InfoText"
+            popisek.setObjectName(nazev)
             blok.pridej(popisek)
         for widget in widgety:
             blok.pridej(widget)

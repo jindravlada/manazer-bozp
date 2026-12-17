@@ -220,17 +220,35 @@ class _ZahlaviBloku(QFrame):
         self.setObjectName("RecordBlockHeader")
         self.setProperty("recordHeader", True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.nastav_navaznost(False)
+        self._neutralni = False
+        self._navazuje_dolu = False
+        self._kresli()
 
     def nastav_navaznost(self, navazuje_dolu: bool) -> None:
-        spodni = "0" if navazuje_dolu else "4px"
+        self._navazuje_dolu = navazuje_dolu
+        self._kresli()
+
+    def nastav_neutralni(self, neutralni: bool) -> None:
+        self._neutralni = neutralni
+        self._kresli()
+
+    def _kresli(self) -> None:
+        spodni = "0" if self._navazuje_dolu else "4px"
+        if self._neutralni:
+            pozadi = "#f3f4f6"
+            okraj = "#d1d5db"
+            hover = "#e5e7eb"
+        else:
+            pozadi = "#e8eef5"
+            okraj = "#b7c3d0"
+            hover = "#d9e3ef"
         self.setStyleSheet(
             "QFrame[recordHeader=\"true\"] {"
-            "background: #e8eef5;"
-            "border: 1px solid #b7c3d0;"
+            f"background: {pozadi};"
+            f"border: 1px solid {okraj};"
             f"border-radius: 4px 4px {spodni} {spodni};"
             "}"
-            "QFrame[recordHeader=\"true\"]:hover { background: #d9e3ef; }"
+            f"QFrame[recordHeader=\"true\"]:hover {{ background: {hover}; }}"
         )
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
@@ -246,13 +264,18 @@ class _TeloBloku(QWidget):
         super().__init__(parent)
         self.setObjectName("RecordBlockBody")
         self.setProperty("recordBlockBody", True)
+        self._barva_okraje = QColor("#b7c3d0")
+
+    def nastav_barvu_okraje(self, barva: str) -> None:
+        self._barva_okraje = QColor(barva)
+        self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802
         super().paintEvent(event)
         if self.maximumHeight() == 0 or not self.isVisible():
             return
         painter = QPainter(self)
-        pen = QPen(QColor("#b7c3d0"))
+        pen = QPen(self._barva_okraje)
         pen.setWidth(2)
         painter.setPen(pen)
         pravy = self.width() - 2
@@ -275,6 +298,7 @@ class RozbalovaciBlok(QWidget):
         druh: str,
         rozbaleny: bool,
         podrobnosti: str = "",
+        zobrazit_odznak: bool = True,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -301,7 +325,10 @@ class RozbalovaciBlok(QWidget):
             widget.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         radek.addWidget(self._sipka)
         radek.addWidget(self._nadpis, 1)
-        radek.addWidget(self.odznak)
+        if zobrazit_odznak:
+            radek.addWidget(self.odznak)
+        else:
+            self.odznak.hide()
 
         self.obsah = _TeloBloku()
         self._obsah_layout = QVBoxLayout(self.obsah)
@@ -318,6 +345,14 @@ class RozbalovaciBlok(QWidget):
 
     def pridej(self, widget: QWidget) -> None:
         self._obsah_layout.addWidget(widget)
+
+    def nastav_neutralni_zobrazeni(self) -> None:
+        """Šedé záhlaví a okraj. Stavový odznak si ponechá vlastní styl."""
+        self.zahlavi.nastav_neutralni(True)
+        self.obsah.nastav_barvu_okraje("#d1d5db")
+        self.obsah.setStyleSheet("QWidget#RecordBlockBody { background: #f8f9fa; }")
+        self._sipka.setStyleSheet("font-weight: bold; color: #334155;")
+        self._nadpis.setStyleSheet("font-weight: bold; color: #1f2937;")
 
     def oznaceni(self) -> str:
         return self._oznaceni
@@ -541,6 +576,7 @@ class PrilepeneZahlavi(_ZahlaviBloku):
             self._aktivni = None
             return
         self._aktivni = kandidat
+        self.nastav_neutralni(kandidat.zahlavi._neutralni)
         self._sipka.setText(kandidat._sipka.text())
         self._nadpis.setText(kandidat.text_zahlavi())
         self._odznak.setText(kandidat.odznak.text())
