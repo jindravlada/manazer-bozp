@@ -34,9 +34,6 @@ with patch.object(Path, "home", return_value=_TMP):
     from core.theme.status_colors import STATUS_DONE_BG, STATUS_WARNING_BG
     from moduly.kniha_urazu.modely.accident import Accident
     from moduly.kniha_urazu.modely.investigation import AccidentInvestigation
-    from moduly.kniha_urazu.sluzby.accident_case_closure import (
-        evaluate_accident_case_closure,
-    )
     from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
         METHOD_PORTAL_SUIP,
         OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL,
@@ -268,35 +265,6 @@ class CiziZamestnanecMatrixTestCase(unittest.TestCase):
                     ]
                 },
             )
-        )
-
-    def test_notice_does_not_block_case_closure(self) -> None:
-        foreign = _Stub(dalsi_zamestnavatel_typ=CIZI, druh_urazu=KIND_OTHER)
-        plain = _Stub(druh_urazu=KIND_OTHER)
-        foreign_check = evaluate_accident_case_closure(foreign, saved_data={})
-        plain_check = evaluate_accident_case_closure(
-            plain,
-            saved_data={},
-            union_organization_active=True,
-        )
-        self.assertTrue(foreign_check.allowed)
-        self.assertNotIn(NOTICE_LABEL, foreign_check.unfinished_labels)
-        self.assertFalse(plain_check.allowed)
-        self.assertIn(
-            OBLIGATION_LABELS[OBLIGATION_OO_OHLASENI],
-            plain_check.unfinished_labels,
-        )
-        serious = _Stub(dalsi_zamestnavatel_typ=CIZI, druh_urazu=KIND_SERIOUS)
-        serious_plain = _Stub(druh_urazu=KIND_SERIOUS)
-        self.assertTrue(evaluate_accident_case_closure(serious, saved_data={}).allowed)
-        serious_check = evaluate_accident_case_closure(
-            serious_plain,
-            saved_data={},
-            union_organization_active=False,
-        )
-        self.assertIn(
-            OBLIGATION_LABELS[OBLIGATION_OIP_OBU_OHLASENI],
-            serious_check.unfinished_labels,
         )
 
 

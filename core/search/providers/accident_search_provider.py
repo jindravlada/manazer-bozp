@@ -60,7 +60,6 @@ class AccidentSearchProvider(SearchProvider):
                     employee_name,
                     accident.workplace_name or accident.pracoviste,
                     accident_date,
-                    accident.status,
                 )
                 if part
             )
@@ -76,7 +75,6 @@ class AccidentSearchProvider(SearchProvider):
                     module_key=self.module_key,
                     group_label=self.module_label,
                     priority=priority,
-                    metadata={"status": accident.status},
                 )
             )
 

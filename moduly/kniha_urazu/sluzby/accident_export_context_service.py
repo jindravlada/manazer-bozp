@@ -95,15 +95,11 @@ class AccidentExportContext:
         return getattr(accident, "investigation_started_at", None)
 
     def investigation_closed_at(self) -> date | None:
-        if self.has_mu:
-            zaver = _parse_json(self.mu_investigation.zaver_json)
-            closed = self._parse_date_value(zaver.get("uzavreni_datum"))
-            if closed is not None:
-                return closed
-        legacy = self.legacy_data.get("admin_ukonceni")
-        if legacy:
-            return self._parse_date_value(legacy)
-        return None
+        """Datum ukončení jen z dokončeného spisu MU."""
+        if not self.has_mu or self.mu_investigation.status != MU_STATUS_DOKONCENO:
+            return None
+        zaver = _parse_json(self.mu_investigation.zaver_json)
+        return self._parse_date_value(zaver.get("uzavreni_datum"))
 
     def investigator_name(self) -> str:
         if self.has_mu:
@@ -126,13 +122,6 @@ class AccidentExportContext:
         if self.has_mu and _text(self.mu_investigation.status):
             return _text(self.mu_investigation.status)
         return "Zahájeno"
-
-    def case_closed_label(self, accident) -> str:
-        if self.has_mu and self.mu_investigation.status == MU_STATUS_DOKONCENO:
-            return "ANO"
-        if self.legacy_data.get("admin_pripad_uzavren") in ("ANO", "NE"):
-            return self.legacy_data.get("admin_pripad_uzavren")
-        return "ANO" if getattr(accident, "closed", False) else "NE"
 
     def collect_tasks(self):
         tasks = []

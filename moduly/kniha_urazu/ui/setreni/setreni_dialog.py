@@ -44,19 +44,6 @@ from core.widgets.editor_dialog_controller import (
     set_editor_save_enabled,
 )
 from moduly.kniha_urazu.ui.setreni.accident_findings_widget import AccidentFindingsWidget
-from moduly.kniha_urazu.sluzby.accident_case_closure import (
-    AccidentCaseClosureCheck,
-    CASE_CLOSED_LABEL,
-    CASE_CLOSED_NO,
-    CASE_CLOSED_YES,
-    CLOSURE_BLOCKED_TITLE,
-    CLOSURE_DATE_LABEL,
-    UNFINISHED_INVESTIGATION_CLOSURE_QUESTION,
-    UNFINISHED_INVESTIGATION_CLOSURE_TITLE,
-    evaluate_accident_case_closure,
-    has_unfinished_mu_investigation,
-    is_saved_case_closed,
-)
 from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
     CSSZ_STATUS_DONE,
     CSSZ_STATUS_OPTIONAL,
@@ -110,7 +97,6 @@ from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
     zakonna_row_ui_state,
     zakonna_together_checkbox_default,
 )
-from moduly.kniha_urazu.sluzby.accident_service import accident_service
 from moduly.kniha_urazu.sluzby.investigation_service import investigation_service
 from core.services.attachment_service import attachment_service
 from moduly.nastaveni.sluzby.settings_service import settings_service
@@ -161,27 +147,12 @@ class _ReportingEditorController(EditorDialogController):
             button.setEnabled(True)
 
 
-def unfinished_investigation_closure_box(parent=None) -> QMessageBox:
-    """Potvrzení administrativního uzavření při nedokončeném vyšetřování MU."""
-    box = QMessageBox(parent)
-    box.setIcon(QMessageBox.Icon.Question)
-    box.setWindowTitle(UNFINISHED_INVESTIGATION_CLOSURE_TITLE)
-    box.setText(UNFINISHED_INVESTIGATION_CLOSURE_QUESTION)
-    box.setStandardButtons(
-        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
-    )
-    box.setDefaultButton(QMessageBox.StandardButton.No)
-    yes_button = box.button(QMessageBox.StandardButton.Yes)
-    no_button = box.button(QMessageBox.StandardButton.No)
-    if yes_button is not None:
-        yes_button.setText("Ano")
-    if no_button is not None:
-        no_button.setText("Ne")
-    return box
+# Historické klíče administrativního uzavření. Uložení je jen opíše, nové nezakládá.
+_HISTORICKE_KLICE_UZAVRENI = ("admin_pripad_uzavren", "admin_ukonceni")
 
 
 class SetreniDialog(QDialog):
-    """Administrativní karta pracovního úrazu (ohlášení, záznam o úrazu, ukončení)."""
+    """Administrativní karta pracovního úrazu (ohlášení a záznam o úrazu)."""
 
     def __init__(self, parent=None, accident=None, *, focus_obligation_key=None):
         super().__init__(parent)
@@ -382,26 +353,24 @@ class SetreniDialog(QDialog):
         self._capture_baseline()
         return True
 
-    def _stored_case_closed_choice(self) -> bool:
-        saved = self._zajisteni_saved_data if isinstance(self._zajisteni_saved_data, dict) else {}
-        return str(saved.get("admin_pripad_uzavren") or "").strip().upper() == CASE_CLOSED_YES
+    def _historicke_uzavreni(self) -> dict:
+        """Vrátí jen klíče, které v šetření už jsou. Chybějící nezakládá."""
+        stored = self._zajisteni_saved_data if isinstance(self._zajisteni_saved_data, dict) else {}
+        return {
+            key: stored[key]
+            for key in _HISTORICKE_KLICE_UZAVRENI
+            if key in stored
+        }
 
     def _save_administrativa(self) -> None:
         if self.accident is None:
             return
-        previous_closed = self._stored_case_closed_choice()
-        self._apply_case_closure_guard()
         merged = dict(self._zajisteni_saved_data)
         merged.update(self._administrativa_save_data())
         investigation_service.save_zajisteni_dukazu(
             self.accident.id,
             json.dumps(merged, ensure_ascii=False),
         )
-        closed = merged.get("admin_pripad_uzavren") == CASE_CLOSED_YES
-        if closed != previous_closed:
-            updated = accident_service.update_accident(self.accident.id, closed=closed)
-            if updated is not None:
-                self.accident = updated
         from moduly.kniha_urazu.sluzby.accident_reporting_task_service import (
             accident_reporting_task_service,
         )
@@ -411,55 +380,6 @@ class SetreniDialog(QDialog):
             saved_data=merged,
         )
         self._zajisteni_saved_data = merged
-
-    def _was_case_closed(self) -> bool:
-        return is_saved_case_closed(self._zajisteni_saved_data, self.accident)
-
-    def _evaluate_case_closure(self) -> AccidentCaseClosureCheck:
-        merged = dict(self._zajisteni_saved_data)
-        merged.update(self._administrativa_save_data())
-        return evaluate_accident_case_closure(
-            self.accident,
-            saved_data=merged,
-            today=date.today(),
-        )
-
-    def _connect_case_closure_guard(self) -> None:
-        if not hasattr(self, "admin_pripad_uzavren"):
-            return
-        for child in self.admin_pripad_uzavren.findChildren(QRadioButton):
-            if child.text() == CASE_CLOSED_YES:
-                child.toggled.connect(self._on_case_closed_toggled)
-
-    def _on_case_closed_toggled(self, checked: bool) -> None:
-        if not checked:
-            return
-        if self._was_case_closed():
-            return
-        self._apply_case_closure_guard(show_message=True)
-        if self._radio_choice_value(self.admin_pripad_uzavren) != CASE_CLOSED_YES:
-            return
-        self._confirm_unfinished_investigation_closure()
-
-    def _confirm_unfinished_investigation_closure(self) -> None:
-        accident_id = getattr(self.accident, "id", None)
-        if not has_unfinished_mu_investigation(accident_id):
-            return
-        answer = unfinished_investigation_closure_box(self).exec()
-        if answer != QMessageBox.StandardButton.Yes:
-            self._set_radio_choice(self.admin_pripad_uzavren, CASE_CLOSED_NO)
-
-    def _apply_case_closure_guard(self, *, show_message: bool = True) -> None:
-        if self._radio_choice_value(self.admin_pripad_uzavren) != CASE_CLOSED_YES:
-            return
-        if self._was_case_closed():
-            return
-        check = self._evaluate_case_closure()
-        if check.allowed:
-            return
-        self._set_radio_choice(self.admin_pripad_uzavren, CASE_CLOSED_NO)
-        if show_message and check.message:
-            QMessageBox.warning(self, CLOSURE_BLOCKED_TITLE, check.message)
 
     def _open_mu_investigation(self) -> None:
         if self.accident is None:
@@ -474,8 +394,7 @@ class SetreniDialog(QDialog):
             "admin_setreni_funkce": self.admin_setreni_funkce.text().strip(),
             "admin_zahajeni": self._date_to_json(self.admin_zahajeni),
             "admin_duvod_pozde": self.admin_duvod_pozde.text().strip(),
-            "admin_ukonceni": self._date_to_json(self.admin_ukonceni),
-            "admin_pripad_uzavren": self._radio_choice_value(self.admin_pripad_uzavren),
+            **self._historicke_uzavreni(),
             "admin_ohlaseni": self._admin_rows_data(self.admin_ohlaseni_rows),
             "admin_zaslani": self._admin_rows_data(self._admin_all_zaslani_rows()),
         }
@@ -1021,8 +940,7 @@ class SetreniDialog(QDialog):
             "admin_setreni_funkce": self.admin_setreni_funkce.text().strip(),
             "admin_zahajeni": self._date_to_json(self.admin_zahajeni),
             "admin_duvod_pozde": self.admin_duvod_pozde.text().strip(),
-            "admin_ukonceni": self._date_to_json(self.admin_ukonceni),
-            "admin_pripad_uzavren": self._radio_choice_value(self.admin_pripad_uzavren),
+            **self._historicke_uzavreni(),
             "admin_ohlaseni": self._admin_rows_data(self.admin_ohlaseni_rows),
             "admin_zaslani": self._admin_rows_data(self._admin_all_zaslani_rows()),
         }
@@ -3231,15 +3149,6 @@ class SetreniDialog(QDialog):
         self.admin_zahajeni.dateChanged.connect(self._refresh_admin_zahajeni_warning)
         self.admin_duvod_pozde = QLineEdit(saved.get("admin_duvod_pozde", ""))
         self.admin_duvod_pozde.setPlaceholderText("Stručný důvod pozdějšího zahájení šetření.")
-        self.admin_ukonceni = self._new_date_edit()
-        if saved.get("admin_ukonceni"):
-            self._set_date_widget(self.admin_ukonceni, saved.get("admin_ukonceni"))
-        self.admin_pripad_uzavren = self._radio_choice(["ANO", "NE"])
-        self._set_radio_choice(
-            self.admin_pripad_uzavren,
-            saved.get("admin_pripad_uzavren", CASE_CLOSED_NO),
-        )
-        self._connect_case_closure_guard()
 
         def saved_row(rows, *, key="", name=""):
             for item in rows or []:
@@ -3876,10 +3785,6 @@ class SetreniDialog(QDialog):
                 nemocenske_layout.addWidget(self._admin_row_group(row, "odeslání"))
             layout.addWidget(nemocenske)
 
-        end_form = QFormLayout()
-        end_form.addRow(f"{CLOSURE_DATE_LABEL}:", self.admin_ukonceni)
-        end_form.addRow(f"{CASE_CLOSED_LABEL}:", self.admin_pripad_uzavren)
-        layout.addLayout(end_form)
         layout.addStretch()
         scroll.setWidget(content)
         outer.addWidget(scroll)
