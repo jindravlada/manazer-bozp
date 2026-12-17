@@ -294,7 +294,7 @@ class AccidentService:
     def _automaticke_zmeny_pri_ulozeni(self, session, accident) -> tuple:
         """Produkční uložení automatický důvod nezakládá.
 
-        Prvotní DPN umí sestavit ``zapsat_prvotni_dpn``. Tohle uložení ji nevolá.
+        Prvotní i další DPN umí sestavit ``zapsat_obdobi_dpn``. Tohle uložení je nevolá.
         """
         return ()
 

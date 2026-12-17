@@ -9,7 +9,8 @@ a kotvu nekopíruje. Ruční důvod se nevybírá ani nepřepisuje. Odeslaná, s
 zrušená a přesunutá verze se nepřepisuje. Stažený důvod zůstává na své verzi
 jako neaktivní. Nová verze vzniká jen při zrušení aktualizace bez platného důvodu.
 
-Prvotní DPN je jeden slot ``dpn:prvotni``. Produkční uložení úrazu ho nevolá.
+Prvotní DPN je slot ``dpn:prvotni``. Další období je slot ``dpn:obdobi:{id}``
+podle trvalého čísla řádku. Produkční uložení úrazu tyto sloty nevolá.
 """
 
 from __future__ import annotations
@@ -502,26 +503,77 @@ def zapsat_prvotni_dpn(session: Session, accident, dpn_od, dpn_do) -> None:
     Transakci neotevírá. Druh pracovního úrazu nemění. Stejná data důvod nezaloží.
     Rozpracovaný důvod popisuje rozdíl vůči uchované výchozí hodnotě.
     """
+    zapsat_obdobi_dpn(session, accident, dpn_od, dpn_do, None)
+
+
+def zapsat_obdobi_dpn(session: Session, accident, dpn_od, dpn_do, opakovane) -> None:
+    """Zapíše prvotní DPN a další období v jednom volání.
+
+    ``opakovane`` ``None`` znamená, že se další období nemění. Jinak je to
+    úplný návrh: chybějící uložené období se odstraní. Pořadí návrhu důvod
+    nezakládá. Transakci neotevírá a druh úrazu nemění.
+    """
     pred_od = _datum_dpn(accident.dpn_od)
     pred_do = _datum_dpn(accident.dpn_do)
     po_od = _datum_dpn(dpn_od)
     po_do = _datum_dpn(dpn_do)
     accident.dpn_od = po_od
     accident.dpn_do = po_do
-    if pred_od == po_od and pred_do == po_do:
-        zpracovat_automaticke_zmeny(session, int(accident.id), ())
-        return
-    vychozi_od, vychozi_do = _uchovana_vychozi_prvotni_dpn(
-        session,
-        int(accident.id),
-        pred_od,
-        pred_do,
-    )
-    zpracovat_automaticke_zmeny(
-        session,
-        int(accident.id),
-        (_zmena_vuci_vychozi(vychozi_od, vychozi_do, po_od, po_do),),
-    )
+    polozky: list[AutomatickaZmena] = []
+    if (pred_od, pred_do) != (po_od, po_do):
+        vychozi_od, vychozi_do = _uchovana_vychozi_prvotni_dpn(
+            session,
+            int(accident.id),
+            pred_od,
+            pred_do,
+        )
+        polozky.append(_zmena_vuci_vychozi(vychozi_od, vychozi_do, po_od, po_do))
+    if opakovane is not None:
+        polozky.extend(_zapsat_dalsi_obdobi(session, accident, opakovane))
+    zpracovat_automaticke_zmeny(session, int(accident.id), polozky)
+
+
+def slot_obdobi_dpn(period_id: int) -> str:
+    """Slot jednoho dalšího období. Číslo je trvalé id řádku, ne pořadí zobrazení."""
+    return f"dpn:obdobi:{int(period_id)}"
+
+
+def duvod_zmeny_obdobi_dpn(
+    pred_od,
+    pred_do,
+    po_od,
+    po_do,
+    *,
+    pred_existovalo: bool,
+    po_existuje: bool,
+) -> str:
+    """Popis jednoho období. Období určují data, ne databázové id."""
+    pred_od = _datum_dpn(pred_od)
+    pred_do = _datum_dpn(pred_do)
+    po_od = _datum_dpn(po_od)
+    po_do = _datum_dpn(po_do)
+    if not pred_existovalo and po_existuje:
+        if po_od is not None and po_do is not None:
+            return (
+                "Vznikla další pracovní neschopnost "
+                f"od {_text_data(po_od)} do {_text_data(po_do)}."
+            )
+        if po_od is not None:
+            return f"Vznikla další pracovní neschopnost od {_text_data(po_od)}."
+        return (
+            "Bylo doplněno datum ukončení další pracovní neschopnosti "
+            f"{_text_data(po_do)}."
+        )
+    if pred_existovalo and not po_existuje:
+        return (
+            "Další pracovní neschopnost"
+            f"{_rozsah_dpn(pred_od, pred_do)} byla odstraněna."
+        )
+    if pred_od != po_od and pred_do != po_do:
+        return _veta_obe_zmeny_obdobi(pred_od, pred_do, po_od, po_do)
+    if pred_od != po_od:
+        return _vete_s_velkym(_veta_zahajeni_obdobi(pred_od, po_od, pred_do))
+    return _vete_s_velkym(_veta_ukonceni_obdobi(pred_od, pred_do, po_do))
 
 
 def rozlozit_kanon_prvotni_dpn(text: str) -> tuple[date | None, date | None] | None:
@@ -639,6 +691,178 @@ def _veta_zahajeni_dpn(pred: date | None, po: date | None) -> str:
         return f"datum zahájení pracovní neschopnosti {_text_data(pred)} bylo odstraněno"
     return (
         "datum zahájení pracovní neschopnosti se změnilo "
+        f"z {_text_data(pred)} na {_text_data(po)}"
+    )
+
+
+def _zapsat_dalsi_obdobi(session: Session, accident, opakovane) -> tuple[AutomatickaZmena, ...]:
+    pred = _snimek_obdobi(session, int(accident.id))
+    from moduly.kniha_urazu.sluzby.accident_episode_service import (
+        ZmenyObdobi,
+        _polozka_navrhu,
+        aplikovat_zmeny_obdobi,
+    )
+
+    navrh = tuple(_polozka_navrhu(polozka) for polozka in opakovane)
+    aplikovat_zmeny_obdobi(
+        session,
+        accident,
+        ZmenyObdobi(opakovane_dpn=navrh, hospitalizace=None),
+    )
+    po = _snimek_obdobi(session, int(accident.id))
+    return _zmeny_mezi_obdobimi(session, int(accident.id), pred, po)
+
+
+def _snimek_obdobi(
+    session: Session,
+    accident_id: int,
+) -> dict[int, tuple[date | None, date | None]]:
+    from moduly.kniha_urazu.modely.accident_dpn_period import AccidentDpnPeriod
+
+    radky = session.scalars(
+        select(AccidentDpnPeriod).where(AccidentDpnPeriod.accident_id == accident_id)
+    ).all()
+    return {
+        int(radek.id): (_datum_dpn(radek.zahajeni), _datum_dpn(radek.ukonceni))
+        for radek in radky
+    }
+
+
+def _zmeny_mezi_obdobimi(
+    session: Session,
+    accident_id: int,
+    pred: dict[int, tuple[date | None, date | None]],
+    po: dict[int, tuple[date | None, date | None]],
+) -> tuple[AutomatickaZmena, ...]:
+    zmeny = []
+    for period_id in sorted(set(pred) | set(po)):
+        pred_stav = pred.get(period_id)
+        po_stav = po.get(period_id)
+        if pred_stav == po_stav:
+            continue
+        vychozi = _uchovany_stav_obdobi(session, accident_id, period_id, pred_stav)
+        zmeny.append(_zmena_obdobi(period_id, vychozi, po_stav))
+    return tuple(zmeny)
+
+
+def _uchovany_stav_obdobi(
+    session: Session,
+    accident_id: int,
+    period_id: int,
+    pred_stav: tuple[date | None, date | None] | None,
+) -> tuple[date | None, date | None] | None:
+    verze = _neodeslana_aktualizace(session, accident_id)
+    otevrena = _otevrena_kotva(session, accident_id, slot_obdobi_dpn(period_id), verze)
+    if otevrena is None:
+        return pred_stav
+    kotva, _duvod_radku = otevrena
+    kanon = kotva.kanon_vychozi or ""
+    if otisk_kanonicky(kanon) != kotva.otisk_vychozi:
+        return pred_stav
+    if kanon == "":
+        return None
+    rozlozene = rozlozit_kanon_prvotni_dpn(kanon)
+    if rozlozene is None:
+        return pred_stav
+    return rozlozene
+
+
+def _zmena_obdobi(
+    period_id: int,
+    vychozi: tuple[date | None, date | None] | None,
+    aktualni: tuple[date | None, date | None] | None,
+) -> AutomatickaZmena:
+    if vychozi == aktualni:
+        duvod = "Návrat k výchozím údajům další pracovní neschopnosti."
+    else:
+        pred_od, pred_do = (None, None) if vychozi is None else vychozi
+        po_od, po_do = (None, None) if aktualni is None else aktualni
+        duvod = duvod_zmeny_obdobi_dpn(
+            pred_od,
+            pred_do,
+            po_od,
+            po_do,
+            pred_existovalo=vychozi is not None,
+            po_existuje=aktualni is not None,
+        )
+    return AutomatickaZmena(
+        slot=slot_obdobi_dpn(period_id),
+        puvod=PUVOD_DPN,
+        vychozi="" if vychozi is None else kanon_prvotni_dpn(vychozi[0], vychozi[1]),
+        hodnota="" if aktualni is None else kanon_prvotni_dpn(aktualni[0], aktualni[1]),
+        duvod=duvod,
+    )
+
+
+def _vete_s_velkym(text: str) -> str:
+    return text[:1].upper() + text[1:] + "."
+
+
+def _veta_obe_zmeny_obdobi(pred_od, pred_do, po_od, po_do) -> str:
+    """Jedna věta pro současnou změnu zahájení i ukončení."""
+    oznaceni = _oznaceni_obdobi(pred_od, pred_do)
+    if pred_do is None and po_do is not None:
+        ukonceni = f"pracovní neschopnost byla ukončena {_text_data(po_do)}"
+    elif pred_do is not None and po_do is None:
+        ukonceni = "datum ukončení bylo odstraněno"
+    else:
+        ukonceni = (
+            "datum ukončení se změnilo "
+            f"z {_text_data(pred_do)} na {_text_data(po_do)}"
+        )
+    return (
+        f"U další pracovní neschopnosti {oznaceni} se datum zahájení změnilo "
+        f"z {_text_data(pred_od)} na {_text_data(po_od)} a {ukonceni}."
+    )
+
+
+def _oznaceni_obdobi(zahajeni: date | None, ukonceni: date | None) -> str:
+    if zahajeni is not None and ukonceni is not None:
+        return f"od {_text_data(zahajeni)} do {_text_data(ukonceni)}"
+    if zahajeni is not None:
+        return f"od {_text_data(zahajeni)}"
+    if ukonceni is not None:
+        return f"ukončené {_text_data(ukonceni)}"
+    return "bez uvedených dat"
+
+
+def _veta_zahajeni_obdobi(
+    pred: date | None,
+    po: date | None,
+    ukonceni: date | None,
+) -> str:
+    oznaceni = _oznaceni_obdobi(pred, ukonceni)
+    if pred is None:
+        return (
+            "bylo doplněno datum zahájení další pracovní neschopnosti "
+            f"{_text_data(po)}"
+        )
+    if po is None:
+        return f"datum zahájení další pracovní neschopnosti {oznaceni} bylo odstraněno"
+    return (
+        f"datum zahájení další pracovní neschopnosti {oznaceni} se změnilo "
+        f"z {_text_data(pred)} na {_text_data(po)}"
+    )
+
+
+def _veta_ukonceni_obdobi(
+    zahajeni: date | None,
+    pred: date | None,
+    po: date | None,
+) -> str:
+    if pred is None:
+        return (
+            f"další pracovní neschopnost {_oznaceni_obdobi(zahajeni, None)} "
+            f"byla ukončena {_text_data(po)}"
+        )
+    if po is None:
+        return (
+            "datum ukončení další pracovní neschopnosti "
+            f"{_oznaceni_obdobi(zahajeni, pred)} bylo odstraněno"
+        )
+    return (
+        "datum ukončení další pracovní neschopnosti "
+        f"{_oznaceni_obdobi(zahajeni, None)} se změnilo "
         f"z {_text_data(pred)} na {_text_data(po)}"
     )
 
