@@ -167,11 +167,11 @@ class AccidentService:
         ):
             self._overit_zmenu_obdobi(accident, data)
             self._overit_stav_hospitalizace(accident_id, data)
-            previous_dpn_do = accident.dpn_do
-            for key, value in data.items():
-                if hasattr(accident, key):
-                    setattr(accident, key, value)
-            saved = self.repository.update(accident)
+            saved, previous_dpn_do = self._zapsat_ulozeni_urazu(
+                accident_id,
+                data,
+                None,
+            )
         else:
             saved, previous_dpn_do = self._zapis_zmenu_urazu_s_obdobimi(
                 accident_id,
@@ -179,8 +179,8 @@ class AccidentService:
                 navrh_obdobi,
                 navrh_hospitalizace,
             )
-            if saved is None:
-                return None
+        if saved is None:
+            return None
         self._dokonci_zmenu_urazu(
             saved,
             previous_dpn_do=previous_dpn_do,
@@ -259,12 +259,16 @@ class AccidentService:
         navrh_obdobi,
         navrh_hospitalizace,
     ):
+        zmeny = self._zmeny_obdobi(navrh_obdobi, navrh_hospitalizace)
+        return self._zapsat_ulozeni_urazu(accident_id, data, zmeny)
+
+    def _zapsat_ulozeni_urazu(self, accident_id: int, data: dict, zmeny_obdobi):
+        """Jedna transakce pro údaje úrazu a případné automatické důvody."""
         from core.database.session import transaction
-        from moduly.kniha_urazu.sluzby.accident_episode_service import (
-            aplikovat_zmeny_obdobi,
+        from moduly.kniha_urazu.sluzby.accident_record_version_service import (
+            accident_record_version_service,
         )
 
-        zmeny = self._zmeny_obdobi(navrh_obdobi, navrh_hospitalizace)
         with transaction() as session:
             accident = session.get(Accident, accident_id)
             if accident is None:
@@ -273,9 +277,23 @@ class AccidentService:
             for key, value in data.items():
                 if hasattr(accident, key):
                     setattr(accident, key, value)
-            aplikovat_zmeny_obdobi(session, accident, zmeny)
+            if zmeny_obdobi is not None:
+                from moduly.kniha_urazu.sluzby.accident_episode_service import (
+                    aplikovat_zmeny_obdobi,
+                )
+
+                aplikovat_zmeny_obdobi(session, accident, zmeny_obdobi)
+            accident_record_version_service.zpracovat_automaticke_zmeny(
+                session,
+                int(accident.id),
+                self._automaticke_zmeny_pri_ulozeni(session, accident),
+            )
         saved = self.repository.get_by_id(accident_id)
         return saved, previous_dpn_do
+
+    def _automaticke_zmeny_pri_ulozeni(self, session, accident) -> tuple:
+        """Sestavení slotů doplní další etapy. Teď se žádná změna nehlásí."""
+        return ()
 
     def _zmeny_obdobi(self, navrh_obdobi, navrh_hospitalizace):
         from moduly.kniha_urazu.sluzby.accident_episode_service import (

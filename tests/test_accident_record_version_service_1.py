@@ -468,7 +468,7 @@ class AccidentRecordVersionServiceTestCase(unittest.TestCase):
                 )
             }
             stored = connection.execute(
-                "SELECT duvod, klic_zmeny FROM accident_record_version_reasons"
+                "SELECT duvod, klic_zmeny, aktivni FROM accident_record_version_reasons"
             ).fetchone()
             index = connection.execute(
                 "SELECT sql FROM sqlite_master WHERE name = 'uq_accident_record_reason_klic'"
@@ -476,7 +476,8 @@ class AccidentRecordVersionServiceTestCase(unittest.TestCase):
         finally:
             connection.close()
         self.assertIn("klic_zmeny", columns)
-        self.assertEqual(stored, ("Starší důvod", ""))
+        self.assertIn("aktivni", columns)
+        self.assertEqual(stored, ("Starší důvod", "", 1))
         self.assertIn("klic_zmeny <> ''", index[0])
 
     def _zmena(self, accident_id: int, klic: str, **kwargs):

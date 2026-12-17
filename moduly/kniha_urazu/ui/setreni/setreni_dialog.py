@@ -4342,7 +4342,9 @@ class SetreniDialog(QDialog):
             zahlavi.nastav_bloky(self.nahled_bloky)
 
     def _pridej_blok_verze(self, verze, vynutit_rozbaleni: bool, navrhy=()) -> None:
-        duvody = [duvod.duvod for duvod in accident_record_version_service.nacti_duvody(verze.id)]
+        zaznamy = accident_record_version_service.nacti_duvody(verze.id)
+        duvody = [duvod.duvod for duvod in zaznamy if duvod.aktivni]
+        neaktivni = [duvod.duvod for duvod in zaznamy if not duvod.aktivni]
         duvody.extend(navrh["duvod"] for navrh in navrhy if navrh.get("duvod"))
         datum = verze.datum_zjisteni
         poznamka = verze.poznamka_zjisteni
@@ -4376,6 +4378,8 @@ class SetreniDialog(QDialog):
         ]
         if veta_archivu:
             formulare = [self._sekce_historie_povinnosti(formulare, veta_archivu)]
+        if neaktivni:
+            formulare.insert(0, self._sekce_historie_duvodu(neaktivni))
         self._pridej_verzi_nahledu(
             self._aktualizace_layout,
             blok_verze,
@@ -4469,6 +4473,35 @@ class SetreniDialog(QDialog):
             uvod.append(f"Poznámka ke zjištění: {poznamka}")
         uvod.extend(f"Důvod: {duvod}" for duvod in duvody)
         return uvod
+
+    def _sekce_historie_duvodu(self, duvody: list[str]) -> QWidget:
+        obal = QWidget()
+        rozlozeni = QVBoxLayout(obal)
+        rozlozeni.setContentsMargins(0, 0, 0, 0)
+        rozlozeni.setSpacing(8)
+        info = QLabel(
+            "Neaktivní důvod zůstává v historii aktualizace a plnění povinností neovlivňuje."
+        )
+        info.setObjectName("RecordUpdateInactiveReasonNotice")
+        info.setWordWrap(True)
+        info.setStyleSheet("color: #64748b;")
+        rozlozeni.addWidget(info)
+        historie = RozbalovaciBlok(
+            oznaceni="Historie důvodů",
+            stav="",
+            druh="neutral",
+            rozbaleny=False,
+            zobrazit_odznak=False,
+        )
+        historie.setObjectName("RecordUpdateInactiveReasonHistory")
+        historie.nastav_neutralni_zobrazeni()
+        for text in duvody:
+            popisek = QLabel(f"Důvod: {text}")
+            popisek.setObjectName("RecordUpdateInactiveReason")
+            popisek.setWordWrap(True)
+            historie.pridej(popisek)
+        rozlozeni.addWidget(historie)
+        return obal
 
     def _sekce_historie_povinnosti(self, widgety, veta: str) -> QWidget:
         obal = QWidget()

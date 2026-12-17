@@ -110,6 +110,7 @@ def initialize_database() -> None:
         AccidentHospitalization,
     )
     from moduly.kniha_urazu.modely.accident_record_version import (  # noqa: F401
+        AccidentRecordChangeIdentity,
         AccidentRecordObligation,
         AccidentRecordObligationRecipient,
         AccidentRecordVersion,
@@ -1185,6 +1186,11 @@ def _ensure_accident_record_reason_shape() -> None:
             "accident_record_version_reasons",
             "klic_zmeny VARCHAR(200) NOT NULL DEFAULT ''",
         )
+    if "aktivni" not in _table_columns("accident_record_version_reasons"):
+        _add_column(
+            "accident_record_version_reasons",
+            "aktivni INTEGER NOT NULL DEFAULT 1 CHECK (aktivni IN (0, 1))",
+        )
     with _db_engine().connect() as connection:
         connection.execute(
             text(
@@ -1594,6 +1600,8 @@ def _ensure_accident_record_version_guards() -> None:
             WHERE version_id IN (
                 SELECT id FROM accident_record_versions WHERE accident_id = OLD.id
             );
+            DELETE FROM accident_record_change_identities
+            WHERE accident_id = OLD.id;
             DELETE FROM accident_record_versions WHERE accident_id = OLD.id;
         END
         """,

@@ -14,6 +14,11 @@ aktualizace přijme další důvod. Odeslaná nebo splněná aktualizace už dal
 důvod nepřijme; vznikne další číslo i tehdy, když její navazující povinnosti
 ještě nejsou splněné.
 
+Automatická změna se zapisuje ve stejné transakci jako uložení úrazu a jen
+když volající předá skutečnou změnu slotu. Prázdný seznam nic nezaloží.
+Ruční důvod ani řádek odeslané, splněné, zrušené nebo přesunuté verze se
+tímto zápisem nepřepisuje.
+
 Stejná změna se pozná podle klíče změny v rámci úrazu. Shodný klíč, původ
 a znění se jen vrátí. Jiný původ nebo jiné znění téhož klíče se odmítne.
 Nová změna stejného původu má jiný klíč, i když má stejné znění důvodu.
@@ -165,6 +170,7 @@ class DuvodVerze:
     puvod: str
     duvod: str
     klic_zmeny: str
+    aktivni: bool = True
 
 
 @dataclass(frozen=True)
@@ -531,6 +537,17 @@ class AccidentRecordVersionService:
             session.flush()
             return _verze_z(verze)
 
+    def zpracovat_automaticke_zmeny(self, session: Session, accident_id: int, zmeny) -> None:
+        """Zapíše automatické důvody do probíhající transakce volajícího.
+
+        Vlastní transakci neotevírá. Prázdný seznam změn nic nezapíše.
+        """
+        from moduly.kniha_urazu.sluzby.accident_record_auto_change import (
+            zpracovat_automaticke_zmeny,
+        )
+
+        zpracovat_automaticke_zmeny(session, int(accident_id), zmeny)
+
     def _vlozit_duvod(
         self,
         session: Session,
@@ -545,6 +562,7 @@ class AccidentRecordVersionService:
             puvod=puvod,
             duvod=duvod,
             klic_zmeny=klic_zmeny,
+            aktivni=1,
         )
         session.add(reason)
         session.flush()
@@ -737,6 +755,7 @@ def _duvod_z(row: AccidentRecordVersionReason) -> DuvodVerze:
         puvod=row.puvod,
         duvod=row.duvod,
         klic_zmeny=row.klic_zmeny,
+        aktivni=bool(row.aktivni),
     )
 
 

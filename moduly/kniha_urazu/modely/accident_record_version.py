@@ -220,6 +220,10 @@ class AccidentRecordVersionReason(Base):
             "length(klic_zmeny) <= 200",
             name="ck_accident_record_reason_klic",
         ),
+        CheckConstraint(
+            "aktivni IN (0, 1)",
+            name="ck_accident_record_reason_aktivni",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -235,6 +239,13 @@ class AccidentRecordVersionReason(Base):
         String(KLIC_ZMENY_MAX_DELKA),
         nullable=False,
         server_default=text("''"),
+    )
+    # 0 je neaktivní historický důvod. Nezakládá povinnosti a není platným důvodem.
+    aktivni: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        server_default=text("1"),
     )
 
 
@@ -383,3 +394,59 @@ class AccidentRecordObligationRecipient(Base):
         nullable=False,
         server_default=text("''"),
     )
+
+
+# Kotva změny zůstává u zdrojového úrazu i poté, co se řádek důvodu přesune.
+# Nenese znění důvodu. Otevřená drží výchozí otisk po dobu rozpracování.
+STAV_IDENTITY_OTEVRENA = "otevrena"
+STAV_IDENTITY_DRZENA = "drzena"
+STAV_IDENTITY_STAZENA = "stazena"
+STAVY_IDENTITY = (
+    STAV_IDENTITY_OTEVRENA,
+    STAV_IDENTITY_DRZENA,
+    STAV_IDENTITY_STAZENA,
+)
+
+
+class AccidentRecordChangeIdentity(Base):
+    """Identita jedné automatické změny. Není kopií řádku důvodu."""
+
+    __tablename__ = "accident_record_change_identities"
+    __table_args__ = (
+        Index(
+            "uq_accident_record_change_identity",
+            "accident_id",
+            "identita",
+            unique=True,
+        ),
+        CheckConstraint(
+            "stav IN ('otevrena', 'drzena', 'stazena')",
+            name="ck_accident_record_change_identity_stav",
+        ),
+        CheckConstraint(
+            "length(identita) = 32",
+            name="ck_accident_record_change_identity_uuid",
+        ),
+        CheckConstraint(
+            "length(otisk_vychozi) = 64 AND length(otisk_stavajici) = 64",
+            name="ck_accident_record_change_identity_otisk",
+        ),
+        CheckConstraint(
+            "length(klic_zmeny) <= 200 AND length(trim(klic_zmeny)) > 0",
+            name="ck_accident_record_change_identity_klic",
+        ),
+        CheckConstraint(
+            "poradi >= 1",
+            name="ck_accident_record_change_identity_poradi",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    accident_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    slot: Mapped[str] = mapped_column(String(40), nullable=False)
+    identita: Mapped[str] = mapped_column(String(32), nullable=False)
+    otisk_vychozi: Mapped[str] = mapped_column(String(64), nullable=False)
+    otisk_stavajici: Mapped[str] = mapped_column(String(64), nullable=False)
+    klic_zmeny: Mapped[str] = mapped_column(String(KLIC_ZMENY_MAX_DELKA), nullable=False)
+    poradi: Mapped[int] = mapped_column(Integer, nullable=False)
+    stav: Mapped[str] = mapped_column(String(20), nullable=False)
