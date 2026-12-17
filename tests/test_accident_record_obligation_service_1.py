@@ -221,7 +221,7 @@ class AccidentRecordObligationServiceTestCase(unittest.TestCase):
         druha = self._zmena(accident_id, "zmena-2", duvod="Další DPN")
         self.assertEqual(druha.verze.poradi, 2)
         self.assertEqual(self._duvody(prvni.verze.id), [("dpn", "Ukončení DPN", "zmena-1")])
-        self.assertEqual(self._stav_verze(prvni.verze.id), "neodeslana")
+        self.assertEqual(self._stav_verze(prvni.verze.id), "odeslana")
 
     def test_historicke_predani_se_nepriradi_prijemcum(self) -> None:
         accident_id = self._accident()

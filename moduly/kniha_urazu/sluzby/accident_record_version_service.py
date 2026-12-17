@@ -4,6 +4,8 @@ Platí jen pro úraz vzniklý od 1. 1. 2026 a jen poté, co byl prvotní záznam
 odeslán. Odeslání se čte ze stávajícího JSON šetření. Tato vrstva JSON
 nezapisuje a migraci nespouští. Interní termín nové aktualizace počítá
 v českých pracovních dnech. Migrovaná aktualizace si ponechá uloženou lhůtu.
+Stav Neodeslána, Odeslána a Splněna se odvozuje z plnění relevantních
+povinností. Zrušená a přesunutá aktualizace se nepřepočítává.
 
 Pořadí 0 je referenční prvotní záznam. Aktualizace začínají od 1. Číslo se
 počítá ze všech verzí úrazu, včetně zrušených a přesunutých. Neodeslaná
@@ -45,6 +47,10 @@ from moduly.kniha_urazu.modely.accident_record_version import (
     PRIJEMCI_SPOLECNE_POVINNOSTI,
     PUVODY_DUVODU,
     STAV_NEODESLANA,
+    STAV_ODESLANA,
+    STAV_PRESUNUTA,
+    STAV_SPLNENA,
+    STAV_ZRUSENA,
     AccidentRecordObligation,
     AccidentRecordObligationRecipient,
     AccidentRecordVersion,
@@ -240,7 +246,7 @@ class AccidentRecordVersionService:
         zpusob: str | _Nezadano = NEZADANO,
         upresneni: str | _Nezadano = NEZADANO,
     ) -> PovinnostVerze:
-        """Zapíše splnění jedné povinnosti. Ostatní povinnosti ani verze nemění."""
+        """Zapíše splnění jedné povinnosti a odvodí stav její aktualizace."""
         from core.database.session import transaction
 
         with transaction() as session:
@@ -263,6 +269,7 @@ class AccidentRecordVersionService:
             verze = session.get(AccidentRecordVersion, int(row.version_id))
             if verze is not None:
                 _nastav_navazujici_terminy(session, verze)
+                _odvodit_stav(session, verze)
             session.flush()
             return _povinnost_z(session, row)
 
@@ -306,6 +313,9 @@ class AccidentRecordVersionService:
                 zpusob=zpusob,
                 upresneni=upresneni,
             )
+            verze = session.get(AccidentRecordVersion, int(povinnost.version_id))
+            if verze is not None:
+                _odvodit_stav(session, verze)
             session.flush()
             return _prijemce_z(row)
 
@@ -473,6 +483,7 @@ class AccidentRecordVersionService:
                 _sladit_prijemce(session, row, ma_byt)
         _nastav_termin_odeslani(session, verze, zkracovat=False)
         _nastav_navazujici_terminy(session, verze)
+        _odvodit_stav(session, verze)
         session.flush()
 
     def _zalozit_povinnost(self, session: Session, version_id: int, klic: str) -> None:
@@ -853,7 +864,11 @@ def _zapsat_lhutu(row: AccidentRecordObligation, navrh: date, *, zkracovat: bool
 
 
 def _termin_lze_stanovit(verze: AccidentRecordVersion) -> bool:
-    return not verze.vznik_migraci and verze.druh == DRUH_AKTUALIZACE
+    return (
+        not verze.vznik_migraci
+        and verze.druh == DRUH_AKTUALIZACE
+        and verze.stav not in {STAV_ZRUSENA, STAV_PRESUNUTA}
+    )
 
 
 def _nastav_termin_odeslani(
@@ -913,6 +928,58 @@ def _nastav_navazujici_terminy(session: Session, verze: AccidentRecordVersion) -
         if row is None or not row.ovlivnuje_splneni or _je_splneno(row):
             continue
         _zapsat_lhutu(row, predani, zkracovat=False)
+
+
+def _odvodit_stav(session: Session, verze: AccidentRecordVersion) -> None:
+    """Neodeslána, Odeslána a Splněna. Zrušenou, přesunutou a referenci nemění."""
+    if (
+        verze.druh != DRUH_AKTUALIZACE
+        or verze.poradi == PORADI_PRVOTNIHO_ZAZNAMU
+        or verze.stav in {STAV_ZRUSENA, STAV_PRESUNUTA}
+    ):
+        return
+    rows = list(
+        session.scalars(
+            select(AccidentRecordObligation).where(
+                AccidentRecordObligation.version_id == int(verze.id)
+            )
+        ).all()
+    )
+    portal = next(
+        (row for row in rows if row.klic == OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL),
+        None,
+    )
+    if portal is None or not _je_splneno(portal):
+        novy = STAV_NEODESLANA
+    else:
+        relevantni = [row for row in rows if row.ovlivnuje_splneni]
+        novy = (
+            STAV_SPLNENA
+            if all(_je_povinnost_splnena(session, row) for row in relevantni)
+            else STAV_ODESLANA
+        )
+    if verze.stav != novy:
+        verze.stav = novy
+
+
+def _je_povinnost_splnena(session: Session, row: AccidentRecordObligation) -> bool:
+    splneno, _castecne = _vyhodnoceni_splneni(session, row)
+    return splneno
+
+
+def _vyhodnoceni_splneni(
+    session: Session,
+    row: AccidentRecordObligation,
+) -> tuple[bool, bool]:
+    if row.klic == OBLIGATION_AKTUALIZACE_OO:
+        prijemci = _prijemci(session, int(row.id))
+        if prijemci:
+            relevantni = [item for item in prijemci if item.ovlivnuje_splneni]
+            hotove = [item for item in relevantni if _je_splneno(item)]
+            splneno = bool(relevantni) and len(hotove) == len(relevantni)
+            castecne = bool(hotove) and len(hotove) < len(relevantni)
+            return splneno, castecne
+    return _je_splneno(row), False
 
 
 def _prijemci(session: Session, obligation_id: int) -> list[AccidentRecordObligationRecipient]:
@@ -988,14 +1055,7 @@ def _prijemce_z(row: AccidentRecordObligationRecipient) -> PredaniPrijemce:
 
 def _povinnost_z(session: Session, row: AccidentRecordObligation) -> PovinnostVerze:
     prijemci = tuple(_prijemce_z(item) for item in _prijemci(session, int(row.id)))
-    if row.klic == OBLIGATION_AKTUALIZACE_OO and prijemci:
-        relevantni = tuple(item for item in prijemci if item.ovlivnuje_splneni)
-        hotove = tuple(item for item in relevantni if item.splneno)
-        splneno = bool(relevantni) and len(hotove) == len(relevantni)
-        castecne = bool(hotove) and len(hotove) < len(relevantni)
-    else:
-        splneno = _je_splneno(row)
-        castecne = False
+    splneno, castecne = _vyhodnoceni_splneni(session, row)
     return PovinnostVerze(
         id=int(row.id),
         version_id=int(row.version_id),
