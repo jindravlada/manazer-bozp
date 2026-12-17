@@ -11,6 +11,7 @@ from core.dashboard.attention_item import (
     ITEM_TYPE_ACCIDENT_DPN_RECORD_UPDATE,
     ITEM_TYPE_ACCIDENT_EXTRAORDINARY_EXAM,
     ITEM_TYPE_ACCIDENT_SIGNED_RECORD,
+    ITEM_TYPE_ACCIDENT_RECORD_OBLIGATION,
     ITEM_TYPE_ACCIDENT_UPDATED_RECORD_DISTRIBUTION,
     ACCIDENT_ATTENTION_ITEM_TYPES,
     ITEM_TYPE_AUDIT,
@@ -926,6 +927,133 @@ def _load_accident_investigation_saved_data(accident_id: int) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+# Krátké názvy povinností aktualizace. Zákonná pojišťovna
+# (zakonna_pojistovna_aktualizace_zou) je otevřený bod před F.10:
+# v evidenci aktualizací ani v tomto zdroji zatím není.
+_KRATKE_NAZVY_POVINNOSTI_AKTUALIZACE = {
+    "aktualizace_oip_obu_portal": "Zaslat aktualizaci záznamu přes Portál SÚIP",
+    "podepsany_aktualizovany_zaznam": "Zajistit podpisy aktualizovaného záznamu",
+    "aktualizace_zp": "Zaslat záznam zdravotní pojišťovně",
+    "aktualizace_zamestnanec": "Předat záznam postiženému zaměstnanci",
+    "aktualizace_rodina": "Předat záznam rodině",
+    "aktualizace_policie": "Zaslat záznam Policii ČR",
+}
+_STAVY_AKTIVNI_AKTUALIZACE = frozenset({"neodeslana", "odeslana"})
+
+
+def _urazy_s_evidenci_aktualizace() -> set[int]:
+    """Úrazy, jejichž aktualizaci už převzala nová evidence.
+
+    Stačí řádek aktualizace. Zrušení, splnění ani přesun převzetí neruší,
+    takže stará upozornění po DPN se nevracejí.
+    """
+    from sqlalchemy import select
+
+    from core.database.session import get_session
+    from moduly.kniha_urazu.modely.accident_record_version import (
+        DRUH_AKTUALIZACE,
+        AccidentRecordVersion,
+    )
+
+    with get_session() as session:
+        ids = session.scalars(
+            select(AccidentRecordVersion.accident_id)
+            .where(AccidentRecordVersion.druh == DRUH_AKTUALIZACE)
+            .distinct()
+        ).all()
+    return {int(value) for value in ids}
+
+
+def _nazev_spolecneho_predani(povinnost) -> str:
+    from moduly.kniha_urazu.modely.accident_record_version import (
+        PRIJEMCE_ODBOROVA_ORGANIZACE,
+        PRIJEMCE_ZASTUPCE_BOZP,
+    )
+
+    kody = {
+        prijemce.prijemce
+        for prijemce in povinnost.prijemci
+        if prijemce.ovlivnuje_splneni
+    }
+    odbory = PRIJEMCE_ODBOROVA_ORGANIZACE in kody
+    zastupce = PRIJEMCE_ZASTUPCE_BOZP in kody
+    if odbory and zastupce:
+        return "Předat záznam odborové organizaci a zástupci zaměstnanců pro BOZP"
+    if zastupce:
+        return "Předat záznam zástupci zaměstnanců pro BOZP"
+    return "Předat záznam odborové organizaci"
+
+
+def _nazev_povinnosti_aktualizace(povinnost) -> str:
+    from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
+        OBLIGATION_AKTUALIZACE_OO,
+    )
+
+    if povinnost.klic == OBLIGATION_AKTUALIZACE_OO:
+        return _nazev_spolecneho_predani(povinnost)
+    return _KRATKE_NAZVY_POVINNOSTI_AKTUALIZACE.get(povinnost.klic, povinnost.nazev)
+
+
+def accident_record_obligation_attention_items() -> list[AttentionItem]:
+    """Upozornění na nesplněné povinnosti aktualizací se stanovenou lhůtou.
+
+    Čte uloženou evidenci a nezakládá úkoly. Do ``get_attention_items`` se
+    zatím nezařazuje. Zákonná pojišťovna zůstává otevřeným bodem před F.10.
+    """
+    from moduly.kniha_urazu.modely.accident_record_version import DRUH_AKTUALIZACE
+    from moduly.kniha_urazu.sluzby.accident_record_version_service import (
+        accident_record_version_service,
+    )
+    from moduly.kniha_urazu.sluzby.accident_reporting_obligations import parse_saved_date
+    from moduly.kniha_urazu.sluzby.accident_service import accident_service
+
+    items: list[AttentionItem] = []
+    for accident in accident_service.get_all():
+        number = (getattr(accident, "number", None) or "").strip() or str(accident.id)
+        for verze in accident_record_version_service.nacti_verze(int(accident.id)):
+            if verze.druh != DRUH_AKTUALIZACE or verze.stav not in _STAVY_AKTIVNI_AKTUALIZACE:
+                continue
+            for povinnost in accident_record_version_service.nacti_povinnosti(int(verze.id)):
+                if not povinnost.ovlivnuje_splneni or povinnost.splneno:
+                    continue
+                due = parse_saved_date(povinnost.lhuta)
+                if due is None:
+                    continue
+                akce = _nazev_povinnosti_aktualizace(povinnost)
+                title = f"PÚ {number} – Aktualizace č. {verze.poradi} – {akce}"
+                identity = (
+                    f"accident-record-obligation:{int(accident.id)}:"
+                    f"{int(verze.poradi)}:{povinnost.klic}"
+                )
+                items.append(
+                    AttentionItem(
+                        item_type=ITEM_TYPE_ACCIDENT_RECORD_OBLIGATION,
+                        source_type=ITEM_TYPE_ACCIDENT_RECORD_OBLIGATION,
+                        source_id=int(accident.id),
+                        title=title,
+                        date=due,
+                        subtitle=SOURCE_LABEL_KNIHA_URAZU,
+                        status="",
+                        priority=PRIORITY_CRITICAL,
+                        open_metadata={
+                            "source_type": ITEM_TYPE_ACCIDENT_RECORD_OBLIGATION,
+                            "source_id": int(accident.id),
+                            "obligation_key": povinnost.klic,
+                            "poradi": int(verze.poradi),
+                            "identity": identity,
+                        },
+                        sort_key=build_sort_key(
+                            due,
+                            item_type=ITEM_TYPE_ACCIDENT_RECORD_OBLIGATION,
+                            title=title,
+                            source_id=int(accident.id),
+                        ),
+                        identity_key=identity,
+                    )
+                )
+    return items
+
+
 def _from_accident_dpn_record_updates(_today: date) -> list[AttentionItem]:
     """Aktualizace záznamu po DPN – čte existující data Knihy úrazů, bez nové evidence."""
     from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
@@ -934,8 +1062,11 @@ def _from_accident_dpn_record_updates(_today: date) -> list[AttentionItem]:
     )
     from moduly.kniha_urazu.sluzby.accident_service import accident_service
 
+    prevzate = _urazy_s_evidenci_aktualizace()
     items: list[AttentionItem] = []
     for accident in accident_service.get_all():
+        if int(accident.id) in prevzate:
+            continue
         saved = _load_accident_investigation_saved_data(accident.id)
         if not dpn_record_update_belongs_in_upcoming(accident, saved):
             continue
@@ -1034,8 +1165,11 @@ def _from_accident_signed_records(_today: date) -> list[AttentionItem]:
     )
     from moduly.kniha_urazu.sluzby.accident_service import accident_service
 
+    prevzate = _urazy_s_evidenci_aktualizace()
     items: list[AttentionItem] = []
     for accident in accident_service.get_all():
+        if int(accident.id) in prevzate:
+            continue
         saved = _load_accident_investigation_saved_data(accident.id)
         due_date = dpn_signed_record_reminder_due(accident, saved)
         if due_date is None:
@@ -1086,8 +1220,11 @@ def _from_accident_updated_record_distribution(_today: date) -> list[AttentionIt
     )
     from moduly.kniha_urazu.sluzby.accident_service import accident_service
 
+    prevzate = _urazy_s_evidenci_aktualizace()
     items: list[AttentionItem] = []
     for accident in accident_service.get_all():
+        if int(accident.id) in prevzate:
+            continue
         saved = _load_accident_investigation_saved_data(accident.id)
         due_date = dpn_distribution_reminder_due(accident, saved)
         if due_date is None:
@@ -1190,6 +1327,8 @@ def get_attention_items(*, today: date | None = None) -> list[AttentionItem]:
         + _from_qualification_certificates(today)
         + _from_state_supervision_upcoming(today)
         + _from_accident_dpn_record_updates(today)
+        # Povinnosti aktualizací čte accident_record_obligation_attention_items.
+        # Do tohoto seznamu se zařadí až s aktivací nové evidence.
         + _from_accident_extraordinary_exams(today)
         + _from_accident_signed_records(today)
         + _from_accident_updated_record_distribution(today)

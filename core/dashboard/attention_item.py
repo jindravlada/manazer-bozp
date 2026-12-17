@@ -26,12 +26,14 @@ ITEM_TYPE_ACCIDENT_SIGNED_RECORD = "accident_signed_record"
 ITEM_TYPE_ACCIDENT_UPDATED_RECORD_DISTRIBUTION = (
     "accident_updated_record_distribution"
 )
+ITEM_TYPE_ACCIDENT_RECORD_OBLIGATION = "accident_record_obligation"
 ACCIDENT_ATTENTION_ITEM_TYPES = frozenset(
     {
         ITEM_TYPE_ACCIDENT_DPN_RECORD_UPDATE,
         ITEM_TYPE_ACCIDENT_EXTRAORDINARY_EXAM,
         ITEM_TYPE_ACCIDENT_SIGNED_RECORD,
         ITEM_TYPE_ACCIDENT_UPDATED_RECORD_DISTRIBUTION,
+        ITEM_TYPE_ACCIDENT_RECORD_OBLIGATION,
     }
 )
 # Zpětná kompatibilita staršího interního názvu.
@@ -59,6 +61,7 @@ TYPE_LABELS = {
     ITEM_TYPE_ACCIDENT_UPDATED_RECORD_DISTRIBUTION: (
         "Distribuce aktualizovaného záznamu"
     ),
+    ITEM_TYPE_ACCIDENT_RECORD_OBLIGATION: "Povinnost aktualizace záznamu",
 }
 
 SOURCE_LABEL_AUDIT = "Audit systému řízení"
