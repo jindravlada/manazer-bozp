@@ -109,6 +109,11 @@ def initialize_database() -> None:
     from moduly.kniha_urazu.modely.accident_hospitalization import (  # noqa: F401
         AccidentHospitalization,
     )
+    from moduly.kniha_urazu.modely.accident_record_version import (  # noqa: F401
+        AccidentRecordObligation,
+        AccidentRecordVersion,
+        AccidentRecordVersionReason,
+    )
     from moduly.kniha_urazu.modely.investigation import AccidentInvestigation  # noqa: F401
     from moduly.vysetrovani_mu.modely.mu_investigation import MuInvestigation  # noqa: F401
     from moduly.proverky.modely.bozp_annual_report import BozpAnnualReport  # noqa: F401
@@ -927,6 +932,7 @@ def _ensure_accident_columns() -> None:
 
     _ensure_mapped_columns(Accident)
     _ensure_accident_episode_guards()
+    _ensure_accident_record_version_guards()
 
 
 def _ensure_hospitalization_status_column() -> None:
@@ -1123,6 +1129,188 @@ def _ensure_accident_episode_guards() -> None:
         """,
         *_episode_integrity_triggers(),
     )
+    with _db_engine().connect() as connection:
+        for statement in statements:
+            connection.execute(text(statement))
+        connection.commit()
+
+
+def _ensure_accident_record_version_guards() -> None:
+    """Vazby verzí záznamu. Cizí klíče SQLite v provozu zapnuté nejsou.
+
+    Smazání období DPN se těchto tabulek netýká. Řádek verze, důvodu a
+    povinnosti zůstane, dokud existuje úraz. S úrazem se smaže až po něm,
+    aby ochrana historie mezitím viděla, že úraz už není.
+    """
+    if not _table_exists("accident_record_versions"):
+        return
+    version_missing = (
+        "NOT EXISTS (SELECT 1 FROM accident_record_versions WHERE id = NEW.version_id)"
+    )
+    origin_missing = (
+        "NEW.puvodni_verze_id IS NOT NULL AND NOT EXISTS ("
+        "SELECT 1 FROM accident_record_versions WHERE id = NEW.puvodni_verze_id)"
+    )
+    target_missing = (
+        "NEW.cilova_verze_id IS NOT NULL AND NOT EXISTS ("
+        "SELECT 1 FROM accident_record_versions WHERE id = NEW.cilova_verze_id)"
+    )
+    self_link = (
+        "(NEW.puvodni_verze_id IS NOT NULL AND NEW.puvodni_verze_id = NEW.id) "
+        "OR (NEW.cilova_verze_id IS NOT NULL AND NEW.cilova_verze_id = NEW.id)"
+    )
+    child_still_owned = (
+        "EXISTS (SELECT 1 FROM accident_record_versions AS verze "
+        "JOIN accidents ON accidents.id = verze.accident_id "
+        "WHERE verze.id = OLD.version_id)"
+    )
+    statements = [
+        _episode_guard_trigger(
+            "accident_record_versions_accident_insert",
+            "INSERT",
+            "accident_record_versions",
+            "NOT EXISTS (SELECT 1 FROM accidents WHERE id = NEW.accident_id)",
+            "Verzi záznamu nelze přiřadit k neexistujícímu úrazu.",
+        ),
+        _episode_guard_trigger(
+            "accident_record_versions_poradi_update",
+            "UPDATE OF poradi",
+            "accident_record_versions",
+            "NEW.poradi IS NOT OLD.poradi",
+            "Pořadové číslo verze záznamu nelze změnit.",
+        ),
+        _episode_guard_trigger(
+            "accident_record_versions_accident_id_update",
+            "UPDATE OF accident_id",
+            "accident_record_versions",
+            "NEW.accident_id IS NOT OLD.accident_id",
+            "Úraz verze záznamu nelze změnit.",
+        ),
+        _episode_guard_trigger(
+            "accident_record_versions_druh_update",
+            "UPDATE OF druh",
+            "accident_record_versions",
+            "NEW.druh IS NOT OLD.druh",
+            "Druh verze záznamu nelze změnit.",
+        ),
+        _episode_guard_trigger(
+            "accident_record_versions_self_link_insert",
+            "INSERT",
+            "accident_record_versions",
+            self_link,
+            "Verze záznamu nemůže odkazovat sama na sebe.",
+        ),
+        _episode_guard_trigger(
+            "accident_record_versions_self_link_update",
+            "UPDATE",
+            "accident_record_versions",
+            self_link,
+            "Verze záznamu nemůže odkazovat sama na sebe.",
+        ),
+        _episode_guard_trigger(
+            "accident_record_versions_missing_origin_insert",
+            "INSERT",
+            "accident_record_versions",
+            origin_missing,
+            "Původní umístění přesunu neexistuje.",
+        ),
+        _episode_guard_trigger(
+            "accident_record_versions_missing_origin_update",
+            "UPDATE",
+            "accident_record_versions",
+            origin_missing,
+            "Původní umístění přesunu neexistuje.",
+        ),
+        _episode_guard_trigger(
+            "accident_record_versions_missing_target_insert",
+            "INSERT",
+            "accident_record_versions",
+            target_missing,
+            "Cílové umístění přesunu neexistuje.",
+        ),
+        _episode_guard_trigger(
+            "accident_record_versions_missing_target_update",
+            "UPDATE",
+            "accident_record_versions",
+            target_missing,
+            "Cílové umístění přesunu neexistuje.",
+        ),
+        _episode_guard_trigger(
+            "accident_record_versions_keep_history",
+            "DELETE",
+            "accident_record_versions",
+            "EXISTS (SELECT 1 FROM accidents WHERE id = OLD.accident_id)",
+            "Verzi záznamu nelze smazat. Zrušení se eviduje stavem.",
+        ),
+        _episode_guard_trigger(
+            "accident_record_version_reasons_version_insert",
+            "INSERT",
+            "accident_record_version_reasons",
+            version_missing,
+            "Důvod verze záznamu nelze přiřadit k neexistující verzi.",
+        ),
+        _episode_guard_trigger(
+            "accident_record_version_reasons_version_update",
+            "UPDATE",
+            "accident_record_version_reasons",
+            version_missing,
+            "Důvod verze záznamu nelze přiřadit k neexistující verzi.",
+        ),
+        _episode_guard_trigger(
+            "accident_record_version_reasons_keep_history",
+            "DELETE",
+            "accident_record_version_reasons",
+            child_still_owned,
+            "Důvod verze záznamu nelze smazat.",
+        ),
+        _episode_guard_trigger(
+            "accident_record_obligations_version_insert",
+            "INSERT",
+            "accident_record_obligations",
+            version_missing,
+            "Povinnost verze záznamu nelze přiřadit k neexistující verzi.",
+        ),
+        _episode_guard_trigger(
+            "accident_record_obligations_version_update",
+            "UPDATE",
+            "accident_record_obligations",
+            version_missing,
+            "Povinnost verze záznamu nelze přiřadit k neexistující verzi.",
+        ),
+        _episode_guard_trigger(
+            "accident_record_obligations_keep_history",
+            "DELETE",
+            "accident_record_obligations",
+            child_still_owned,
+            "Povinnost verze záznamu nelze smazat.",
+        ),
+        """
+        CREATE TRIGGER IF NOT EXISTS accidents_delete_record_versions
+        AFTER DELETE ON accidents
+        FOR EACH ROW
+        BEGIN
+            UPDATE accident_record_versions
+            SET puvodni_verze_id = NULL
+            WHERE puvodni_verze_id IN (
+                SELECT id FROM accident_record_versions WHERE accident_id = OLD.id
+            );
+            UPDATE accident_record_versions
+            SET cilova_verze_id = NULL
+            WHERE cilova_verze_id IN (
+                SELECT id FROM accident_record_versions WHERE accident_id = OLD.id
+            );
+            DELETE FROM accident_record_obligations
+            WHERE version_id IN (
+                SELECT id FROM accident_record_versions WHERE accident_id = OLD.id
+            );
+            DELETE FROM accident_record_version_reasons
+            WHERE version_id IN (
+                SELECT id FROM accident_record_versions WHERE accident_id = OLD.id
+            );
+            DELETE FROM accident_record_versions WHERE accident_id = OLD.id;
+        END
+        """,
+    ]
     with _db_engine().connect() as connection:
         for statement in statements:
             connection.execute(text(statement))

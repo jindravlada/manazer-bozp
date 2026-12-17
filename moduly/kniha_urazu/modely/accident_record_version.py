@@ -1,0 +1,220 @@
+"""Verze záznamu o pracovním úrazu a její důvody a povinnosti.
+
+Prvotní záznam má pořadí 0, aktualizace začínají od 1. Pořadí je v rámci
+úrazu jedinečné a řádek verze se při existujícím úrazu nesmí smazat, takže
+zrušené ani přesunuté číslo nelze použít znovu. Verze není vázaná na období
+DPN. Existující ohlašovací povinnosti dál žijí v JSON šetření; tato tabulka
+se jimi v této etapě neplní.
+
+Přesun je nový řádek u cílového úrazu. U původního úrazu zůstane řádek se
+stavem přesunuto a se snímkem cíle. Snímek zůstane i po smazání druhého úrazu.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Date,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    text,
+)
+from sqlalchemy.orm import Mapped, mapped_column
+
+from core.database.base import Base
+
+DRUH_PRVOTNI = "prvotni"
+DRUH_AKTUALIZACE = "aktualizace"
+DRUHY_VERZE = (DRUH_PRVOTNI, DRUH_AKTUALIZACE)
+
+PORADI_PRVOTNIHO_ZAZNAMU = 0
+
+STAV_NEODESLANA = "neodeslana"
+STAV_ODESLANA = "odeslana"
+STAV_SPLNENA = "splnena"
+STAV_ZRUSENA = "zrusena"
+STAV_PRESUNUTA = "presunuta"
+STAVY_VERZE = (
+    STAV_NEODESLANA,
+    STAV_ODESLANA,
+    STAV_SPLNENA,
+    STAV_ZRUSENA,
+    STAV_PRESUNUTA,
+)
+
+PUVOD_DPN = "dpn"
+PUVOD_DRUH_URAZU = "druh_urazu"
+PUVOD_HOSPITALIZACE = "hospitalizace"
+PUVOD_RUCNI = "rucni"
+PUVODY_DUVODU = (
+    PUVOD_DPN,
+    PUVOD_DRUH_URAZU,
+    PUVOD_HOSPITALIZACE,
+    PUVOD_RUCNI,
+)
+
+
+class AccidentRecordVersion(Base):
+    """Prvotní záznam nebo jedna aktualizace v číselné řadě úrazu."""
+
+    __tablename__ = "accident_record_versions"
+    __table_args__ = (
+        Index(
+            "uq_accident_record_version_poradi",
+            "accident_id",
+            "poradi",
+            unique=True,
+        ),
+        CheckConstraint(
+            "(druh = 'prvotni' AND poradi = 0) "
+            "OR (druh = 'aktualizace' AND poradi >= 1)",
+            name="ck_accident_record_version_druh_poradi",
+        ),
+        CheckConstraint(
+            "stav IN ('neodeslana', 'odeslana', 'splnena', 'zrusena', 'presunuta')",
+            name="ck_accident_record_version_stav",
+        ),
+        CheckConstraint(
+            "druh <> 'aktualizace' OR datum_zjisteni IS NOT NULL",
+            name="ck_accident_record_version_zjisteni",
+        ),
+        CheckConstraint(
+            "stav <> 'presunuta' OR ("
+            "cilovy_accident_id IS NOT NULL AND cilove_poradi IS NOT NULL)",
+            name="ck_accident_record_version_presun",
+        ),
+        CheckConstraint(
+            "puvodni_poradi IS NULL OR puvodni_poradi >= 0",
+            name="ck_accident_record_version_puvodni_poradi",
+        ),
+        CheckConstraint(
+            "cilove_poradi IS NULL OR cilove_poradi >= 0",
+            name="ck_accident_record_version_cilove_poradi",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    accident_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("accidents.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    poradi: Mapped[int] = mapped_column(Integer, nullable=False)
+    druh: Mapped[str] = mapped_column(String(20), nullable=False)
+    stav: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        server_default=text("'neodeslana'"),
+    )
+    datum_zjisteni: Mapped[date | None] = mapped_column(Date, nullable=True)
+    puvodni_verze_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    puvodni_accident_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    puvodni_poradi: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cilova_verze_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cilovy_accident_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cilove_poradi: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class AccidentRecordVersionReason(Base):
+    """Jeden důvod verze. Neodeslaná verze jich může mít více."""
+
+    __tablename__ = "accident_record_version_reasons"
+    __table_args__ = (
+        CheckConstraint(
+            "puvod IN ('dpn', 'druh_urazu', 'hospitalizace', 'rucni')",
+            name="ck_accident_record_reason_puvod",
+        ),
+        CheckConstraint(
+            "length(trim(duvod)) > 0",
+            name="ck_accident_record_reason_duvod",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    version_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("accident_record_versions.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    puvod: Mapped[str] = mapped_column(String(20), nullable=False)
+    duvod: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class AccidentRecordObligation(Base):
+    """Splnění jedné povinnosti jedné verze. Stejný klíč u jiné verze je jiný řádek."""
+
+    __tablename__ = "accident_record_obligations"
+    __table_args__ = (
+        Index(
+            "uq_accident_record_obligation_klic",
+            "version_id",
+            "klic",
+            unique=True,
+        ),
+        CheckConstraint(
+            "length(trim(klic)) > 0",
+            name="ck_accident_record_obligation_klic",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    version_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("accident_record_versions.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    klic: Mapped[str] = mapped_column(String(80), nullable=False)
+    nazev: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        server_default=text("''"),
+    )
+    sekce: Mapped[str] = mapped_column(
+        String(40),
+        nullable=False,
+        server_default=text("''"),
+    )
+    predano: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        server_default=text("0"),
+    )
+    kompletni: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        server_default=text("0"),
+    )
+    lhuta: Mapped[str] = mapped_column(
+        String(40),
+        nullable=False,
+        server_default=text("''"),
+    )
+    datum: Mapped[str] = mapped_column(
+        String(40),
+        nullable=False,
+        server_default=text("''"),
+    )
+    cas: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        server_default=text("''"),
+    )
+    zpusob: Mapped[str] = mapped_column(
+        String(80),
+        nullable=False,
+        server_default=text("''"),
+    )
+    upresneni: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        server_default=text("''"),
+    )
