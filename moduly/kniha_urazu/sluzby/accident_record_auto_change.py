@@ -10,7 +10,8 @@ zrušená a přesunutá verze se nepřepisuje. Stažený důvod zůstává na sv
 jako neaktivní. Nová verze vzniká jen při zrušení aktualizace bez platného důvodu.
 
 Prvotní DPN je slot ``dpn:prvotni``. Další období je slot ``dpn:obdobi:{id}``
-podle trvalého čísla řádku. Produkční uložení úrazu tyto sloty nevolá.
+podle trvalého čísla řádku. Druh úrazu je slot ``druh``. Produkční uložení
+úrazu tyto sloty nevolá a druh samo nepřepočítává.
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ from moduly.kniha_urazu.modely.accident_record_version import (
     STAV_SPLNENA,
     STAV_ZRUSENA,
     PUVOD_DPN,
+    PUVOD_DRUH_URAZU,
     STAV_IDENTITY_DRZENA,
     STAV_IDENTITY_OTEVRENA,
     STAV_IDENTITY_STAZENA,
@@ -78,6 +80,8 @@ CHYBA_RUCNI_PUVOD = "Automatická změna nemůže mít ruční původ."
 DUVOD_NAVRATU = "Údaje se před odesláním vrátily k poslednímu odeslanému stavu."
 
 SLOT_PRVOTNI_DPN = "dpn:prvotni"
+SLOT_DRUH = "druh"
+_BEZ_ZMENY_DRUHU = object()
 
 _ZMRAZENE = {STAV_ODESLANA, STAV_SPLNENA, STAV_PRESUNUTA}
 
@@ -506,12 +510,21 @@ def zapsat_prvotni_dpn(session: Session, accident, dpn_od, dpn_do) -> None:
     zapsat_obdobi_dpn(session, accident, dpn_od, dpn_do, None)
 
 
-def zapsat_obdobi_dpn(session: Session, accident, dpn_od, dpn_do, opakovane) -> None:
-    """Zapíše prvotní DPN a další období v jednom volání.
+def zapsat_obdobi_dpn(
+    session: Session,
+    accident,
+    dpn_od,
+    dpn_do,
+    opakovane,
+    *,
+    druh_urazu=_BEZ_ZMENY_DRUHU,
+) -> None:
+    """Zapíše prvotní DPN, další období a volitelně druh v jednom volání.
 
     ``opakovane`` ``None`` znamená, že se další období nemění. Jinak je to
     úplný návrh: chybějící uložené období se odstraní. Pořadí návrhu důvod
-    nezakládá. Transakci neotevírá a druh úrazu nemění.
+    nezakládá. Bez ``druh_urazu`` se druh nemění. Předaná hodnota je volba
+    uživatele, ne výsledek kontroly správnosti. Transakci neotevírá.
     """
     pred_od = _datum_dpn(accident.dpn_od)
     pred_do = _datum_dpn(accident.dpn_do)
@@ -530,7 +543,37 @@ def zapsat_obdobi_dpn(session: Session, accident, dpn_od, dpn_do, opakovane) -> 
         polozky.append(_zmena_vuci_vychozi(vychozi_od, vychozi_do, po_od, po_do))
     if opakovane is not None:
         polozky.extend(_zapsat_dalsi_obdobi(session, accident, opakovane))
+    if druh_urazu is not _BEZ_ZMENY_DRUHU:
+        polozky.extend(_polozky_druhu(session, accident, druh_urazu))
     zpracovat_automaticke_zmeny(session, int(accident.id), polozky)
+
+
+def zapsat_druh_urazu(session: Session, accident, druh_urazu) -> None:
+    """Zapíše uživatelem zvolený druh a případný jeden automatický důvod.
+
+    Transakci neotevírá. DPN ani výsledek kontroly správnosti druhu nemění.
+    """
+    zapsat_obdobi_dpn(
+        session,
+        accident,
+        accident.dpn_od,
+        accident.dpn_do,
+        None,
+        druh_urazu=druh_urazu,
+    )
+
+
+def kanon_druhu(druh) -> str:
+    """Stabilní znění druhu. Nevyplněný druh je prázdný text."""
+    return str(druh or "").strip()
+
+
+def duvod_zmeny_druhu(pred, po) -> str:
+    """Věta uvádí původní i nový druh, ne jen poslední dílčí krok."""
+    return (
+        f"Druh pracovního úrazu se změnil z {_popis_druhu(pred, pad='z')} "
+        f"na {_popis_druhu(po, pad='na')}."
+    )
 
 
 def slot_obdobi_dpn(period_id: int) -> str:
@@ -610,6 +653,52 @@ def _uchovana_vychozi_prvotni_dpn(
     if rozlozene is None:
         return pred_od, pred_do
     return rozlozene
+
+
+def _polozky_druhu(session: Session, accident, druh_urazu) -> tuple[AutomatickaZmena, ...]:
+    pred = kanon_druhu(accident.druh_urazu)
+    po = kanon_druhu(druh_urazu)
+    accident.druh_urazu = po
+    if pred == po:
+        return ()
+    vychozi = _uchovany_druh(session, int(accident.id), pred)
+    return (_zmena_druhu(vychozi, po),)
+
+
+def _uchovany_druh(session: Session, accident_id: int, pred: str) -> str:
+    """Výchozí druh otevřeného důvodu. Bez něj platí hodnota před tímto uložením."""
+    verze = _neodeslana_aktualizace(session, accident_id)
+    otevrena = _otevrena_kotva(session, accident_id, SLOT_DRUH, verze)
+    if otevrena is None:
+        return pred
+    kotva, _duvod_radku = otevrena
+    kanon = kotva.kanon_vychozi or ""
+    if otisk_kanonicky(kanon) != kotva.otisk_vychozi:
+        return pred
+    return kanon
+
+
+def _zmena_druhu(vychozi: str, aktualni: str) -> AutomatickaZmena:
+    if vychozi == aktualni:
+        duvod = "Návrat k výchozímu druhu pracovního úrazu."
+    else:
+        duvod = duvod_zmeny_druhu(vychozi, aktualni)
+    return AutomatickaZmena(
+        slot=SLOT_DRUH,
+        puvod=PUVOD_DRUH_URAZU,
+        vychozi=vychozi,
+        hodnota=aktualni,
+        duvod=duvod,
+    )
+
+
+def _popis_druhu(value, *, pad: str) -> str:
+    text = kanon_druhu(value)
+    if text:
+        return f"„{text}“"
+    if pad == "z":
+        return "neuvedeného druhu"
+    return "neuvedený druh"
 
 
 def _zmena_vuci_vychozi(
