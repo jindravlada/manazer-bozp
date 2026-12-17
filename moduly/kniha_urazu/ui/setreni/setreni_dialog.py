@@ -98,6 +98,22 @@ from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
     zakonna_together_checkbox_default,
 )
 from moduly.kniha_urazu.sluzby.investigation_service import investigation_service
+from moduly.kniha_urazu.zobrazeni_aktualizaci_zaznamu import (
+    NAHLED_BEZPECNOSTNI_VETA,
+    NAZVY_STAVU,
+    SEKCE_ZAZNAMY,
+    BlokVerze,
+    DvaSloupce,
+    ObtekajiciVolby,
+    PrilepeneZahlavi,
+    RozbalovaciBlok,
+    blok_je_rozbaleny,
+    druh_stavu_verze,
+    nastav_upozorneni_starsiho_rezimu,
+    nazev_bloku,
+    podrobnosti_bloku,
+    souhrn_z_textu,
+)
 from core.services.attachment_service import attachment_service
 from moduly.nastaveni.sluzby.settings_service import settings_service
 from moduly.ukoly.sluzby.task_service import task_service
@@ -154,10 +170,19 @@ _HISTORICKE_KLICE_UZAVRENI = ("admin_pripad_uzavren", "admin_ukonceni")
 class SetreniDialog(QDialog):
     """Administrativní karta pracovního úrazu (ohlášení a záznam o úrazu)."""
 
-    def __init__(self, parent=None, accident=None, *, focus_obligation_key=None):
+    def __init__(
+        self,
+        parent=None,
+        accident=None,
+        *,
+        focus_obligation_key=None,
+        nahled_rozlozeni: bool = False,
+    ):
         super().__init__(parent)
 
         self.accident = accident
+        self._nahled_rozlozeni = nahled_rozlozeni
+        self.nahled_bloky: list[RozbalovaciBlok] = []
         self.open_mu_after_close = False
         self._baseline = None
         self._closing = False
@@ -711,6 +736,11 @@ class SetreniDialog(QDialog):
         return w
 
     def _radio_choice(self, labels):
+        if getattr(self, "_nahled_rozlozeni", False):
+            box = ObtekajiciVolby()
+            for text in labels:
+                box.pridej(QRadioButton(text))
+            return box
         box = QWidget()
         layout = QHBoxLayout(box)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -3447,6 +3477,9 @@ class SetreniDialog(QDialog):
     def _admin_row_group(self, row, mode="odeslání"):
         group = QGroupBox(row["nazev"])
         form = QFormLayout(group)
+        if getattr(self, "_nahled_rozlozeni", False):
+            form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+            group.setMinimumWidth(0)
         form.addRow("Stav:", self._admin_status_label(row))
         if row.get("kompletni") is not None:
             form.addRow("", row["kompletni"])
@@ -3646,6 +3679,251 @@ class SetreniDialog(QDialog):
         layout.addStretch()
         return w
 
+    def _sloz_nahled_rozlozeni(self, layout) -> None:
+        ohlaseni = self._viditelne_admin_radky(self.admin_ohlaseni_rows)
+        if ohlaseni:
+            polovina = (len(ohlaseni) + 1) // 2
+            leve = [
+                self._admin_row_group(row, "ohlášení")
+                for row in ohlaseni[:polovina]
+            ]
+            prave = [
+                self._admin_row_group(row, "ohlášení")
+                for row in ohlaseni[polovina:]
+            ]
+            self._pridej_skupinu_nahledu(layout, "OHLÁŠENÍ", [DvaSloupce(leve, prave)])
+
+        zakonna = self._viditelne_admin_radky(getattr(self, "admin_zakonna_rows", []))
+        if zakonna:
+            widgety = []
+            info = QLabel("Agenda pojistné události. Neovlivňuje stav Záznamu o úrazu.")
+            info.setWordWrap(True)
+            info.setObjectName("MutedText")
+            widgety.append(info)
+            self.zakonna_together_checkbox = QCheckBox(ZAKONNA_TOGETHER_CHECKBOX_LABEL)
+            aktualizace_visible = any(
+                row.get("key") == OBLIGATION_ZAKONNA_POJISTOVNA_AKTUALIZACE_ZOU
+                for row in zakonna
+            )
+            self.zakonna_together_checkbox.setVisible(aktualizace_visible)
+            widgety.append(self.zakonna_together_checkbox)
+            for row in zakonna:
+                mode = (
+                    "nahlášení"
+                    if row.get("key") == OBLIGATION_ZAKONNA_POJISTOVNA_HLASENI
+                    else "doplnění"
+                )
+                widgety.append(self._admin_row_group(row, mode))
+            self._init_zakonna_together_checkbox()
+            self._pridej_skupinu_nahledu(layout, "ZÁKONNÁ POJIŠŤOVNA", widgety)
+        else:
+            self.zakonna_together_checkbox = None
+
+        nemocenske = self._viditelne_admin_radky(self.admin_nemocenske_rows)
+        if nemocenske:
+            self._pridej_skupinu_nahledu(
+                layout,
+                "NEMOCENSKÉ POJIŠTĚNÍ",
+                [
+                    self._admin_row_group(row, "odeslání")
+                    for row in nemocenske
+                ],
+            )
+
+        oddelovac = QLabel(SEKCE_ZAZNAMY)
+        oddelovac.setObjectName("SectionTitle")
+        oddelovac.setStyleSheet(
+            "font-size: 16px; font-weight: bold; color: #1f2937;"
+            "border-top: 2px solid #94a3b8; margin-top: 8px; padding-top: 12px;"
+        )
+        layout.addWidget(oddelovac)
+
+        zaznam = self._viditelne_admin_radky(
+            self.admin_zaznam_rows + self.admin_odeslani_rows
+        )
+        predani = self._viditelne_admin_radky(self.admin_predani_rows)
+        prvotni_radky = zaznam + predani
+        prvotni_formulare = [
+            self._admin_row_group(row, self._rezim_formulare_zaznamu(row))
+            for row in prvotni_radky
+        ]
+        splnene, relevantni = self._spocitej_splneni(prvotni_radky)
+        self._pridej_verzi_nahledu(
+            layout,
+            BlokVerze(
+                0,
+                "splnena" if relevantni and splnene >= relevantni else "neodeslana",
+                getattr(self.accident, "accident_date", None),
+                splnene,
+                relevantni,
+                druh="prvotni",
+            ),
+            prvotni_formulare,
+        )
+
+        aktualizace = self._viditelne_admin_radky(getattr(self, "admin_dpn_rows", []))
+        self._pridej_verzi_nahledu(
+            layout,
+            self._verze_z_radku(1, self._stav_aktualizace(aktualizace), date(2026, 3, 16), aktualizace),
+            [self._admin_row_group(row, self._rezim_formulare_aktualizace(row)) for row in aktualizace],
+            (
+                "Zjištěno 13. 3. 2026 · Doplněna délka pracovní neschopnosti.",
+                "Důvod: Ukončení prvotní DPN.",
+                "Důvod: Změna druhu pracovního úrazu.",
+            ),
+        )
+        self._pridej_dalsi_ukazkovou_aktualizaci(
+            layout,
+            aktualizace,
+            poradi=2,
+            stav="splnena",
+            zalozeno=date(2026, 4, 2),
+            data={"datum": "2026-04-03", "cas": "10:20", "zpusob": "E-mail", "upresneni": "předáno"},
+            uvod=("Důvod: Ukončení dalšího období DPN.",),
+        )
+        self._pridej_dalsi_ukazkovou_aktualizaci(
+            layout,
+            aktualizace,
+            poradi=3,
+            stav="zrusena",
+            zalozeno=date(2026, 4, 8),
+            data={},
+            uvod=("Zrušení 8. 4. 2026 08:00:00 · Aktualizace byla založena omylem.",),
+        )
+        self._pridej_dalsi_ukazkovou_aktualizaci(
+            layout,
+            aktualizace,
+            poradi=4,
+            stav="presunuta",
+            zalozeno=date(2026, 5, 4),
+            data={},
+            vyplnit_prvni={"datum": "2026-05-05", "cas": "09:00", "zpusob": "Datová schránka"},
+        )
+        self._pridej_dalsi_ukazkovou_aktualizaci(
+            layout,
+            aktualizace,
+            poradi=5,
+            stav="neodeslana",
+            zalozeno=None,
+            data={},
+            uvod=("Důvod: Nová hospitalizace.",),
+        )
+
+    def _viditelne_admin_radky(self, rows):
+        return [row for row in rows if self._admin_row_relevant(row)]
+
+    def _rezim_formulare_zaznamu(self, row) -> str:
+        if row.get("key") == OBLIGATION_VYHOTOVENI_ZASLANI_ZAZNAMU:
+            return "vyhotovení / odeslání"
+        if row.get("section") == SECTION_ZAZNAM:
+            return "vyhotovení"
+        if row.get("key") == "ezop":
+            return "ohlášení"
+        return "odeslání"
+
+    def _rezim_formulare_aktualizace(self, row) -> str:
+        key = row.get("key")
+        if key == OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL:
+            return "aktualizace"
+        if key in {OBLIGATION_AKTUALIZACE_ZAMESTNANEC, OBLIGATION_AKTUALIZACE_OO}:
+            return "předání"
+        return "odeslání"
+
+    def _spocitej_splneni(self, rows) -> tuple[int, int]:
+        hotovo = sum(
+            1 for row in rows if row_is_done(self._admin_row_state_dict(row))
+        )
+        return hotovo, len(rows)
+
+    def _stav_aktualizace(self, rows) -> str:
+        splnene, relevantni = self._spocitej_splneni(rows)
+        if relevantni and splnene >= relevantni:
+            return "splnena"
+        portal = next(
+            (row for row in rows if row.get("key") == OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL),
+            None,
+        )
+        if portal is not None and row_is_done(self._admin_row_state_dict(portal)):
+            return "odeslana"
+        return "neodeslana"
+
+    def _verze_z_radku(self, poradi: int, stav: str, zalozeno, rows) -> BlokVerze:
+        splnene, relevantni = self._spocitej_splneni(rows)
+        return BlokVerze(poradi, stav, zalozeno, splnene, relevantni)
+
+    def _texty_stavovych_pruhu(self, widgety) -> list[str]:
+        texty = []
+        for widget in widgety:
+            for label in widget.findChildren(QLabel):
+                if "background:" in (label.styleSheet() or ""):
+                    texty.append(label.text())
+        return texty
+
+    def _pridej_skupinu_nahledu(self, layout, oznaceni: str, widgety) -> None:
+        stav, druh = souhrn_z_textu(self._texty_stavovych_pruhu(widgety))
+        blok = RozbalovaciBlok(
+            oznaceni=oznaceni,
+            stav=stav,
+            druh=druh,
+            rozbaleny=True,
+        )
+        for widget in widgety:
+            blok.pridej(widget)
+        self.nahled_bloky.append(blok)
+        layout.addWidget(blok)
+
+    def _pridej_verzi_nahledu(self, layout, verze: BlokVerze, widgety, uvod=()) -> None:
+        blok = RozbalovaciBlok(
+            oznaceni=nazev_bloku(verze),
+            stav=NAZVY_STAVU.get(verze.stav, verze.stav),
+            druh=druh_stavu_verze(verze.stav),
+            rozbaleny=blok_je_rozbaleny(verze),
+            podrobnosti=podrobnosti_bloku(verze),
+        )
+        for text in uvod:
+            popisek = QLabel(text)
+            popisek.setWordWrap(True)
+            popisek.setObjectName("InfoText")
+            blok.pridej(popisek)
+        for widget in widgety:
+            blok.pridej(widget)
+        self.nahled_bloky.append(blok)
+        layout.addWidget(blok)
+
+    def _pridej_dalsi_ukazkovou_aktualizaci(
+        self,
+        layout,
+        vzor,
+        *,
+        poradi: int,
+        stav: str,
+        zalozeno,
+        data: dict,
+        uvod=(),
+        vyplnit_prvni: dict | None = None,
+    ) -> None:
+        radky = []
+        for index, row in enumerate(vzor):
+            podklad = dict(vyplnit_prvni or data) if index == 0 and vyplnit_prvni else dict(data)
+            radky.append(
+                self._make_admin_row(
+                    row["nazev"],
+                    podklad,
+                    agenda=row.get("agenda", ""),
+                    section=row.get("section", ""),
+                    key=row.get("key", ""),
+                )
+            )
+        self._pridej_verzi_nahledu(
+            layout,
+            self._verze_z_radku(poradi, stav, zalozeno, radky),
+            [
+                self._admin_row_group(row, self._rezim_formulare_aktualizace(row))
+                for row in radky
+            ],
+            uvod,
+        )
+
     def _tab_ohlasovaci_povinnosti(self):
         w = QWidget()
         outer = QVBoxLayout(w)
@@ -3676,6 +3954,26 @@ class SetreniDialog(QDialog):
         )
         info.setWordWrap(True)
         layout.addWidget(info)
+
+        self.starsi_rezim_upozorneni = QLabel()
+        nastav_upozorneni_starsiho_rezimu(
+            self.starsi_rezim_upozorneni,
+            getattr(self.accident, "accident_date", None) if self.accident is not None else None,
+        )
+        layout.addWidget(self.starsi_rezim_upozorneni)
+
+        if self._nahled_rozlozeni:
+            veta = QLabel(NAHLED_BEZPECNOSTNI_VETA)
+            veta.setObjectName("InfoText")
+            veta.setWordWrap(True)
+            layout.addWidget(veta)
+            self._sloz_nahled_rozlozeni(layout)
+            layout.addStretch()
+            content.setMinimumWidth(0)
+            scroll.setWidget(content)
+            self._prilepene_zahlavi = PrilepeneZahlavi(scroll, self.nahled_bloky)
+            outer.addWidget(scroll)
+            return w
 
         visible_ohlaseni_rows = [row for row in self.admin_ohlaseni_rows if self._admin_row_relevant(row)]
         if visible_ohlaseni_rows:
