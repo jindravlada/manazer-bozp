@@ -932,6 +932,7 @@ def _ensure_accident_columns() -> None:
 
     _ensure_mapped_columns(Accident)
     _ensure_accident_episode_guards()
+    _ensure_accident_record_version_shape()
     _ensure_accident_record_version_guards()
 
 
@@ -1128,6 +1129,157 @@ def _ensure_accident_episode_guards() -> None:
         END
         """,
         *_episode_integrity_triggers(),
+    )
+    with _db_engine().connect() as connection:
+        for statement in statements:
+            connection.execute(text(statement))
+        connection.commit()
+
+
+def _ensure_accident_record_version_shape() -> None:
+    """Doplní sloupce verze a zruší povinnost data zjištění.
+
+    Existující řádky se kopírují. Nové sloupce zůstanou prázdné. Opakované
+    spuštění tabulku znovu nestaví, jakmile už požadovaný tvar má.
+    """
+    if not _table_exists("accident_record_versions"):
+        return
+    with _db_engine().connect() as connection:
+        create_sql = _table_create_sql(connection, "accident_record_versions") or ""
+    needs_rebuild = "ck_accident_record_version_zjisteni" in create_sql
+    columns = _table_columns("accident_record_versions")
+    if needs_rebuild:
+        _rebuild_accident_record_versions(columns)
+        return
+    if "poznamka_zjisteni" not in columns:
+        _add_column(
+            "accident_record_versions",
+            "poznamka_zjisteni VARCHAR(200) NOT NULL DEFAULT ''",
+        )
+    if "zalozeno" not in columns:
+        _add_column("accident_record_versions", "zalozeno DATETIME")
+    if "vznik_migraci" not in columns:
+        _add_column(
+            "accident_record_versions",
+            "vznik_migraci INTEGER NOT NULL DEFAULT 0",
+        )
+    _ensure_accident_record_version_indexes()
+
+
+def _rebuild_accident_record_versions(old_columns: set[str]) -> None:
+    """Nová tabulka bez povinného data zjištění. Data původních sloupců zůstanou."""
+    new_columns = (
+        "id",
+        "accident_id",
+        "poradi",
+        "druh",
+        "stav",
+        "datum_zjisteni",
+        "poznamka_zjisteni",
+        "zalozeno",
+        "vznik_migraci",
+        "puvodni_verze_id",
+        "puvodni_accident_id",
+        "puvodni_poradi",
+        "cilova_verze_id",
+        "cilovy_accident_id",
+        "cilove_poradi",
+    )
+    defaults = {
+        "poznamka_zjisteni": "''",
+        "zalozeno": "NULL",
+        "vznik_migraci": "0",
+    }
+    select_list = []
+    for name in new_columns:
+        if name in old_columns:
+            select_list.append(name)
+        else:
+            select_list.append(f"{defaults.get(name, 'NULL')} AS {name}")
+    statements = (
+        *_drop_trigger_statements("accident_record_versions"),
+        """
+        CREATE TABLE accident_record_versions_new (
+            id INTEGER PRIMARY KEY,
+            accident_id INTEGER NOT NULL,
+            poradi INTEGER NOT NULL,
+            druh VARCHAR(20) NOT NULL,
+            stav VARCHAR(20) NOT NULL DEFAULT 'neodeslana',
+            datum_zjisteni DATE,
+            poznamka_zjisteni VARCHAR(200) NOT NULL DEFAULT '',
+            zalozeno DATETIME,
+            vznik_migraci INTEGER NOT NULL DEFAULT 0,
+            puvodni_verze_id INTEGER,
+            puvodni_accident_id INTEGER,
+            puvodni_poradi INTEGER,
+            cilova_verze_id INTEGER,
+            cilovy_accident_id INTEGER,
+            cilove_poradi INTEGER,
+            CONSTRAINT ck_accident_record_version_druh_poradi CHECK (
+                (druh = 'prvotni' AND poradi = 0)
+                OR (druh = 'aktualizace' AND poradi >= 1)
+            ),
+            CONSTRAINT ck_accident_record_version_stav CHECK (
+                stav IN ('neodeslana', 'odeslana', 'splnena', 'zrusena', 'presunuta')
+            ),
+            CONSTRAINT ck_accident_record_version_poznamka CHECK (
+                length(poznamka_zjisteni) <= 200
+            ),
+            CONSTRAINT ck_accident_record_version_migrace CHECK (
+                vznik_migraci IN (0, 1)
+            ),
+            CONSTRAINT ck_accident_record_version_presun CHECK (
+                stav <> 'presunuta' OR (
+                    cilovy_accident_id IS NOT NULL AND cilove_poradi IS NOT NULL
+                )
+            ),
+            CONSTRAINT ck_accident_record_version_puvodni_poradi CHECK (
+                puvodni_poradi IS NULL OR puvodni_poradi >= 0
+            ),
+            CONSTRAINT ck_accident_record_version_cilove_poradi CHECK (
+                cilove_poradi IS NULL OR cilove_poradi >= 0
+            )
+        )
+        """,
+        f"""
+        INSERT INTO accident_record_versions_new ({", ".join(new_columns)})
+        SELECT {", ".join(select_list)} FROM accident_record_versions
+        """,
+        "DROP TABLE accident_record_versions",
+        "ALTER TABLE accident_record_versions_new RENAME TO accident_record_versions",
+    )
+    with _db_engine().connect() as connection:
+        for statement in statements:
+            connection.execute(text(statement))
+        connection.commit()
+    _ensure_accident_record_version_indexes()
+
+
+def _drop_trigger_statements(table_name: str) -> tuple[str, ...]:
+    """Spouštěče odkazující na tabulku. Po jejím smazání by přejmenování selhalo."""
+    with _db_engine().connect() as connection:
+        rows = connection.execute(
+            text(
+                """
+                SELECT name FROM sqlite_master
+                WHERE type = 'trigger' AND sql LIKE :pattern
+                """
+            ),
+            {"pattern": f"%{table_name}%"},
+        ).fetchall()
+    return tuple(f'DROP TRIGGER IF EXISTS "{row[0]}"' for row in rows)
+
+
+def _ensure_accident_record_version_indexes() -> None:
+    statements = (
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_accident_record_version_poradi
+        ON accident_record_versions (accident_id, poradi)
+        """,
+        """
+        CREATE INDEX IF NOT EXISTS ix_accident_record_versions_accident_id
+        ON accident_record_versions (accident_id)
+        """,
     )
     with _db_engine().connect() as connection:
         for statement in statements:

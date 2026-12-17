@@ -55,6 +55,9 @@ _VERSION_COLUMNS = {
     "druh",
     "stav",
     "datum_zjisteni",
+    "poznamka_zjisteni",
+    "zalozeno",
+    "vznik_migraci",
     "puvodni_verze_id",
     "puvodni_accident_id",
     "puvodni_poradi",
@@ -286,12 +289,15 @@ class AccidentRecordVersionsSchemaTestCase(unittest.TestCase):
                 (first_id,),
                 "ck_accident_record_version_druh_poradi",
             )
+            without_discovery = self._insert_version(
+                connection, first_id, 2, "aktualizace"
+            )
             self._reject_check(
                 connection,
-                "INSERT INTO accident_record_versions("
-                "accident_id, poradi, druh) VALUES (?, 2, 'aktualizace')",
-                (first_id,),
-                "ck_accident_record_version_zjisteni",
+                "UPDATE accident_record_versions SET poznamka_zjisteni = ? "
+                "WHERE id = ?",
+                ("x" * 201, without_discovery),
+                "ck_accident_record_version_poznamka",
             )
             self._reject(
                 connection,
@@ -331,10 +337,90 @@ class AccidentRecordVersionsSchemaTestCase(unittest.TestCase):
                 "SELECT poradi, stav FROM accident_record_versions WHERE id = ?",
                 (update_id,),
             ).fetchone()
+            optional = connection.execute(
+                "SELECT datum_zjisteni, poznamka_zjisteni, zalozeno, vznik_migraci "
+                "FROM accident_record_versions WHERE id = ?",
+                (without_discovery,),
+            ).fetchone()
         finally:
             connection.close()
         self.assertEqual(stored, (0, "prvotni", "neodeslana"))
         self.assertEqual(cancelled, (1, "zrusena"))
+        self.assertEqual(optional, (None, "", None, 0))
+
+    def test_stare_schema_doplni_sloupce_a_uvolni_datum_zjisteni(self) -> None:
+        from core.database.database_initializer import (
+            _ensure_accident_record_version_shape,
+        )
+
+        accident_id = self._insert_accident()
+        connection = sqlite3.connect(str(self.database))
+        try:
+            for name in _TRIGGERS:
+                if "accident_record_version" in name:
+                    connection.execute(f'DROP TRIGGER IF EXISTS "{name}"')
+            connection.execute("DROP TABLE accident_record_versions")
+            connection.execute(
+                """
+                CREATE TABLE accident_record_versions (
+                    id INTEGER PRIMARY KEY,
+                    accident_id INTEGER NOT NULL,
+                    poradi INTEGER NOT NULL,
+                    druh VARCHAR(20) NOT NULL,
+                    stav VARCHAR(20) NOT NULL DEFAULT 'neodeslana',
+                    datum_zjisteni DATE,
+                    puvodni_verze_id INTEGER,
+                    puvodni_accident_id INTEGER,
+                    puvodni_poradi INTEGER,
+                    cilova_verze_id INTEGER,
+                    cilovy_accident_id INTEGER,
+                    cilove_poradi INTEGER,
+                    CONSTRAINT ck_accident_record_version_druh_poradi CHECK (
+                        (druh = 'prvotni' AND poradi = 0)
+                        OR (druh = 'aktualizace' AND poradi >= 1)
+                    ),
+                    CONSTRAINT ck_accident_record_version_zjisteni CHECK (
+                        druh <> 'aktualizace' OR datum_zjisteni IS NOT NULL
+                    )
+                )
+                """
+            )
+            connection.execute(
+                "INSERT INTO accident_record_versions("
+                "accident_id, poradi, druh, datum_zjisteni, stav) "
+                "VALUES (?, 1, 'aktualizace', '2026-05-01', 'odeslana')",
+                (accident_id,),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        _ensure_accident_record_version_shape()
+        _ensure_accident_record_version_shape()
+
+        connection = sqlite3.connect(str(self.database))
+        try:
+            create_sql = connection.execute(
+                "SELECT sql FROM sqlite_master WHERE name = 'accident_record_versions'"
+            ).fetchone()[0]
+            kept = connection.execute(
+                "SELECT poradi, datum_zjisteni, poznamka_zjisteni, zalozeno, "
+                "vznik_migraci FROM accident_record_versions"
+            ).fetchone()
+            connection.execute(
+                "INSERT INTO accident_record_versions(accident_id, poradi, druh) "
+                "VALUES (?, 2, 'aktualizace')",
+                (accident_id,),
+            )
+            connection.commit()
+            added = connection.execute(
+                "SELECT datum_zjisteni FROM accident_record_versions WHERE poradi = 2"
+            ).fetchone()
+        finally:
+            connection.close()
+        self.assertNotIn("ck_accident_record_version_zjisteni", create_sql)
+        self.assertEqual(kept, (1, "2026-05-01", "", None, 0))
+        self.assertEqual(added, (None,))
 
     def test_povinnosti_verzi_jsou_nezavisle_a_duvodu_muze_byt_vic(self) -> None:
         accident_id = self._insert_accident()

@@ -3,8 +3,8 @@
 Prvotní záznam má pořadí 0, aktualizace začínají od 1. Pořadí je v rámci
 úrazu jedinečné a řádek verze se při existujícím úrazu nesmí smazat, takže
 zrušené ani přesunuté číslo nelze použít znovu. Verze není vázaná na období
-DPN. Existující ohlašovací povinnosti dál žijí v JSON šetření; tato tabulka
-se jimi v této etapě neplní.
+DPN. Datum zjištění a poznámka jsou nepovinné. Existující ohlašovací
+povinnosti dál čte JSON šetření, dokud není přechod na tuto evidenci aktivován.
 
 Přesun je nový řádek u cílového úrazu. U původního úrazu zůstane řádek se
 stavem přesunuto a se snímkem cíle. Snímek zůstane i po smazání druhého úrazu.
@@ -12,12 +12,13 @@ stavem přesunuto a se snímkem cíle. Snímek zůstane i po smazání druhého 
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Date,
+    DateTime,
     ForeignKey,
     Index,
     Integer,
@@ -59,6 +60,13 @@ PUVODY_DUVODU = (
     PUVOD_RUCNI,
 )
 
+# Krátká poznámka ke zjištění. Prázdná hodnota je platný stav.
+POZNAMKA_ZJISTENI_MAX_DELKA = 200
+
+# Povinnost zajištění podpisů. Není adresátem portálu ani řádkem příjemce.
+KLIC_PODEPSANY_AKTUALIZOVANY_ZAZNAM = "podepsany_aktualizovany_zaznam"
+NAZEV_PODEPSANY_AKTUALIZOVANY_ZAZNAM = "Podepsaný aktualizovaný záznam"
+
 
 class AccidentRecordVersion(Base):
     """Prvotní záznam nebo jedna aktualizace v číselné řadě úrazu."""
@@ -81,8 +89,12 @@ class AccidentRecordVersion(Base):
             name="ck_accident_record_version_stav",
         ),
         CheckConstraint(
-            "druh <> 'aktualizace' OR datum_zjisteni IS NOT NULL",
-            name="ck_accident_record_version_zjisteni",
+            "poznamka_zjisteni IS NULL OR length(poznamka_zjisteni) <= 200",
+            name="ck_accident_record_version_poznamka",
+        ),
+        CheckConstraint(
+            "vznik_migraci IN (0, 1)",
+            name="ck_accident_record_version_migrace",
         ),
         CheckConstraint(
             "stav <> 'presunuta' OR ("
@@ -114,6 +126,18 @@ class AccidentRecordVersion(Base):
         server_default=text("'neodeslana'"),
     )
     datum_zjisteni: Mapped[date | None] = mapped_column(Date, nullable=True)
+    poznamka_zjisteni: Mapped[str] = mapped_column(
+        String(POZNAMKA_ZJISTENI_MAX_DELKA),
+        nullable=False,
+        server_default=text("''"),
+    )
+    # Technický čas založení řádku aplikací. Migrace ho nechává prázdný.
+    zalozeno: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    vznik_migraci: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        server_default=text("0"),
+    )
     puvodni_verze_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     puvodni_accident_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     puvodni_poradi: Mapped[int | None] = mapped_column(Integer, nullable=True)
