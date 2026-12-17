@@ -2,7 +2,8 @@
 
 Platí jen pro úraz vzniklý od 1. 1. 2026 a jen poté, co byl prvotní záznam
 odeslán. Odeslání se čte ze stávajícího JSON šetření. Tato vrstva JSON
-nezapisuje, povinnosti nezakládá a migraci nespouští.
+nezapisuje a migraci nespouští. Interní termín nové aktualizace počítá
+v českých pracovních dnech. Migrovaná aktualizace si ponechá uloženou lhůtu.
 
 Pořadí 0 je referenční prvotní záznam. Aktualizace začínají od 1. Číslo se
 počítá ze všech verzí úrazu, včetně zrušených a přesunutých. Neodeslaná
@@ -22,6 +23,8 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from types import SimpleNamespace
 from typing import Any
+
+from core.shared.working_days import add_czech_workdays
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -67,6 +70,7 @@ from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
     is_fatal_accident,
     je_novy_rezim_druhu_urazu,
     obligation_key_from_row,
+    parse_saved_date,
     requires_police_obligation,
     resolve_record_duty_generation,
     row_is_done,
@@ -256,6 +260,9 @@ class AccidentRecordVersionService:
                 zpusob=zpusob,
                 upresneni=upresneni,
             )
+            verze = session.get(AccidentRecordVersion, int(row.version_id))
+            if verze is not None:
+                _nastav_navazujici_terminy(session, verze)
             session.flush()
             return _povinnost_z(session, row)
 
@@ -410,6 +417,7 @@ class AccidentRecordVersionService:
                 raise VerzeZaznamuChyba(CHYBA_PRVOTNI_ZJISTENI)
             if not isinstance(datum_zjisteni, _Nezadano):
                 verze.datum_zjisteni = _datum(datum_zjisteni)
+                _nastav_termin_odeslani(session, verze, zkracovat=True)
             if not isinstance(poznamka_zjisteni, _Nezadano):
                 verze.poznamka_zjisteni = _poznamka(poznamka_zjisteni)
             session.flush()
@@ -463,6 +471,8 @@ class AccidentRecordVersionService:
             row.ovlivnuje_splneni = 1 if ma_byt else 0
             if klic == OBLIGATION_AKTUALIZACE_OO:
                 _sladit_prijemce(session, row, ma_byt)
+        _nastav_termin_odeslani(session, verze, zkracovat=False)
+        _nastav_navazujici_terminy(session, verze)
         session.flush()
 
     def _zalozit_povinnost(self, session: Session, version_id: int, klic: str) -> None:
@@ -734,6 +744,13 @@ _KLICE_AKTUALIZACE = (
     OBLIGATION_AKTUALIZACE_OO,
     OBLIGATION_AKTUALIZACE_POLICIE,
 )
+_KLICE_PREDANI = (
+    OBLIGATION_AKTUALIZACE_ZP,
+    OBLIGATION_AKTUALIZACE_ZAMESTNANEC,
+    KLIC_AKTUALIZACE_RODINA,
+    OBLIGATION_AKTUALIZACE_OO,
+    OBLIGATION_AKTUALIZACE_POLICIE,
+)
 _NAZVY_POVINNOSTI = {
     OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL: OBLIGATION_LABELS[
         OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL
@@ -795,13 +812,107 @@ def _je_splneno(row) -> bool:
 
 
 def _portal_odeslan(session: Session, version_id: int) -> bool:
-    row = session.scalar(
+    row = _povinnost_klice(session, version_id, OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL)
+    return row is not None and _je_splneno(row)
+
+
+def _povinnost_klice(
+    session: Session,
+    version_id: int,
+    klic: str,
+) -> AccidentRecordObligation | None:
+    return session.scalar(
         select(AccidentRecordObligation).where(
-            AccidentRecordObligation.version_id == version_id,
-            AccidentRecordObligation.klic == OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL,
+            AccidentRecordObligation.version_id == int(version_id),
+            AccidentRecordObligation.klic == klic,
         )
     )
-    return row is not None and _je_splneno(row)
+
+
+def _den_zalozeni(value) -> date | None:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    return parse_saved_date(value)
+
+
+def _zaklad_odeslani(verze: AccidentRecordVersion) -> date | None:
+    if verze.datum_zjisteni is not None:
+        return verze.datum_zjisteni
+    return _den_zalozeni(verze.zalozeno)
+
+
+def _zapsat_lhutu(row: AccidentRecordObligation, navrh: date, *, zkracovat: bool) -> None:
+    ulozena = parse_saved_date(row.lhuta)
+    if ulozena is None:
+        row.lhuta = navrh.isoformat()
+        return
+    if zkracovat and navrh < ulozena:
+        row.lhuta = navrh.isoformat()
+
+
+def _termin_lze_stanovit(verze: AccidentRecordVersion) -> bool:
+    return not verze.vznik_migraci and verze.druh == DRUH_AKTUALIZACE
+
+
+def _nastav_termin_odeslani(
+    session: Session,
+    verze: AccidentRecordVersion,
+    *,
+    zkracovat: bool,
+) -> None:
+    """Termín portálu. Další důvod ho neprodlouží; doplněné zjištění ho smí zkrátit."""
+    if not _termin_lze_stanovit(verze):
+        return
+    portal = _povinnost_klice(
+        session,
+        int(verze.id),
+        OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL,
+    )
+    if portal is None or not portal.ovlivnuje_splneni or _je_splneno(portal):
+        return
+    zaklad = _zaklad_odeslani(verze)
+    if zaklad is None:
+        return
+    _zapsat_lhutu(portal, add_czech_workdays(zaklad, 1), zkracovat=zkracovat)
+
+
+def _nastav_navazujici_terminy(session: Session, verze: AccidentRecordVersion) -> None:
+    """Podpisy až z data portálu, předání až z data podpisů. Společná povinnost má jeden termín."""
+    if not _termin_lze_stanovit(verze):
+        return
+    portal = _povinnost_klice(
+        session,
+        int(verze.id),
+        OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL,
+    )
+    podpis = _povinnost_klice(
+        session,
+        int(verze.id),
+        KLIC_PODEPSANY_AKTUALIZOVANY_ZAZNAM,
+    )
+    portal_den = parse_saved_date(portal.datum) if portal is not None else None
+    if (
+        podpis is not None
+        and podpis.ovlivnuje_splneni
+        and not _je_splneno(podpis)
+        and portal_den is not None
+    ):
+        _zapsat_lhutu(
+            podpis,
+            add_czech_workdays(portal_den, 2),
+            zkracovat=False,
+        )
+    podpis_den = parse_saved_date(podpis.datum) if podpis is not None else None
+    if podpis_den is None:
+        return
+    predani = add_czech_workdays(podpis_den, 2)
+    for klic in _KLICE_PREDANI:
+        row = _povinnost_klice(session, int(verze.id), klic)
+        if row is None or not row.ovlivnuje_splneni or _je_splneno(row):
+            continue
+        _zapsat_lhutu(row, predani, zkracovat=False)
 
 
 def _prijemci(session: Session, obligation_id: int) -> list[AccidentRecordObligationRecipient]:
