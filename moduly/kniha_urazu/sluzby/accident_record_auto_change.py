@@ -10,7 +10,8 @@ zrušená a přesunutá verze se nepřepisuje. Stažený důvod zůstává na sv
 jako neaktivní. Nová verze vzniká jen při zrušení aktualizace bez platného důvodu.
 
 Prvotní DPN je slot ``dpn:prvotni``. Další období je slot ``dpn:obdobi:{id}``
-podle trvalého čísla řádku. Druh úrazu je slot ``druh``. Produkční uložení
+podle trvalého čísla řádku. Druh úrazu je slot ``druh``. Hospitalizace je
+jeden slot ``hospitalizace`` pro stav i seřazená období. Produkční uložení
 úrazu tyto sloty nevolá a druh samo nepřepočítává.
 """
 
@@ -26,7 +27,11 @@ from types import SimpleNamespace
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from moduly.kniha_urazu.modely.accident import Accident
+from moduly.kniha_urazu.modely.accident import (
+    STAV_HOSPITALIZACE_NEZJISTENO,
+    STAVY_HOSPITALIZACE,
+    Accident,
+)
 from moduly.kniha_urazu.modely.accident_record_version import (
     DRUH_AKTUALIZACE,
     KLIC_ZMENY_MAX_DELKA,
@@ -38,6 +43,7 @@ from moduly.kniha_urazu.modely.accident_record_version import (
     STAV_ZRUSENA,
     PUVOD_DPN,
     PUVOD_DRUH_URAZU,
+    PUVOD_HOSPITALIZACE,
     STAV_IDENTITY_DRZENA,
     STAV_IDENTITY_OTEVRENA,
     STAV_IDENTITY_STAZENA,
@@ -81,7 +87,10 @@ DUVOD_NAVRATU = "Údaje se před odesláním vrátily k poslednímu odeslanému 
 
 SLOT_PRVOTNI_DPN = "dpn:prvotni"
 SLOT_DRUH = "druh"
+SLOT_HOSPITALIZACE = "hospitalizace"
 _BEZ_ZMENY_DRUHU = object()
+_BEZ_ZMENY_HOSPITALIZACE = object()
+_BEZ_ZMENY_STAVU = object()
 
 _ZMRAZENE = {STAV_ODESLANA, STAV_SPLNENA, STAV_PRESUNUTA}
 
@@ -518,13 +527,16 @@ def zapsat_obdobi_dpn(
     opakovane,
     *,
     druh_urazu=_BEZ_ZMENY_DRUHU,
+    hospitalizace=_BEZ_ZMENY_HOSPITALIZACE,
+    stav_hospitalizace=_BEZ_ZMENY_STAVU,
 ) -> None:
-    """Zapíše prvotní DPN, další období a volitelně druh v jednom volání.
+    """Zapíše DPN, volitelně druh a volitelně hospitalizaci v jednom volání.
 
     ``opakovane`` ``None`` znamená, že se další období nemění. Jinak je to
     úplný návrh: chybějící uložené období se odstraní. Pořadí návrhu důvod
     nezakládá. Bez ``druh_urazu`` se druh nemění. Předaná hodnota je volba
-    uživatele, ne výsledek kontroly správnosti. Transakci neotevírá.
+    uživatele, ne výsledek kontroly správnosti. Bez ``hospitalizace`` se
+    stav ani období hospitalizace nemění. Transakci neotevírá.
     """
     pred_od = _datum_dpn(accident.dpn_od)
     pred_do = _datum_dpn(accident.dpn_do)
@@ -545,6 +557,10 @@ def zapsat_obdobi_dpn(
         polozky.extend(_zapsat_dalsi_obdobi(session, accident, opakovane))
     if druh_urazu is not _BEZ_ZMENY_DRUHU:
         polozky.extend(_polozky_druhu(session, accident, druh_urazu))
+    if hospitalizace is not _BEZ_ZMENY_HOSPITALIZACE:
+        polozky.extend(
+            _zapsat_hospitalizaci(session, accident, stav_hospitalizace, hospitalizace)
+        )
     zpracovat_automaticke_zmeny(session, int(accident.id), polozky)
 
 
@@ -561,6 +577,70 @@ def zapsat_druh_urazu(session: Session, accident, druh_urazu) -> None:
         None,
         druh_urazu=druh_urazu,
     )
+
+
+def zapsat_hospitalizaci(session: Session, accident, stav, obdobi) -> None:
+    """Zapíše stav a úplný seznam období hospitalizace.
+
+    Transakci neotevírá. DPN ani druh úrazu nemění. Pořadí období a plynutí
+    času důvod nezakládají. Text vychází z uchovaného výchozího stavu.
+    """
+    zapsat_obdobi_dpn(
+        session,
+        accident,
+        accident.dpn_od,
+        accident.dpn_do,
+        None,
+        hospitalizace=obdobi,
+        stav_hospitalizace=stav,
+    )
+
+
+def kanon_hospitalizace(stav, obdobi) -> str:
+    """Stav a období seřazená podle dat. Neobsahuje pořadí ani délku k dnešku."""
+    casti = [
+        f"{od.isoformat() if od else ''}/{konec.isoformat() if konec else ''}"
+        for od, konec in _serad_obdobi_hospitalizace(obdobi)
+    ]
+    return f"stav={_stav_hospitalizace(stav)}|obdobi={','.join(casti)}"
+
+
+def rozlozit_kanon_hospitalizace(
+    text: str,
+) -> tuple[str, tuple[tuple[date | None, date | None], ...]] | None:
+    """Vrátí stav a období z kanonického znění, nebo nic, když znění nesedí."""
+    if not text.startswith("stav=") or "|obdobi=" not in text:
+        return None
+    leva, prava = text.split("|obdobi=", 1)
+    stav = leva[5:]
+    if stav not in STAVY_HOSPITALIZACE:
+        return None
+    obdobi: list[tuple[date | None, date | None]] = []
+    if prava:
+        for cast in prava.split(","):
+            if "/" not in cast:
+                return None
+            od_text, do_text = cast.split("/", 1)
+            try:
+                od = date.fromisoformat(od_text) if od_text else None
+                konec = date.fromisoformat(do_text) if do_text else None
+            except ValueError:
+                return None
+            obdobi.append((od, konec))
+    if kanon_hospitalizace(stav, obdobi) != text:
+        return None
+    return stav, tuple(obdobi)
+
+
+def duvod_zmeny_hospitalizace(pred_stav, pred_obdobi, po_stav, po_obdobi) -> str:
+    """Rozdíl výchozího a aktuálního stavu. Období popisují data, ne jejich id."""
+    vety = []
+    pred_stav = _stav_hospitalizace(pred_stav)
+    po_stav = _stav_hospitalizace(po_stav)
+    if pred_stav != po_stav:
+        vety.append(f"Stav hospitalizace se změnil z {pred_stav} na {po_stav}.")
+    vety.extend(_vety_obdobi_hospitalizace(pred_obdobi, po_obdobi))
+    return " ".join(vety)
 
 
 def kanon_druhu(druh) -> str:
@@ -699,6 +779,203 @@ def _popis_druhu(value, *, pad: str) -> str:
     if pad == "z":
         return "neuvedeného druhu"
     return "neuvedený druh"
+
+
+def _zapsat_hospitalizaci(
+    session: Session,
+    accident,
+    stav,
+    obdobi,
+) -> tuple[AutomatickaZmena, ...]:
+    pred = _snimek_hospitalizace(session, accident)
+    if stav is not _BEZ_ZMENY_STAVU:
+        accident.stav_hospitalizace = _stav_hospitalizace(stav)
+    from moduly.kniha_urazu.sluzby.accident_episode_service import (
+        ZmenyObdobi,
+        _polozka_hospitalizace,
+        aplikovat_zmeny_obdobi,
+    )
+
+    navrh = tuple(_polozka_hospitalizace(polozka) for polozka in obdobi)
+    aplikovat_zmeny_obdobi(
+        session,
+        accident,
+        ZmenyObdobi(opakovane_dpn=None, hospitalizace=navrh),
+    )
+    po = _snimek_hospitalizace(session, accident)
+    if pred == po:
+        return ()
+    vychozi = _uchovana_hospitalizace(session, int(accident.id), pred)
+    return (_zmena_hospitalizace(vychozi, po),)
+
+
+def _snimek_hospitalizace(session: Session, accident) -> tuple:
+    from moduly.kniha_urazu.modely.accident_hospitalization import AccidentHospitalization
+
+    radky = session.scalars(
+        select(AccidentHospitalization).where(
+            AccidentHospitalization.accident_id == int(accident.id)
+        )
+    ).all()
+    obdobi = tuple(
+        (_datum_dpn(radek.zahajeni), _datum_dpn(radek.ukonceni)) for radek in radky
+    )
+    return _stav_hospitalizace(accident.stav_hospitalizace), _serad_obdobi_hospitalizace(obdobi)
+
+
+def _uchovana_hospitalizace(session: Session, accident_id: int, pred: tuple) -> tuple:
+    """Výchozí hospitalizace otevřeného důvodu. Jinak platí stav před uložením."""
+    verze = _neodeslana_aktualizace(session, accident_id)
+    otevrena = _otevrena_kotva(session, accident_id, SLOT_HOSPITALIZACE, verze)
+    if otevrena is None:
+        return pred
+    kotva, _duvod_radku = otevrena
+    kanon = kotva.kanon_vychozi or ""
+    if otisk_kanonicky(kanon) != kotva.otisk_vychozi:
+        return pred
+    rozlozene = rozlozit_kanon_hospitalizace(kanon)
+    if rozlozene is None:
+        return pred
+    return rozlozene
+
+
+def _zmena_hospitalizace(vychozi: tuple, aktualni: tuple) -> AutomatickaZmena:
+    if vychozi == aktualni:
+        duvod = "Návrat k výchozím údajům hospitalizace."
+    else:
+        duvod = duvod_zmeny_hospitalizace(vychozi[0], vychozi[1], aktualni[0], aktualni[1])
+    return AutomatickaZmena(
+        slot=SLOT_HOSPITALIZACE,
+        puvod=PUVOD_HOSPITALIZACE,
+        vychozi=kanon_hospitalizace(vychozi[0], vychozi[1]),
+        hodnota=kanon_hospitalizace(aktualni[0], aktualni[1]),
+        duvod=duvod,
+    )
+
+
+def _stav_hospitalizace(stav) -> str:
+    text = str(stav or "").strip()
+    if not text:
+        return STAV_HOSPITALIZACE_NEZJISTENO
+    return text
+
+
+def _serad_obdobi_hospitalizace(obdobi) -> tuple[tuple[date | None, date | None], ...]:
+    radky = [
+        (_datum_dpn(od), _datum_dpn(konec))
+        for od, konec in obdobi
+    ]
+    return tuple(
+        sorted(
+            radky,
+            key=lambda radek: (
+                radek[0] or date.min,
+                radek[1] or date.max,
+            ),
+        )
+    )
+
+
+def _vety_obdobi_hospitalizace(pred_obdobi, po_obdobi) -> list[str]:
+    pred = list(_serad_obdobi_hospitalizace(pred_obdobi))
+    po = list(_serad_obdobi_hospitalizace(po_obdobi))
+    puvodni_pocet = len(pred)
+    zbyva_po = []
+    for aktualni in po:
+        if aktualni in pred:
+            pred.remove(aktualni)
+        else:
+            zbyva_po.append(aktualni)
+    sparovane = []
+    nepar = []
+    for aktualni in zbyva_po:
+        par = _par_obdobi_hospitalizace(pred, aktualni)
+        if par is None:
+            nepar.append(aktualni)
+        else:
+            pred.remove(par)
+            sparovane.append((par, aktualni))
+    if len(pred) == 1 and len(nepar) == 1:
+        sparovane.append((pred[0], nepar[0]))
+        pred = []
+        nepar = []
+    vety = [_veta_opravy_hospitalizace(puvodni, aktualni) for puvodni, aktualni in sparovane]
+    vety.extend(_veta_odstraneni_hospitalizace(puvodni) for puvodni in pred)
+    vety.extend(_vety_novych_hospitalizaci(nepar, puvodni_pocet))
+    return vety
+
+
+def _par_obdobi_hospitalizace(kandidati, aktualni):
+    for polozka in kandidati:
+        if polozka[0] == aktualni[0]:
+            return polozka
+    for polozka in kandidati:
+        if polozka[1] is not None and polozka[1] == aktualni[1]:
+            return polozka
+    return None
+
+
+def _veta_opravy_hospitalizace(pred, po) -> str:
+    pred_od, pred_do = pred
+    po_od, po_do = po
+    if pred_od == po_od and pred_do is None and po_do is not None:
+        return (
+            f"Hospitalizace od {_text_data(pred_od)} byla ukončena {_text_data(po_do)}."
+        )
+    if pred_od != po_od and pred_do != po_do:
+        if pred_do is None and po_do is not None:
+            return (
+                f"U hospitalizace od {_text_data(pred_od)} se datum zahájení změnilo "
+                f"z {_text_data(pred_od)} na {_text_data(po_od)} a hospitalizace byla "
+                f"ukončena {_text_data(po_do)}."
+            )
+        if pred_do is not None and po_do is None:
+            return (
+                f"U hospitalizace{_rozsah_dpn(pred_od, pred_do)} se datum zahájení "
+                f"změnilo z {_text_data(pred_od)} na {_text_data(po_od)} "
+                "a datum ukončení bylo odstraněno."
+            )
+        return (
+            f"U hospitalizace{_rozsah_dpn(pred_od, pred_do)} se datum zahájení změnilo "
+            f"z {_text_data(pred_od)} na {_text_data(po_od)} a datum ukončení "
+            f"z {_text_data(pred_do)} na {_text_data(po_do)}."
+        )
+    if pred_od != po_od:
+        return (
+            f"Datum zahájení hospitalizace{_rozsah_dpn(pred_od, pred_do)} se změnilo "
+            f"z {_text_data(pred_od)} na {_text_data(po_od)}."
+        )
+    if pred_do is not None and po_do is None:
+        return (
+            "Datum ukončení hospitalizace"
+            f"{_rozsah_dpn(pred_od, pred_do)} bylo odstraněno."
+        )
+    return (
+        f"Datum ukončení hospitalizace od {_text_data(pred_od)} se změnilo "
+        f"z {_text_data(pred_do)} na {_text_data(po_do)}."
+    )
+
+
+def _veta_odstraneni_hospitalizace(obdobi) -> str:
+    return f"Hospitalizace{_rozsah_dpn(obdobi[0], obdobi[1])} byla odstraněna."
+
+
+def _vety_novych_hospitalizaci(nova, puvodni_pocet: int) -> list[str]:
+    vety = []
+    for index, (zahajeni, ukonceni) in enumerate(nova):
+        if puvodni_pocet == 0 and index == 0:
+            if ukonceni is None:
+                vety.append(f"Hospitalizace byla zahájena {_text_data(zahajeni)}.")
+            else:
+                vety.append(
+                    f"Hospitalizace byla zahájena {_text_data(zahajeni)} "
+                    f"a ukončena {_text_data(ukonceni)}."
+                )
+        else:
+            vety.append(
+                f"Byla přidána další hospitalizace{_rozsah_dpn(zahajeni, ukonceni)}."
+            )
+    return vety
 
 
 def _zmena_vuci_vychozi(
