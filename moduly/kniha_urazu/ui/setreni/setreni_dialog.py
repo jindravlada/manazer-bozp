@@ -146,7 +146,12 @@ from moduly.kniha_urazu.zobrazeni_aktualizaci_zaznamu import (
     podrobnosti_bloku,
     souhrn_z_textu,
 )
+from core.models.attachment_staging import AttachmentStagingState
 from core.services.attachment_service import attachment_service
+from moduly.kniha_urazu.sluzby.accident_record_attachments import (
+    KLIC_FRONTY_NAVRHU,
+    ulozit_frontu_priloh,
+)
 from moduly.nastaveni.sluzby.settings_service import settings_service
 from moduly.ukoly.sluzby.task_service import task_service
 from moduly.ukoly.ui.task_dialog import TaskDialog
@@ -249,6 +254,7 @@ class SetreniDialog(QDialog):
         self.nahled_bloky: list[RozbalovaciBlok] = []
         self._evidence_formulare: list[dict] = []
         self._zruseni_navrh: dict | None = None
+        self._prilohy_fronty: dict[int | str, AttachmentStagingState] = {}
         self.open_mu_after_close = False
         self._baseline = None
         self._closing = False
@@ -367,6 +373,7 @@ class SetreniDialog(QDialog):
             data["navrh_aktualizace"] = self._navrh_snapshot()
             data["evidence_plneni"] = self._evidence_snapshot()
             data["zruseni_aktualizace"] = self._zruseni_snapshot()
+            data["prilohy_aktualizaci"] = self._prilohy_snapshot()
         return data
 
     def _capture_baseline(self) -> None:
@@ -438,6 +445,7 @@ class SetreniDialog(QDialog):
             bool(getattr(self, "_potvrzene_navrhy", []))
             or bool(self._zmeny_evidence())
             or bool(getattr(self, "_zruseni_navrh", None))
+            or self._prilohy_maji_zmeny()
         )
 
     def _save_and_close(self) -> None:
@@ -480,7 +488,8 @@ class SetreniDialog(QDialog):
                     for polozka in evidence
                     if polozka.get("version_id") != zruseni.get("version_id")
                 ]
-        if not navrhy and not evidence and not zruseni and not self._needs_write():
+        prilohy = self._prilohy_maji_zmeny()
+        if not navrhy and not evidence and not zruseni and not prilohy and not self._needs_write():
             return True
         try:
             if self._needs_write():
@@ -501,7 +510,9 @@ class SetreniDialog(QDialog):
                 self._zruseni_navrh = None
                 if posledni == zruseni.get("version_id"):
                     posledni = None
-            if navrhy or evidence or zruseni:
+            if prilohy:
+                self._uloz_prilohy_aktualizaci(posledni)
+            if navrhy or evidence or zruseni or prilohy:
                 self._obnov_bloky_aktualizaci(rozbalit_id=posledni)
                 self._nastav_dostupnost_aktualizace()
         except VerzeZaznamuChyba as exc:
@@ -4378,6 +4389,9 @@ class SetreniDialog(QDialog):
         ]
         if veta_archivu:
             formulare = [self._sekce_historie_povinnosti(formulare, veta_archivu)]
+        formulare.append(
+            self._sekce_priloh_aktualizace(int(verze.id), jen_cteni=jen_cteni)
+        )
         if neaktivni:
             formulare.insert(0, self._sekce_historie_duvodu(neaktivni))
         self._pridej_verzi_nahledu(
@@ -4449,7 +4463,11 @@ class SetreniDialog(QDialog):
                 len(povinnosti),
                 druh=DRUH_AKTUALIZACE,
             ),
-            [self._formular_povinnosti_verze(row, jen_cteni=True) for row in povinnosti],
+            [
+                self._formular_povinnosti_verze(row, jen_cteni=True)
+                for row in povinnosti
+            ]
+            + [self._sekce_priloh_aktualizace(KLIC_FRONTY_NAVRHU, jen_cteni=False)],
             tuple(self._uvod_aktualizace(datum, poznamka, duvody)),
             rozbaleny=True,
             je_aktualizace=True,
@@ -4611,6 +4629,69 @@ class SetreniDialog(QDialog):
             "duvod": text,
         }
         self._obnov_bloky_aktualizaci(rozbalit_id=int(version_id))
+
+    def _fronta_priloh(self, klic: int | str) -> AttachmentStagingState:
+        fronty = self._prilohy_fronty
+        if klic not in fronty:
+            fronty[klic] = AttachmentStagingState()
+        return fronty[klic]
+
+    def _prilohy_maji_zmeny(self) -> bool:
+        return any(fronta.has_changes() for fronta in self._prilohy_fronty.values())
+
+    def _prilohy_snapshot(self) -> dict:
+        vysledek = {}
+        for klic in sorted(self._prilohy_fronty, key=str):
+            pridat, odebrat = self._prilohy_fronty[klic].snapshot()
+            vysledek[str(klic)] = {"pridat": list(pridat), "odebrat": list(odebrat)}
+        return vysledek
+
+    def _prilohy_zmeneny(self) -> None:
+        editor = getattr(self, "_editor", None)
+        if editor is not None:
+            editor.refresh_dirty()
+
+    def _uloz_prilohy_aktualizaci(self, nova_verze_id: int | None) -> None:
+        for klic, fronta in list(self._prilohy_fronty.items()):
+            if not fronta.has_changes():
+                continue
+            cil = klic if isinstance(klic, int) else nova_verze_id
+            if not isinstance(cil, int) or cil <= 0:
+                raise VerzeZaznamuChyba(
+                    "Přílohy lze uložit až spolu s aktualizací záznamu."
+                )
+            ulozit_frontu_priloh(int(cil), fronta)
+
+    def _sekce_priloh_aktualizace(self, klic: int | str, *, jen_cteni: bool) -> QWidget:
+        from moduly.kniha_urazu.ui.aktualizace_prilohy_widget import (
+            AktualizacePrilohyWidget,
+        )
+
+        obal = QWidget()
+        obal.setObjectName("RecordUpdateAttachmentsSection")
+        rozlozeni = QVBoxLayout(obal)
+        rozlozeni.setContentsMargins(0, 0, 0, 0)
+        rozlozeni.setSpacing(4)
+        nadpis = QLabel("Přílohy")
+        nadpis.setObjectName("RecordUpdateAttachmentsLabel")
+        poznamka = QLabel(
+            "Přílohy zůstávají dostupné jako historie aktualizace."
+            if jen_cteni
+            else "Připojení dokumentu je dobrovolné a splnění povinností nemění."
+        )
+        poznamka.setObjectName("RecordUpdateAttachmentsNotice")
+        poznamka.setWordWrap(True)
+        poznamka.setStyleSheet("color: #64748b;")
+        widget = AktualizacePrilohyWidget(
+            self._fronta_priloh(klic),
+            verze_id=klic if isinstance(klic, int) else None,
+            jen_cteni=jen_cteni,
+            on_changed=self._prilohy_zmeneny,
+        )
+        rozlozeni.addWidget(nadpis)
+        rozlozeni.addWidget(poznamka)
+        rozlozeni.addWidget(widget)
+        return obal
 
     def _zruseni_snapshot(self) -> dict:
         navr = getattr(self, "_zruseni_navrh", None) or {}
