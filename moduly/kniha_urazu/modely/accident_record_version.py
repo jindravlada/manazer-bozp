@@ -177,6 +177,13 @@ class AccidentRecordVersion(Base):
     cilova_verze_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cilovy_accident_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cilove_poradi: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    datum_presunu: Mapped[date | None] = mapped_column(Date, nullable=True)
+    cas_presunu: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="",
+        server_default=text("''"),
+    )
     datum_zruseni: Mapped[date | None] = mapped_column(Date, nullable=True)
     cas_zruseni: Mapped[str] = mapped_column(
         String(20),

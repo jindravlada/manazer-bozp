@@ -53,11 +53,14 @@ from moduly.kniha_urazu.modely.accident_record_version import (
     PRIJEMCE_ZASTUPCE_BOZP,
     PRIJEMCI_SPOLECNE_POVINNOSTI,
     PUVODY_DUVODU,
+    STAV_IDENTITY_DRZENA,
+    STAV_IDENTITY_OTEVRENA,
     STAV_NEODESLANA,
     STAV_ODESLANA,
     STAV_PRESUNUTA,
     STAV_SPLNENA,
     STAV_ZRUSENA,
+    AccidentRecordChangeIdentity,
     AccidentRecordObligation,
     AccidentRecordObligationRecipient,
     AccidentRecordVersion,
@@ -123,6 +126,18 @@ CHYBA_ZRUSENI_STAV = "Zrušit lze pouze neodeslanou aktualizaci."
 CHYBA_ZRUSENI_DUVOD = "Důvod zrušení musí být vyplněný."
 CHYBA_ZRUSENI_DELKA = "Důvod zrušení může mít nejvýše 200 znaků."
 CHYBA_ZRUSENA = "Zrušenou aktualizaci už nelze měnit."
+CHYBA_PRESUN_STAV = (
+    "Přesunout lze jen neodeslanou, odeslanou nebo splněnou aktualizaci."
+)
+CHYBA_PRESUN_CIL = (
+    "Cílový pracovní úraz musí být jiný úraz vzniklý od 1. 1. 2026 "
+    "s odeslaným prvotním záznamem."
+)
+CHYBA_PRESUN_OTEVRENA = "Cílový pracovní úraz už má neodeslanou aktualizaci."
+CHYBA_PRESUN_KLIC = "Cílový pracovní úraz už eviduje stejný klíč změny."
+CHYBA_PRESUN_PRILOHA = (
+    "Přílohu aktualizace nelze přesunout, soubor chybí nebo je mimo evidenci příloh."
+)
 CHYBA_ODESLANI_PRED_ZJISTENIM = (
     "Datum odeslání aktualizace nesmí předcházet datu zjištění změny."
 )
@@ -161,6 +176,17 @@ class VerzeZaznamu:
     datum_zruseni: date | None
     cas_zruseni: str
     duvod_zruseni: str
+    datum_presunu: date | None = None
+    cas_presunu: str = ""
+
+
+@dataclass(frozen=True)
+class VysledekPresunu:
+    """Hotový přesun. Varování příloh vzniká až po úspěšném commitu."""
+
+    zdroj: VerzeZaznamu
+    cil: VerzeZaznamu
+    varovani_priloh: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -537,6 +563,88 @@ class AccidentRecordVersionService:
             session.flush()
             return _verze_z(verze)
 
+    def presunout_aktualizaci(
+        self,
+        version_id: int,
+        cilovy_accident_id: int,
+    ) -> VysledekPresunu:
+        """Přesune aktualizaci k jinému úrazu. Údaje úrazů nemění.
+
+        Důvody, povinnosti a jejich plnění zůstávají původními řádky.
+        Nové kopie příloh se při chybě zahodí. Původní soubory se mažou
+        až po commitu a jejich selhání uložený přesun neruší.
+        """
+        from core.models.attachment import Attachment
+        from core.models.attachment_staging import AttachmentStagingError
+        from moduly.kniha_urazu.sluzby.accident_record_attachments import (
+            ENTITY_AKTUALIZACE_ZAZNAMU,
+            pripravit_kopie_priloh_aktualizace,
+            uvolnit_puvodni_prilohy_aktualizace,
+            zahodit_kopie_priloh_aktualizace,
+        )
+
+        from core.database.session import transaction
+
+        kopie = None
+        try:
+            with transaction() as session:
+                session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+                zdroj = session.get(AccidentRecordVersion, int(version_id))
+                if zdroj is None:
+                    raise VerzeZaznamuChyba(CHYBA_VERZE)
+                _overit_presun(session, zdroj, int(cilovy_accident_id))
+                poradi = _dalsi_poradi_aktualizace(session, int(cilovy_accident_id))
+                cas = technicky_cas()
+                cil = _nova_presunuta_aktualizace(
+                    session,
+                    zdroj,
+                    int(cilovy_accident_id),
+                    poradi,
+                    cas,
+                )
+                session.flush()
+                prilohy = list(
+                    session.scalars(
+                        select(Attachment).where(
+                            Attachment.entity_type == ENTITY_AKTUALIZACE_ZAZNAMU,
+                            Attachment.entity_id == int(zdroj.id),
+                        )
+                    ).all()
+                )
+                try:
+                    kopie = pripravit_kopie_priloh_aktualizace(prilohy, int(cil.id))
+                except (AttachmentStagingError, OSError) as exc:
+                    raise VerzeZaznamuChyba(CHYBA_PRESUN_PRILOHA) from exc
+                for polozka in kopie:
+                    row = session.get(Attachment, polozka.attachment_id)
+                    if row is None:
+                        raise VerzeZaznamuChyba(CHYBA_PRESUN_PRILOHA)
+                    row.entity_id = int(cil.id)
+                    row.stored_path = polozka.nova_cesta
+                _prevest_radky_aktualizace(session, int(zdroj.id), int(cil.id))
+                session.flush()
+                _uzamknout_opustene_kotvy(session, int(zdroj.accident_id), int(cil.id))
+                zdroj.stav = STAV_PRESUNUTA
+                zdroj.cilova_verze_id = int(cil.id)
+                zdroj.cilovy_accident_id = int(cilovy_accident_id)
+                zdroj.cilove_poradi = int(poradi)
+                zdroj.datum_presunu = cas.date()
+                zdroj.cas_presunu = cas.strftime("%H:%M:%S")
+                session.flush()
+                vysledek = VysledekPresunu(zdroj=_verze_z(zdroj), cil=_verze_z(cil))
+        except Exception:
+            if kopie:
+                zahodit_kopie_priloh_aktualizace(kopie)
+            raise
+        varovani = uvolnit_puvodni_prilohy_aktualizace(kopie or ())
+        if not varovani:
+            return vysledek
+        return VysledekPresunu(
+            zdroj=vysledek.zdroj,
+            cil=vysledek.cil,
+            varovani_priloh=varovani,
+        )
+
     def zpracovat_automaticke_zmeny(self, session: Session, accident_id: int, zmeny) -> None:
         """Zapíše automatické důvody do probíhající transakce volajícího.
 
@@ -675,6 +783,13 @@ def zrusit_aktualizaci(version_id: int, duvod: str) -> VerzeZaznamu:
     return accident_record_version_service.zrusit_aktualizaci(version_id, duvod)
 
 
+def presunout_aktualizaci(version_id: int, cilovy_accident_id: int) -> VysledekPresunu:
+    return accident_record_version_service.presunout_aktualizaci(
+        version_id,
+        cilovy_accident_id,
+    )
+
+
 def _puvod(value: str) -> str:
     text = str(value or "").strip()
     if text not in PUVODY_DUVODU:
@@ -726,6 +841,148 @@ def _duvod_zruseni(value: str) -> str:
     return text
 
 
+_STAVY_K_PRESUNU = frozenset({STAV_NEODESLANA, STAV_ODESLANA, STAV_SPLNENA})
+
+
+def _overit_presun(
+    session: Session,
+    zdroj: AccidentRecordVersion,
+    cilovy_accident_id: int,
+) -> None:
+    if (
+        zdroj.druh != DRUH_AKTUALIZACE
+        or zdroj.poradi == PORADI_PRVOTNIHO_ZAZNAMU
+        or zdroj.stav not in _STAVY_K_PRESUNU
+    ):
+        raise VerzeZaznamuChyba(CHYBA_PRESUN_STAV)
+    if int(zdroj.accident_id) == int(cilovy_accident_id):
+        raise VerzeZaznamuChyba(CHYBA_PRESUN_CIL)
+    cil = session.get(Accident, int(cilovy_accident_id))
+    if cil is None:
+        raise VerzeZaznamuChyba(CHYBA_PRESUN_CIL)
+    vznik = accident_event_date(SimpleNamespace(accident_date=cil.accident_date))
+    if not je_novy_rezim_druhu_urazu(vznik) or not _prvotni_zaznam_odeslan(
+        session,
+        int(cilovy_accident_id),
+    ):
+        raise VerzeZaznamuChyba(CHYBA_PRESUN_CIL)
+    if zdroj.stav == STAV_NEODESLANA and _ma_neodeslanou_aktualizaci(
+        session,
+        int(cilovy_accident_id),
+    ):
+        raise VerzeZaznamuChyba(CHYBA_PRESUN_OTEVRENA)
+    klice = [
+        row.klic_zmeny
+        for row in _duvody_verze(session, int(zdroj.id))
+        if str(row.klic_zmeny or "").strip()
+    ]
+    if not klice:
+        return
+    kolize = session.scalar(
+        select(AccidentRecordVersionReason.id)
+        .join(
+            AccidentRecordVersion,
+            AccidentRecordVersion.id == AccidentRecordVersionReason.version_id,
+        )
+        .where(
+            AccidentRecordVersion.accident_id == int(cilovy_accident_id),
+            AccidentRecordVersionReason.klic_zmeny.in_(klice),
+        )
+    )
+    if kolize is not None:
+        raise VerzeZaznamuChyba(CHYBA_PRESUN_KLIC)
+
+
+def _ma_neodeslanou_aktualizaci(session: Session, accident_id: int) -> bool:
+    nalezena = session.scalar(
+        select(AccidentRecordVersion.id).where(
+            AccidentRecordVersion.accident_id == int(accident_id),
+            AccidentRecordVersion.druh == DRUH_AKTUALIZACE,
+            AccidentRecordVersion.stav == STAV_NEODESLANA,
+        )
+    )
+    return nalezena is not None
+
+
+def _dalsi_poradi_aktualizace(session: Session, accident_id: int) -> int:
+    nejvyssi = session.scalar(
+        select(func.max(AccidentRecordVersion.poradi)).where(
+            AccidentRecordVersion.accident_id == int(accident_id)
+        )
+    )
+    return int(nejvyssi or 0) + 1
+
+
+def _nova_presunuta_aktualizace(
+    session: Session,
+    zdroj: AccidentRecordVersion,
+    cilovy_accident_id: int,
+    poradi: int,
+    cas: datetime,
+) -> AccidentRecordVersion:
+    cil = AccidentRecordVersion(
+        accident_id=int(cilovy_accident_id),
+        poradi=int(poradi),
+        druh=DRUH_AKTUALIZACE,
+        stav=zdroj.stav,
+        datum_zjisteni=zdroj.datum_zjisteni,
+        poznamka_zjisteni=zdroj.poznamka_zjisteni or "",
+        zalozeno=zdroj.zalozeno,
+        vznik_migraci=bool(zdroj.vznik_migraci),
+        puvodni_verze_id=int(zdroj.id),
+        puvodni_accident_id=int(zdroj.accident_id),
+        puvodni_poradi=int(zdroj.poradi),
+        datum_presunu=cas.date(),
+        cas_presunu=cas.strftime("%H:%M:%S"),
+    )
+    session.add(cil)
+    return cil
+
+
+def _duvody_verze(session: Session, version_id: int) -> list[AccidentRecordVersionReason]:
+    return list(
+        session.scalars(
+            select(AccidentRecordVersionReason)
+            .where(AccidentRecordVersionReason.version_id == int(version_id))
+            .order_by(AccidentRecordVersionReason.id)
+        ).all()
+    )
+
+
+def _prevest_radky_aktualizace(session: Session, zdroj_id: int, cil_id: int) -> None:
+    for duvod in _duvody_verze(session, int(zdroj_id)):
+        duvod.version_id = int(cil_id)
+    povinnosti = session.scalars(
+        select(AccidentRecordObligation).where(
+            AccidentRecordObligation.version_id == int(zdroj_id)
+        )
+    ).all()
+    for povinnost in povinnosti:
+        povinnost.version_id = int(cil_id)
+
+
+def _uzamknout_opustene_kotvy(session: Session, accident_id: int, cil_verze_id: int) -> None:
+    """Otevřená kotva přesunutého důvodu zůstane u zdroje jako držená."""
+    from moduly.kniha_urazu.sluzby.accident_record_auto_change import rozlozit_klic_zmeny
+
+    identity = set()
+    for duvod in _duvody_verze(session, int(cil_verze_id)):
+        klic = rozlozit_klic_zmeny(duvod.klic_zmeny)
+        if klic is not None:
+            identity.add(klic.identita)
+    if not identity:
+        return
+    kotvy = session.scalars(
+        select(AccidentRecordChangeIdentity).where(
+            AccidentRecordChangeIdentity.accident_id == int(accident_id),
+            AccidentRecordChangeIdentity.stav == STAV_IDENTITY_OTEVRENA,
+            AccidentRecordChangeIdentity.identita.in_(identity),
+        )
+    ).all()
+    for kotva in kotvy:
+        kotva.stav = STAV_IDENTITY_DRZENA
+
+
 def _odmitnout_zmenu_zrusene(verze: AccidentRecordVersion | None) -> None:
     if verze is not None and verze.stav == STAV_ZRUSENA:
         raise VerzeZaznamuChyba(CHYBA_ZRUSENA)
@@ -745,6 +1002,8 @@ def _verze_z(row: AccidentRecordVersion) -> VerzeZaznamu:
         datum_zruseni=row.datum_zruseni,
         cas_zruseni=row.cas_zruseni or "",
         duvod_zruseni=row.duvod_zruseni or "",
+        datum_presunu=row.datum_presunu,
+        cas_presunu=row.cas_presunu or "",
     )
 
 

@@ -64,6 +64,8 @@ _VERSION_COLUMNS = {
     "cilova_verze_id",
     "cilovy_accident_id",
     "cilove_poradi",
+    "datum_presunu",
+    "cas_presunu",
     "datum_zruseni",
     "cas_zruseni",
     "duvod_zruseni",

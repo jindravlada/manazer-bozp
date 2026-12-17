@@ -1157,6 +1157,7 @@ def _ensure_accident_record_version_shape() -> None:
         or "ck_accident_record_version_zruseni" not in create_sql
     ):
         _rebuild_accident_record_versions(columns)
+        _ensure_accident_record_move_time_columns()
         return
     if "poznamka_zjisteni" not in columns:
         _add_column(
@@ -1170,7 +1171,22 @@ def _ensure_accident_record_version_shape() -> None:
             "accident_record_versions",
             "vznik_migraci INTEGER NOT NULL DEFAULT 0",
         )
+    _ensure_accident_record_move_time_columns()
     _ensure_accident_record_version_indexes()
+
+
+def _ensure_accident_record_move_time_columns() -> None:
+    """Doplní datum a čas přesunu. Starší řádky zůstanou bez tohoto údaje."""
+    if not _table_exists("accident_record_versions"):
+        return
+    columns = _table_columns("accident_record_versions")
+    if "datum_presunu" not in columns:
+        _add_column("accident_record_versions", "datum_presunu DATE")
+    if "cas_presunu" not in columns:
+        _add_column(
+            "accident_record_versions",
+            "cas_presunu VARCHAR(20) NOT NULL DEFAULT ''",
+        )
 
 
 def _ensure_accident_record_reason_shape() -> None:
@@ -1280,6 +1296,8 @@ def _rebuild_accident_record_versions(old_columns: set[str]) -> None:
         "cilova_verze_id",
         "cilovy_accident_id",
         "cilove_poradi",
+        "datum_presunu",
+        "cas_presunu",
         "datum_zruseni",
         "cas_zruseni",
         "duvod_zruseni",
@@ -1288,6 +1306,8 @@ def _rebuild_accident_record_versions(old_columns: set[str]) -> None:
         "poznamka_zjisteni": "''",
         "zalozeno": "NULL",
         "vznik_migraci": "0",
+        "datum_presunu": "NULL",
+        "cas_presunu": "''",
         "datum_zruseni": "NULL",
         "cas_zruseni": "''",
         "duvod_zruseni": "''",
@@ -1317,6 +1337,8 @@ def _rebuild_accident_record_versions(old_columns: set[str]) -> None:
             cilova_verze_id INTEGER,
             cilovy_accident_id INTEGER,
             cilove_poradi INTEGER,
+            datum_presunu DATE,
+            cas_presunu VARCHAR(20) NOT NULL DEFAULT '',
             datum_zruseni DATE,
             cas_zruseni VARCHAR(20) NOT NULL DEFAULT '',
             duvod_zruseni VARCHAR(200) NOT NULL DEFAULT '',
