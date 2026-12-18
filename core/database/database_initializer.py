@@ -958,6 +958,7 @@ def _ensure_accident_columns() -> None:
         if column_name not in columns:
             _add_column("accidents", column_sql)
     _ensure_hospitalization_status_column()
+    _ensure_accident_consequence_columns()
     from moduly.kniha_urazu.modely.accident import Accident
 
     _ensure_mapped_columns(Accident)
@@ -1004,6 +1005,147 @@ def _ensure_hospitalization_status_column() -> None:
             ),
             {"default_status": STAV_HOSPITALIZACE_NEZJISTENO},
         )
+        connection.commit()
+
+
+def _ensure_accident_consequence_columns() -> None:
+    """Doplní statistické následky. Existující úrazy dostanou Nezjištěno.
+
+    Datum se nevyplňuje. Druh úrazu, DPN ani hospitalizace se nemění.
+    Opakované spuštění přepisuje jen prázdný stav.
+    """
+    if not _table_exists("accidents"):
+        return
+    from moduly.kniha_urazu.modely.accident import STAV_NASLEDKU_NEZJISTENO, STAVY_NASLEDKU
+
+    columns = _table_columns("accidents")
+    for name in ("zsu_stav", "umrti_dusledek_stav"):
+        if name not in columns:
+            _add_column(
+                "accidents",
+                f"{name} VARCHAR(20) NOT NULL DEFAULT '{STAV_NASLEDKU_NEZJISTENO}'",
+            )
+    columns = _table_columns("accidents")
+    for name in ("zsu_datum", "umrti_dusledek_datum"):
+        if name not in columns:
+            _add_column("accidents", f"{name} DATE")
+    with _db_engine().connect() as connection:
+        connection.execute(
+            text(
+                "UPDATE accidents SET "
+                "zsu_stav = :default_status "
+                "WHERE zsu_stav IS NULL OR zsu_stav = ''"
+            ),
+            {"default_status": STAV_NASLEDKU_NEZJISTENO},
+        )
+        connection.execute(
+            text(
+                "UPDATE accidents SET "
+                "umrti_dusledek_stav = :default_status "
+                "WHERE umrti_dusledek_stav IS NULL OR umrti_dusledek_stav = ''"
+            ),
+            {"default_status": STAV_NASLEDKU_NEZJISTENO},
+        )
+        connection.execute(
+            text(
+                "UPDATE accidents SET umrti_dusledek_stav = 'Ano' "
+                "WHERE instr(lower(druh_urazu), 'smrt') > 0 "
+                "AND umrti_dusledek_stav IS NOT 'Ano'"
+            )
+        )
+        connection.commit()
+    _ensure_accident_consequence_guards(STAVY_NASLEDKU)
+
+
+def _ensure_accident_consequence_guards(allowed_states: tuple[str, ...]) -> None:
+    """Stav jen ze tří hodnot. Datum patří jen k Ano a nesmí předcházet úrazu."""
+    if not _table_exists("accidents"):
+        return
+    allowed = ", ".join(f"'{value}'" for value in allowed_states)
+    statements = []
+    for column, label in (
+        ("zsu_stav", "ztížení společenského uplatnění"),
+        ("umrti_dusledek_stav", "úmrtí v důsledku pracovního úrazu"),
+    ):
+        date_column = "zsu_datum" if column == "zsu_stav" else "umrti_dusledek_datum"
+        date_label = (
+            "Datum prokázání"
+            if column == "zsu_stav"
+            else "Datum úmrtí"
+        )
+        statements.append(
+            f"""
+            CREATE TRIGGER IF NOT EXISTS accidents_{column}_insert
+            BEFORE INSERT ON accidents
+            FOR EACH ROW
+            WHEN NEW.{column} IS NULL OR NEW.{column} NOT IN ({allowed})
+            BEGIN
+                SELECT RAISE(ABORT, 'Neplatný stav {label}.');
+            END
+            """
+        )
+        statements.append(
+            f"""
+            CREATE TRIGGER IF NOT EXISTS accidents_{column}_update
+            BEFORE UPDATE ON accidents
+            FOR EACH ROW
+            WHEN NEW.{column} IS NULL OR NEW.{column} NOT IN ({allowed})
+            BEGIN
+                SELECT RAISE(ABORT, 'Neplatný stav {label}.');
+            END
+            """
+        )
+        statements.append(
+            f"""
+            CREATE TRIGGER IF NOT EXISTS accidents_{date_column}_bez_ano_insert
+            BEFORE INSERT ON accidents
+            FOR EACH ROW
+            WHEN NEW.{column} <> 'Ano' AND NEW.{date_column} IS NOT NULL
+            BEGIN
+                SELECT RAISE(ABORT, '{date_label} lze uložit jen při stavu Ano.');
+            END
+            """
+        )
+        statements.append(
+            f"""
+            CREATE TRIGGER IF NOT EXISTS accidents_{date_column}_bez_ano_update
+            BEFORE UPDATE ON accidents
+            FOR EACH ROW
+            WHEN NEW.{column} <> 'Ano' AND NEW.{date_column} IS NOT NULL
+            BEGIN
+                SELECT RAISE(ABORT, '{date_label} lze uložit jen při stavu Ano.');
+            END
+            """
+        )
+        statements.append(
+            f"""
+            CREATE TRIGGER IF NOT EXISTS accidents_{date_column}_pred_urazem_insert
+            BEFORE INSERT ON accidents
+            FOR EACH ROW
+            WHEN NEW.{date_column} IS NOT NULL
+              AND NEW.accident_date IS NOT NULL
+              AND NEW.{date_column} < NEW.accident_date
+            BEGIN
+                SELECT RAISE(ABORT, '{date_label} nesmí předcházet vzniku úrazu.');
+            END
+            """
+        )
+        statements.append(
+            f"""
+            CREATE TRIGGER IF NOT EXISTS accidents_{date_column}_pred_urazem_update
+            BEFORE UPDATE ON accidents
+            FOR EACH ROW
+            WHEN NEW.{date_column} IS NOT NULL
+              AND NEW.accident_date IS NOT NULL
+              AND NEW.{date_column} < NEW.accident_date
+            BEGIN
+                SELECT RAISE(ABORT, '{date_label} nesmí předcházet vzniku úrazu.');
+            END
+            """
+        )
+    with _db_engine().connect() as connection:
+        for statement in statements:
+            connection.execute(text(statement))
         connection.commit()
 
 

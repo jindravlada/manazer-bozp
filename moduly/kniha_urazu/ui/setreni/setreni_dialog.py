@@ -251,6 +251,7 @@ class _ReportingEditorController(EditorDialogController):
 _HISTORICKE_KLICE_UZAVRENI = ("admin_pripad_uzavren", "admin_ukonceni")
 
 
+
 class SetreniDialog(QDialog):
     """Administrativní karta pracovního úrazu (ohlášení a záznam o úrazu)."""
 
@@ -292,6 +293,9 @@ class SetreniDialog(QDialog):
 
         self._nova_evidence_nemocenskeho = evidence_nemocenskeho_je_aktivni()
         self.sekce_nemocenskeho = None
+        self.sekce_nasledky = None
+        self._umrti_callback = None
+        self._umrti_id = None
         self._obal_nemocenskeho = None
         self._puvodni_radek_nemocenskeho = None
         self.investigation = investigation_service.get_or_create(accident.id) if accident is not None else None
@@ -354,6 +358,7 @@ class SetreniDialog(QDialog):
         configure_form_tab_navigation(self)
         self._zamirit_na_povinnost()
         self._capture_baseline()
+        self._drzet_neulozene_umrti()
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
@@ -361,6 +366,7 @@ class SetreniDialog(QDialog):
         if not self._baseline_after_show:
             self._baseline_after_show = True
             self._capture_baseline()
+            self._drzet_neulozene_umrti()
             self._zamirit_na_povinnost()
 
     @property
@@ -409,6 +415,8 @@ class SetreniDialog(QDialog):
             data["prilohy_aktualizaci"] = self._prilohy_snapshot()
         if self.sekce_nemocenskeho is not None:
             data["odeslani_nemocenskeho"] = self.sekce_nemocenskeho.snapshot()
+        if self.sekce_nasledky is not None:
+            data["nasledky_statistiky"] = self.sekce_nasledky.snapshot()
         return data
 
     def _capture_baseline(self) -> None:
@@ -447,6 +455,7 @@ class SetreniDialog(QDialog):
                 "evidence_plneni",
                 "zruseni_aktualizace",
                 "odeslani_nemocenskeho",
+                "nasledky_statistiky",
             }
         }
         if baseline and current != baseline_admin:
@@ -481,6 +490,8 @@ class SetreniDialog(QDialog):
             return True
         if self._nemocenske_ma_zmeny():
             return True
+        if self._nasledky_maji_zmeny():
+            return True
         if not getattr(self, "_nahled_rozlozeni", False):
             return False
         return (
@@ -495,6 +506,127 @@ class SetreniDialog(QDialog):
         if sekce is None or not isinstance(self._baseline, dict):
             return False
         return sekce.snapshot() != self._baseline.get("odeslani_nemocenskeho")
+
+    def _admin_beze_zmeny(self) -> bool:
+        current = self._administrativni_snapshot()
+        baseline = self._baseline if isinstance(self._baseline, dict) else {}
+        baseline_admin = {
+            key: value
+            for key, value in baseline.items()
+            if key not in {
+                "navrh_aktualizace",
+                "evidence_plneni",
+                "zruseni_aktualizace",
+                "odeslani_nemocenskeho",
+                "nasledky_statistiky",
+            }
+        }
+        return bool(baseline) and current == baseline_admin
+
+    def _nasledky_maji_zmeny(self) -> bool:
+        sekce = self.sekce_nasledky
+        if sekce is None or not isinstance(self._baseline, dict):
+            return False
+        return sekce.snapshot() != self._baseline.get("nasledky_statistiky")
+
+    def _pridej_nasledky(self, layout) -> None:
+        from moduly.kniha_urazu.ui.setreni.sekce_nasledky_statistiky import (
+            SekceNasledkuStatistiky,
+        )
+
+        from moduly.kniha_urazu.sluzby.accident_umrti_vazba import (
+            aktualni_nahled,
+            je_smrtelny_druh,
+            registruj_nahled,
+        )
+
+        self.sekce_nasledky = SekceNasledkuStatistiky()
+        self._umrti_callback = None
+        self._umrti_id = getattr(self.accident, "id", None)
+        if self.accident is not None:
+            self.sekce_nasledky.nacti(self.accident)
+            self.sekce_nasledky.nastav_smrtelny_druh(
+                je_smrtelny_druh(getattr(self.accident, "druh_urazu", ""))
+            )
+            self._umrti_db = self.sekce_nasledky.snapshot()
+            if self._umrti_id is not None:
+                self._umrti_callback = self._prijmi_umrti
+                registruj_nahled(int(self._umrti_id), self._umrti_callback)
+                if aktualni_nahled(int(self._umrti_id)) is None:
+                    self._publikuj_umrti(ulozeno=False)
+        self.sekce_nasledky.umrti_stav.currentIndexChanged.connect(self._zmena_umrti_z_admin)
+        self.sekce_nasledky.umrti_datum.dateChanged.connect(self._zmena_umrti_z_admin)
+        layout.addWidget(self.sekce_nasledky)
+
+    def _uloz_nasledky(self) -> None:
+        from moduly.kniha_urazu.sluzby.accident_nasledky_statistiky import ulozit_nasledky
+
+        assert self.sekce_nasledky is not None and self.accident is not None
+        ulozit_nasledky(
+            self.accident.id,
+            accident_date=getattr(self.accident, "accident_date", None),
+            smrtelny_druh=self.sekce_nasledky._smrtelny,
+            **self.sekce_nasledky.hodnoty(),
+        )
+        self._umrti_db = self.sekce_nasledky.snapshot()
+        self._publikuj_umrti(ulozeno=True)
+
+    def _zmena_umrti_z_admin(self, *_args) -> None:
+        sekce = self.sekce_nasledky
+        if sekce is None or sekce._aplikuji:
+            return
+        self._publikuj_umrti(ulozeno=False)
+
+    def _publikuj_umrti(self, *, ulozeno: bool) -> None:
+        if self._umrti_id is None or self._umrti_callback is None or self.sekce_nasledky is None:
+            return
+        from moduly.kniha_urazu.sluzby.accident_umrti_vazba import publikuj_nahled
+
+        hodnoty = self.sekce_nasledky.hodnoty()
+        publikuj_nahled(
+            int(self._umrti_id),
+            stav=hodnoty["umrti_stav"],
+            datum=hodnoty["umrti_datum"],
+            smrtelny=self.sekce_nasledky._smrtelny,
+            zdroj=self._umrti_callback,
+            ulozeno=ulozeno,
+        )
+
+    def _prijmi_umrti(self, stav, datum, smrtelny, ulozeno: bool = False) -> None:
+        if self.sekce_nasledky is None:
+            return
+        self.sekce_nasledky.aplikuj_umrti(stav, datum, smrtelny)
+        if not ulozeno:
+            return
+        self._umrti_db = self.sekce_nasledky.snapshot()
+        self._zapis_baseline_umrti(self._umrti_db)
+
+    def _drzet_neulozene_umrti(self) -> None:
+        from moduly.kniha_urazu.sluzby.accident_umrti_vazba import aktualni_nahled
+
+        if self.sekce_nasledky is None or self._umrti_id is None:
+            return
+        navrh = aktualni_nahled(int(self._umrti_id))
+        if navrh is not None:
+            self.sekce_nasledky.aplikuj_umrti(navrh.stav, navrh.datum, navrh.smrtelny)
+        db = getattr(self, "_umrti_db", None)
+        if isinstance(db, dict):
+            self._zapis_baseline_umrti(db)
+
+    def _zapis_baseline_umrti(self, hodnoty: dict) -> None:
+        for baseline in (self._baseline, getattr(self._editor, "_baseline", None)):
+            blok = baseline.get("nasledky_statistiky") if isinstance(baseline, dict) else None
+            if isinstance(blok, dict):
+                blok["umrti_stav"] = hodnoty.get("umrti_stav", blok.get("umrti_stav"))
+                blok["umrti_datum"] = hodnoty.get("umrti_datum", blok.get("umrti_datum"))
+
+    def _odhlas_umrti(self) -> None:
+        if self._umrti_callback is None or self._umrti_id is None:
+            return
+        from moduly.kniha_urazu.sluzby.accident_umrti_vazba import odhlas_nahled
+
+        odhlas_nahled(int(self._umrti_id), self._umrti_callback)
+        self._umrti_callback = None
 
     def _po_zmene_nemocenskeho(self) -> None:
         sekce = self.sekce_nemocenskeho
@@ -575,6 +707,7 @@ class SetreniDialog(QDialog):
             self._closing = True
             if self._editor is not None:
                 self._editor._closing = True
+            self._odhlas_umrti()
             QDialog.accept(self)
             return
         assert self._editor is not None
@@ -582,7 +715,16 @@ class SetreniDialog(QDialog):
             return
         self._closing = True
         self._editor._closing = True
+        self._odhlas_umrti()
         QDialog.accept(self)
+
+    def reject(self) -> None:
+        self._odhlas_umrti()
+        super().reject()
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self._odhlas_umrti()
+        super().closeEvent(event)
 
     def accept(self) -> None:
         self._save_and_close()
@@ -592,6 +734,8 @@ class SetreniDialog(QDialog):
         from moduly.kniha_urazu.sluzby.accident_dpn_nemocenske_evidence import (
             NemocenskeChyba,
         )
+        from moduly.kniha_urazu.sluzby.accident_nasledky_statistiky import NasledkyChyba
+        from moduly.kniha_urazu.ui.setreni.sekce_nasledky_statistiky import NADPIS_NASLEDKY
         navrhy = []
         evidence = []
         zruseni = None
@@ -615,19 +759,26 @@ class SetreniDialog(QDialog):
                 ]
         prilohy = self._prilohy_maji_zmeny()
         nemocenske = self._nemocenske_ma_zmeny()
+        nasledky = self._nasledky_maji_zmeny()
         if (
             not navrhy
             and not evidence
             and not zruseni
             and not prilohy
             and not nemocenske
+            and not nasledky
             and not self._needs_write()
         ):
             return True
         try:
+            if nasledky and self.sekce_nasledky is not None and self.accident is not None:
+                self._uloz_nasledky()
             if nemocenske and self.sekce_nemocenskeho is not None:
                 self.sekce_nemocenskeho.uloz()
-            if self._needs_write():
+            # Samotné statistické následky povinnosti ani jejich JSON nepřepisují.
+            if self._needs_write() and not (
+                nasledky and self._admin_beze_zmeny()
+            ):
                 self._save_administrativa()
             posledni = None
             if navrhy:
@@ -655,6 +806,9 @@ class SetreniDialog(QDialog):
             return False
         except NemocenskeChyba as exc:
             QMessageBox.warning(self, SKUPINA_NEMOCENSKE, str(exc))
+            return False
+        except NasledkyChyba as exc:
+            QMessageBox.warning(self, NADPIS_NASLEDKY, str(exc))
             return False
         except Exception as exc:
             QMessageBox.warning(
@@ -5478,6 +5632,7 @@ class SetreniDialog(QDialog):
             getattr(self.accident, "accident_date", None) if self.accident is not None else None,
         )
         layout.addWidget(self.starsi_rezim_upozorneni)
+        self._pridej_nasledky(layout)
 
         if self._nahled_rozlozeni:
             if self._vyvojovy_nahled:

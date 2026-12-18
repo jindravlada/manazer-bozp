@@ -117,8 +117,14 @@ class AccidentService:
         pece_evidence = data.pop("pece_evidence", None)
         self._enrich_workplace(data)
         self._sync_legacy_fields(data)
+        self._dopln_umrti_do_dat(data, None)
 
         accident = Accident(**data)
+        from moduly.kniha_urazu.sluzby.accident_umrti_vazba import (
+            sjednotit_umrti_s_druhem,
+        )
+
+        sjednotit_umrti_s_druhem(accident)
 
         if accident.datum_zapisu is None:
             accident.datum_zapisu = accident.accident_date
@@ -161,6 +167,7 @@ class AccidentService:
         pece_evidence = data.pop("pece_evidence", None)
         self._enrich_workplace(data)
         self._sync_legacy_fields(data)
+        self._dopln_umrti_do_dat(data, accident)
 
         if (
             navrh_obdobi is _BEZ_NAVRHU_OBDOBI
@@ -231,6 +238,65 @@ class AccidentService:
             dpn_employer_responsibility,
         )
         self._sync_reporting_tasks(saved)
+
+    def _dopln_umrti_do_dat(self, data: dict, stavajici) -> None:
+        """Smrtelný druh vynutí stav Ano. Neplatné datum zastaví celé uložení.
+
+        U jiného druhu se stav a datum nemění, pokud je volající neposlal.
+        """
+        from moduly.kniha_urazu.modely.accident import (
+            STAV_NASLEDKU_ANO,
+            STAV_NASLEDKU_NEZJISTENO,
+        )
+        from moduly.kniha_urazu.sluzby.accident_nasledky_statistiky import overit_nasledky
+        from moduly.kniha_urazu.sluzby.accident_umrti_vazba import je_smrtelny_druh
+
+        klice = (
+            "umrti_dusledek_stav",
+            "umrti_dusledek_datum",
+            "zsu_stav",
+            "zsu_datum",
+        )
+        druh = data.get("druh_urazu", getattr(stavajici, "druh_urazu", "") if stavajici else "")
+        smrtelny = je_smrtelny_druh(druh)
+        if not smrtelny and not any(klic in data for klic in klice):
+            return
+        stav = data.get(
+            "umrti_dusledek_stav",
+            getattr(stavajici, "umrti_dusledek_stav", STAV_NASLEDKU_NEZJISTENO) if stavajici else "",
+        )
+        datum = data.get(
+            "umrti_dusledek_datum",
+            getattr(stavajici, "umrti_dusledek_datum", None) if stavajici else None,
+        )
+        if smrtelny:
+            stav = STAV_NASLEDKU_ANO
+        zsu_stav = data.get(
+            "zsu_stav",
+            getattr(stavajici, "zsu_stav", STAV_NASLEDKU_NEZJISTENO) if stavajici else "",
+        )
+        zsu_datum = data.get(
+            "zsu_datum",
+            getattr(stavajici, "zsu_datum", None) if stavajici else None,
+        )
+        accident_date = data.get(
+            "accident_date",
+            getattr(stavajici, "accident_date", None) if stavajici else None,
+        )
+        zsu, zsu_den, umrti, umrti_den = overit_nasledky(
+            accident_date=accident_date,
+            zsu_stav=zsu_stav,
+            zsu_datum=zsu_datum,
+            umrti_stav=stav,
+            umrti_datum=datum,
+            rozhodny_den=aktualni_den(),
+        )
+        if smrtelny or "umrti_dusledek_stav" in data or "umrti_dusledek_datum" in data:
+            data["umrti_dusledek_stav"] = umrti
+            data["umrti_dusledek_datum"] = umrti_den
+        if "zsu_stav" in data or "zsu_datum" in data:
+            data["zsu_stav"] = zsu
+            data["zsu_datum"] = zsu_den
 
     def _zapis_novy_uraz_bez_obdobi(self, accident: Accident, pece_evidence) -> Accident:
         from core.database.session import transaction
@@ -324,6 +390,11 @@ class AccidentService:
             for key, value in data.items():
                 if hasattr(accident, key):
                     setattr(accident, key, value)
+            from moduly.kniha_urazu.sluzby.accident_umrti_vazba import (
+                sjednotit_umrti_s_druhem,
+            )
+
+            sjednotit_umrti_s_druhem(accident)
             if zmeny_obdobi is not None:
                 from moduly.kniha_urazu.sluzby.accident_episode_service import (
                     aplikovat_zmeny_obdobi,

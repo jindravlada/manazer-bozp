@@ -187,6 +187,8 @@ class AccidentDialog(QDialog):
         self._baseline_after_show = False
         self._was_saved = False
         self._editor: _AccidentEditorController | None = None
+        self._umrti_id = None
+        self._umrti_callback = None
         self.setWindowTitle("Pracovní úraz")
         configure_resizable_form_dialog(self, width=860, height=680, min_width=640, min_height=480)
 
@@ -265,6 +267,9 @@ class AccidentDialog(QDialog):
         self._aplikuj_fokus_pece()
         self._nastav_puvodni_aktualizaci()
         self._capture_baseline()
+        self._umrti_id = None
+        self._umrti_callback = None
+        self._pripoj_umrti()
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
@@ -273,6 +278,7 @@ class AccidentDialog(QDialog):
             self._baseline_after_show = True
             self._obnov_zalozku_opakovane_dpn()
             self._capture_baseline()
+            self._drzet_neulozene_umrti()
         self._aplikuj_fokus_pece()
 
     def _aplikuj_fokus_pece(self) -> None:
@@ -348,6 +354,7 @@ class AccidentDialog(QDialog):
             self._closing = True
             if self._editor is not None:
                 self._editor._closing = True
+            self._odhlas_umrti()
             QDialog.accept(self)
             return
         assert self._editor is not None
@@ -355,7 +362,125 @@ class AccidentDialog(QDialog):
             return
         self._closing = True
         self._editor._closing = True
+        self._odhlas_umrti()
         QDialog.accept(self)
+
+    def reject(self) -> None:
+        self._odhlas_umrti()
+        super().reject()
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self._odhlas_umrti()
+        super().closeEvent(event)
+
+    def _pripoj_umrti(self) -> None:
+        from moduly.kniha_urazu.sluzby.accident_umrti_vazba import (
+            aktualni_nahled,
+            registruj_nahled,
+        )
+
+        self._umrti_id = getattr(self.accident, "id", None)
+        tab = self.tab_uraz_widget
+        self._umrti_db_stav = tab.stav_umrti()
+        self._umrti_db_datum = tab.datum_umrti_hodnota()
+        if self._umrti_id is not None:
+            navrh = aktualni_nahled(int(self._umrti_id))
+            self._umrti_callback = self._prijmi_umrti
+            registruj_nahled(int(self._umrti_id), self._umrti_callback)
+            if navrh is None:
+                self._publikuj_umrti(ulozeno=False)
+            else:
+                tab.aplikuj_umrti(navrh.stav, navrh.datum, navrh.smrtelny)
+                self._drzet_neulozene_umrti()
+        tab.druh_urazu.currentTextChanged.connect(self._zmena_umrti_z_formulare)
+        tab.datum_umrti.dateChanged.connect(self._zmena_umrti_z_formulare)
+
+    def _zmena_umrti_z_formulare(self, *_args) -> None:
+        if self.tab_uraz_widget._aplikuji_umrti:
+            return
+        self.tab_uraz_widget.po_zmene_druhu_umrti()
+        self._publikuj_umrti(ulozeno=False)
+
+    def _publikuj_umrti(self, *, ulozeno: bool) -> None:
+        if self._umrti_id is None or self._umrti_callback is None:
+            return
+        from moduly.kniha_urazu.sluzby.accident_umrti_vazba import publikuj_nahled
+
+        tab = self.tab_uraz_widget
+        publikuj_nahled(
+            int(self._umrti_id),
+            stav=tab.stav_umrti(),
+            datum=tab.datum_umrti_hodnota(),
+            smrtelny=tab.je_smrtelny_druh(),
+            zdroj=self._umrti_callback,
+            ulozeno=ulozeno,
+        )
+
+    def _prijmi_umrti(self, stav, datum, smrtelny, ulozeno: bool = False) -> None:
+        self.tab_uraz_widget.aplikuj_umrti(stav, datum, smrtelny)
+        if not ulozeno:
+            return
+        self._umrti_db_stav = self.tab_uraz_widget.stav_umrti()
+        self._umrti_db_datum = self.tab_uraz_widget.datum_umrti_hodnota()
+        self._zapis_baseline_umrti(self._umrti_db_stav, self._umrti_db_datum)
+
+    def _drzet_neulozene_umrti(self) -> None:
+        from moduly.kniha_urazu.sluzby.accident_umrti_vazba import aktualni_nahled
+
+        if self._umrti_id is not None:
+            navrh = aktualni_nahled(int(self._umrti_id))
+            if navrh is not None:
+                self.tab_uraz_widget.aplikuj_umrti(navrh.stav, navrh.datum, navrh.smrtelny)
+        self._zapis_baseline_umrti(self._umrti_db_stav, self._umrti_db_datum)
+
+    def _zapis_baseline_umrti(self, stav, datum) -> None:
+        for baseline in (self._baseline, getattr(self._editor, "_baseline", None)):
+            if isinstance(baseline, dict) and "umrti_dusledek_stav" in baseline:
+                baseline["umrti_dusledek_stav"] = stav
+                baseline["umrti_dusledek_datum"] = datum
+
+    def _dokonci_registraci_umrti(self) -> None:
+        from moduly.kniha_urazu.sluzby.accident_umrti_vazba import registruj_nahled
+
+        accident_id = getattr(self.accident, "id", None)
+        if accident_id is None:
+            return
+        self._umrti_id = int(accident_id)
+        if self._umrti_callback is None:
+            self._umrti_callback = self._prijmi_umrti
+            registruj_nahled(self._umrti_id, self._umrti_callback)
+
+    def _odhlas_umrti(self) -> None:
+        if self._umrti_callback is None or self._umrti_id is None:
+            return
+        from moduly.kniha_urazu.sluzby.accident_umrti_vazba import odhlas_nahled
+
+        odhlas_nahled(int(self._umrti_id), self._umrti_callback)
+        self._umrti_callback = None
+
+    def _validate_datum_umrti(self, accident_date: date | None) -> bool:
+        from moduly.kniha_urazu.modely.accident import STAV_NASLEDKU_NEZJISTENO
+        from moduly.kniha_urazu.sluzby.accident_nasledky_statistiky import (
+            NasledkyChyba,
+            overit_nasledky,
+        )
+        from moduly.kniha_urazu.sluzby.accident_service import aktualni_den
+
+        try:
+            overit_nasledky(
+                accident_date=accident_date,
+                zsu_stav=STAV_NASLEDKU_NEZJISTENO,
+                zsu_datum=None,
+                umrti_stav=self.tab_uraz_widget.stav_umrti(),
+                umrti_datum=self.tab_uraz_widget.datum_umrti_hodnota(),
+                rozhodny_den=aktualni_den(),
+            )
+        except NasledkyChyba as exc:
+            self._focus_tab_containing(self.tab_uraz_widget)
+            self.tab_uraz_widget.datum_umrti.setFocus()
+            QMessageBox.warning(self, "Nelze uložit pracovní úraz", str(exc))
+            return False
+        return True
 
     def _persist(self) -> bool:
         """Společný zápis pro Uložit, Uložit a zavřít i Uložit v dotazu při zavření."""
@@ -421,6 +546,10 @@ class AccidentDialog(QDialog):
             self.tab_opakovane_dpn.nacti_ulozena(int(accident_id))
             self.tab_hospitalizace.nacti_ulozena(int(accident_id))
         self._obnov_zalozku_opakovane_dpn()
+        self._dokonci_registraci_umrti()
+        self._umrti_db_stav = self.tab_uraz_widget.stav_umrti()
+        self._umrti_db_datum = self.tab_uraz_widget.datum_umrti_hodnota()
+        self._publikuj_umrti(ulozeno=True)
         self._capture_baseline()
 
     def _validate_tabs(self) -> bool:
@@ -551,6 +680,8 @@ class AccidentDialog(QDialog):
             return False
 
         if not self._validate_dpn_rules(accident_date):
+            return False
+        if not self._validate_datum_umrti(accident_date):
             return False
 
         return True

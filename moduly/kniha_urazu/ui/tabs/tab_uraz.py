@@ -22,8 +22,11 @@ from core.widgets.multi_code_selector import MultiCodeSelector
 from core.widgets.nullable_date_edit import NullableDateEdit
 from moduly.kniha_urazu.modely.accident import (
     STAV_HOSPITALIZACE_NEZJISTENO,
+    STAV_NASLEDKU_ANO,
+    STAV_NASLEDKU_NEZJISTENO,
     STAVY_HOSPITALIZACE,
 )
+from moduly.kniha_urazu.sluzby.accident_umrti_vazba import je_smrtelny_druh
 from moduly.kniha_urazu.services.ciselnik_service import kniha_urazu_ciselnik_service
 from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
     ACCIDENT_DATE_DELAY_WARNING,
@@ -88,6 +91,13 @@ class TabUraz(QWidget):
         self.dpn_do.dateChanged.connect(self._refresh_dpn_duration)
 
         self._current_druh_urazu = ""
+        self._umrti_stav = STAV_NASLEDKU_NEZJISTENO
+        self._aplikuji_umrti = False
+        self.datum_umrti = NullableDateEdit()
+        self.datum_umrti.setObjectName("DatumUmrti")
+        self.datum_umrti_radek = self._labeled_half("Datum úmrtí:", self.datum_umrti)
+        self.datum_umrti_radek.setObjectName("DatumUmrtiRadek")
+        self.datum_umrti_radek.setVisible(False)
 
         self.dpn_duration_label = QLabel()
         self.dpn_duration_label.setObjectName("InfoText")
@@ -167,6 +177,7 @@ class TabUraz(QWidget):
         }
 
         self._add_required_row(form, "Druh úrazu:", self.druh_urazu)
+        form.addRow(self.datum_umrti_radek)
         form.addRow("Podezření na trestný čin:", tc_layout)
         form.addRow(self.accident_datetime_row)
         form.addRow(self.accident_date_delay_warning)
@@ -426,13 +437,27 @@ class TabUraz(QWidget):
             "druh_a_rozsah_zraneni": "",
             "stav_hospitalizace": self.stav_hospitalizace.currentText()
             or STAV_HOSPITALIZACE_NEZJISTENO,
+            "umrti_dusledek_stav": self._stav_umrti_k_ulozeni(),
+            "umrti_dusledek_datum": self._datum_umrti_k_ulozeni(),
         }
 
     def load_data(self, accident):
         self._injury_date_is_saved = getattr(accident, "id", None) is not None
         self._injury_date_baseline = getattr(accident, "accident_date", None)
 
+        self._aplikuji_umrti = True
         self.druh_urazu.set_value(accident.druh_urazu or "")
+        self._umrti_stav = (
+            getattr(accident, "umrti_dusledek_stav", "") or STAV_NASLEDKU_NEZJISTENO
+        )
+        if je_smrtelny_druh(accident.druh_urazu):
+            self._umrti_stav = STAV_NASLEDKU_ANO
+        umrti_datum = getattr(accident, "umrti_dusledek_datum", None)
+        self.datum_umrti.set_date_value(
+            umrti_datum if self._umrti_stav == STAV_NASLEDKU_ANO else None
+        )
+        self._obnov_zobrazeni_umrti()
+        self._aplikuji_umrti = False
         self._set_radio_value(accident.podezreni_trestny_cin, self.podezreni_trestny_cin_ano, self.podezreni_trestny_cin_ne, default_no=True)
 
         if accident.accident_date:
@@ -456,6 +481,48 @@ class TabUraz(QWidget):
         self._refresh_dpn_duration()
         self.refresh_dpn_kind_warning(getattr(accident, "druh_urazu", "") or "")
         self.refresh_date_and_kind_hints()
+
+    def je_smrtelny_druh(self) -> bool:
+        return je_smrtelny_druh(self.druh_urazu.value())
+
+    def stav_umrti(self) -> str:
+        return self._stav_umrti_k_ulozeni()
+
+    def datum_umrti_hodnota(self) -> date | None:
+        return self._datum_umrti_k_ulozeni()
+
+    def aplikuj_umrti(self, stav: str, datum, smrtelny: bool) -> None:
+        """Převezme rozpracované úmrtí. Druh úrazu nemění."""
+        self._aplikuji_umrti = True
+        try:
+            if smrtelny or self.je_smrtelny_druh():
+                self._umrti_stav = STAV_NASLEDKU_ANO
+            else:
+                self._umrti_stav = stav or STAV_NASLEDKU_NEZJISTENO
+            self.datum_umrti.set_date_value(
+                datum if self._umrti_stav == STAV_NASLEDKU_ANO else None
+            )
+            self._obnov_zobrazeni_umrti()
+        finally:
+            self._aplikuji_umrti = False
+
+    def po_zmene_druhu_umrti(self) -> None:
+        if self.je_smrtelny_druh():
+            self._umrti_stav = STAV_NASLEDKU_ANO
+        self._obnov_zobrazeni_umrti()
+
+    def _obnov_zobrazeni_umrti(self) -> None:
+        self.datum_umrti_radek.setVisible(self.je_smrtelny_druh())
+
+    def _stav_umrti_k_ulozeni(self) -> str:
+        if self.je_smrtelny_druh():
+            return STAV_NASLEDKU_ANO
+        return self._umrti_stav or STAV_NASLEDKU_NEZJISTENO
+
+    def _datum_umrti_k_ulozeni(self) -> date | None:
+        if self._stav_umrti_k_ulozeni() != STAV_NASLEDKU_ANO:
+            return None
+        return self.datum_umrti.get_date()
 
 
 def _text_dnu(dnu: int | None) -> str:

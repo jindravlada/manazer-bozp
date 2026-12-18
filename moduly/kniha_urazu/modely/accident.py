@@ -14,6 +14,15 @@ STAVY_HOSPITALIZACE = (
     STAV_HOSPITALIZACE_ANO,
 )
 
+STAV_NASLEDKU_NEZJISTENO = "Nezjištěno"
+STAV_NASLEDKU_NE = "Ne"
+STAV_NASLEDKU_ANO = "Ano"
+STAVY_NASLEDKU = (
+    STAV_NASLEDKU_NEZJISTENO,
+    STAV_NASLEDKU_NE,
+    STAV_NASLEDKU_ANO,
+)
+
 
 class Accident(Base):
     """
@@ -85,6 +94,21 @@ class Accident(Base):
         default=STAV_HOSPITALIZACE_NEZJISTENO,
         server_default=STAV_HOSPITALIZACE_NEZJISTENO,
     )
+    # Statistické následky. Druh úrazu ani povinnosti z nich nevyplývají.
+    zsu_stav: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default=STAV_NASLEDKU_NEZJISTENO,
+        server_default=STAV_NASLEDKU_NEZJISTENO,
+    )
+    zsu_datum: Mapped[date | None] = mapped_column(Date, nullable=True)
+    umrti_dusledek_stav: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default=STAV_NASLEDKU_NEZJISTENO,
+        server_default=STAV_NASLEDKU_NEZJISTENO,
+    )
+    umrti_dusledek_datum: Mapped[date | None] = mapped_column(Date, nullable=True)
 
     # Úraz
     druh_urazu: Mapped[str] = mapped_column(String(80), default="")
