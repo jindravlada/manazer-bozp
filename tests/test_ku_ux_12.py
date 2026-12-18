@@ -33,7 +33,7 @@ with patch.object(Path, "home", return_value=_TMP):
     from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
         DPN_END_BEFORE_START_MESSAGE,
         DPN_END_IN_FUTURE_MESSAGE,
-        DPN_KIND_MISMATCH_BLOCK_MESSAGE,
+        DPN_KIND_MISMATCH_NOTICE,
         DPN_START_BEFORE_ACCIDENT_MESSAGE,
         is_dpn_end_before_start,
         is_dpn_end_in_future,
@@ -45,7 +45,12 @@ with patch.object(Path, "home", return_value=_TMP):
         verify_accident_kind_task_title,
         accident_service,
     )
-    from moduly.kniha_urazu.ui.accident_dialog import AccidentDialog
+    from moduly.kniha_urazu.ui.accident_dialog import (
+        KIND_MISMATCH_BACK_LABEL,
+        KIND_MISMATCH_CONFIRM_TITLE,
+        KIND_MISMATCH_SAVE_LABEL,
+        AccidentDialog,
+    )
     from moduly.ukoly.sluzby.task_service import task_service
 
 
@@ -155,7 +160,7 @@ class KuUx12TestCase(unittest.TestCase):
 
         mock_accept.assert_called_once()
 
-    def test_known_dpn_over_3_with_up_to_3_kind_blocks_save(self) -> None:
+    def test_known_dpn_over_3_with_up_to_3_kind_asks_and_respects_choice(self) -> None:
         dialog = AccidentDialog()
         self._bypass_required_validation(dialog)
         dialog.tab_uraz_widget.accident_date.set_date_iso(date(2026, 5, 1).isoformat())
@@ -163,13 +168,89 @@ class KuUx12TestCase(unittest.TestCase):
         dialog.tab_uraz_widget.druh_urazu.set_value(KIND_UP_TO_3)
         dialog.tab_uraz_widget.dpn_od.set_date_value(date(2026, 5, 1))
         dialog.tab_uraz_widget.dpn_do.set_date_value(date(2026, 5, 10))
+        boxes = self._answer_kind_mismatch(save=False)
 
-        with patch.object(QMessageBox, "warning") as mock_warning:
-            with patch.object(QDialog, "accept") as mock_accept:
-                dialog.accept()
+        with patch.object(QDialog, "accept") as mock_accept:
+            dialog.accept()
 
         mock_accept.assert_not_called()
-        self.assertIn(DPN_KIND_MISMATCH_BLOCK_MESSAGE, mock_warning.call_args.args[2])
+        self.assertEqual(len(boxes), 1)
+        self.assertEqual(boxes[0].windowTitle(), KIND_MISMATCH_CONFIRM_TITLE)
+        self.assertIn(DPN_KIND_MISMATCH_NOTICE, boxes[0].text())
+        self.assertEqual(dialog.tab_uraz_widget.druh_urazu.value(), KIND_UP_TO_3)
+        labels = {button.text() for button in boxes[0].buttons()}
+        self.assertEqual(labels, {KIND_MISMATCH_SAVE_LABEL, KIND_MISMATCH_BACK_LABEL})
+        self.assertEqual(boxes[0].defaultButton().text(), KIND_MISMATCH_BACK_LABEL)
+
+    def test_ongoing_short_dpn_can_save_expected_longer_kind(self) -> None:
+        saved: list[dict] = []
+
+        def persist(data: dict) -> bool:
+            saved.append(dict(data))
+            return True
+
+        dialog = AccidentDialog(on_persist=persist)
+        self._bypass_required_validation(dialog)
+        vznik = date.today() - timedelta(days=2)
+        dialog.tab_uraz_widget.accident_date.set_date_iso(vznik.isoformat())
+        dialog.tab_podatel_widget.datum_zapisu.set_date_value(date.today())
+        dialog.tab_uraz_widget.druh_urazu.set_value(KIND_OVER_3)
+        dialog.tab_uraz_widget.dpn_od.set_date_value(vznik)
+        boxes = self._answer_kind_mismatch(save=False)
+        dialog._save_keep_open()
+        self.assertEqual(saved, [])
+        self.assertEqual(len(boxes), 1)
+        self.assertIn("kalendářních dnů", boxes[0].text())
+
+        self._answer_kind_mismatch(save=True)
+        dialog._save_keep_open()
+        self.assertEqual(saved[-1]["druh_urazu"], KIND_OVER_3)
+        dialog._save_and_close()
+        self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
+        self.assertEqual(dialog.tab_uraz_widget.druh_urazu.value(), KIND_OVER_3)
+
+    def test_hospitalization_notice_asks_without_changing_kind(self) -> None:
+        saved: list[dict] = []
+        dialog = AccidentDialog(on_persist=lambda data: saved.append(dict(data)) or True)
+        self._bypass_required_validation(dialog)
+        dialog.tab_uraz_widget.accident_date.set_date_iso(date(2026, 6, 1).isoformat())
+        dialog.tab_podatel_widget.datum_zapisu.set_date_value(date(2026, 6, 1))
+        dialog.tab_uraz_widget.druh_urazu.set_value(KIND_UP_TO_3)
+        dialog.tab_uraz_widget.dpn_od.set_date_value(date(2026, 6, 1))
+        dialog.tab_uraz_widget.dpn_do.set_date_value(date(2026, 6, 2))
+        notice = "Souvislá hospitalizace trvala 6 kalendářních dnů."
+        boxes = self._answer_kind_mismatch(save=True)
+        with patch.object(dialog, "_text_hospitalizace_druh", return_value=notice):
+            dialog._save_and_close()
+        self.assertEqual(len(boxes), 1)
+        self.assertIn(notice, boxes[0].text())
+        self.assertEqual(saved[-1]["druh_urazu"], KIND_UP_TO_3)
+        self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
+
+    def _answer_kind_mismatch(self, *, save: bool):
+        boxes: list[QMessageBox] = []
+
+        def fake_exec(box):
+            if KIND_MISMATCH_SAVE_LABEL not in {button.text() for button in box.buttons()}:
+                return 0
+            boxes.append(box)
+            label = KIND_MISMATCH_SAVE_LABEL if save else KIND_MISMATCH_BACK_LABEL
+            for button in box.buttons():
+                if button.text() == label:
+                    box._test_clicked = button
+                    break
+            return 0
+
+        def fake_clicked(box):
+            return getattr(box, "_test_clicked", None)
+
+        exec_patch = patch.object(QMessageBox, "exec", fake_exec)
+        clicked_patch = patch.object(QMessageBox, "clickedButton", fake_clicked)
+        exec_patch.start()
+        clicked_patch.start()
+        self.addCleanup(exec_patch.stop)
+        self.addCleanup(clicked_patch.stop)
+        return boxes
 
     def test_create_accident_creates_verify_kind_task(self) -> None:
         accident_date = date.today()

@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from PySide6.QtWidgets import QApplication, QDialog
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 _TMP = Path(tempfile.mkdtemp())
 
@@ -33,7 +33,11 @@ with patch.object(Path, "home", return_value=_TMP):
         DPN_KIND_MISMATCH_MESSAGE,
         is_dpn_kind_mismatch,
     )
-    from moduly.kniha_urazu.ui.accident_dialog import AccidentDialog
+    from moduly.kniha_urazu.ui.accident_dialog import (
+        KIND_MISMATCH_BACK_LABEL,
+        KIND_MISMATCH_SAVE_LABEL,
+        AccidentDialog,
+    )
     from moduly.kniha_urazu.ui.tabs.tab_uraz import TabUraz
 
 
@@ -135,7 +139,7 @@ class DpnKindCheckPhase96cTestCase(unittest.TestCase):
 
         mock_accept.assert_called_once()
 
-    def test_save_is_blocked_when_known_dpn_mismatches_kind(self) -> None:
+    def test_known_dpn_mismatch_asks_before_save(self) -> None:
         dialog = AccidentDialog()
         dialog.tab_uraz_widget.accident_date.set_date_iso(date(2026, 3, 1).isoformat())
         dialog.tab_podatel_widget.datum_zapisu.set_date_value(date(2026, 3, 1))
@@ -156,12 +160,40 @@ class DpnKindCheckPhase96cTestCase(unittest.TestCase):
             if hasattr(tab, "validate"):
                 tab.validate = MagicMock(return_value=[])
 
-        with patch("moduly.kniha_urazu.ui.accident_dialog.QMessageBox.warning") as mock_warning:
-            with patch.object(QDialog, "accept", return_value=None) as mock_accept:
-                dialog.accept()
+        boxes = self._answer_kind_mismatch(save=False)
+        with patch.object(QDialog, "accept", return_value=None) as mock_accept:
+            dialog.accept()
 
         mock_accept.assert_not_called()
-        self.assertTrue(mock_warning.called)
+        self.assertEqual(len(boxes), 1)
+        labels = {button.text() for button in boxes[0].buttons()}
+        self.assertEqual(labels, {KIND_MISMATCH_SAVE_LABEL, KIND_MISMATCH_BACK_LABEL})
+        self.assertEqual(dialog.tab_uraz_widget.druh_urazu.value(), KIND_UP_TO_3)
+
+    def _answer_kind_mismatch(self, *, save: bool):
+        boxes: list[QMessageBox] = []
+
+        def fake_exec(box):
+            if KIND_MISMATCH_SAVE_LABEL not in {button.text() for button in box.buttons()}:
+                return 0
+            boxes.append(box)
+            label = KIND_MISMATCH_SAVE_LABEL if save else KIND_MISMATCH_BACK_LABEL
+            for button in box.buttons():
+                if button.text() == label:
+                    box._test_clicked = button
+                    break
+            return 0
+
+        def fake_clicked(box):
+            return getattr(box, "_test_clicked", None)
+
+        exec_patch = patch.object(QMessageBox, "exec", fake_exec)
+        clicked_patch = patch.object(QMessageBox, "clickedButton", fake_clicked)
+        exec_patch.start()
+        clicked_patch.start()
+        self.addCleanup(exec_patch.stop)
+        self.addCleanup(clicked_patch.stop)
+        return boxes
 
 
 if __name__ == "__main__":

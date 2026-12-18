@@ -10,7 +10,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from PySide6.QtWidgets import QApplication, QDialog
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -33,7 +33,11 @@ with patch.object(Path, "home", return_value=_TMP):
     from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
         DPN_KIND_MISMATCH_MESSAGE,
     )
-    from moduly.kniha_urazu.ui.accident_dialog import AccidentDialog
+    from moduly.kniha_urazu.ui.accident_dialog import (
+        KIND_MISMATCH_BACK_LABEL,
+        KIND_MISMATCH_SAVE_LABEL,
+        AccidentDialog,
+    )
 
 KIND_UP_TO_3 = "pracovní úraz s pracovní neschopností nepřesahující 3 kalendářní dny"
 KIND_OVER_3 = "pracovní úraz s pracovní neschopností delší než 3 kalendářní dny"
@@ -99,11 +103,12 @@ class KontrolaDruhuUiTest(unittest.TestCase):
             self._nastav(dialog, zacatek, zacatek, None, KIND_UP_TO_3)
             self.assertIn(DPN_KIND_MISMATCH_MESSAGE, self._label(dialog).text())
             self._obejdi(dialog)
-            with patch("moduly.kniha_urazu.ui.accident_dialog.QMessageBox.warning") as warning:
-                with patch.object(QDialog, "accept", return_value=None) as accept:
-                    dialog.accept()
+            boxes = self._answer_kind_mismatch(save=False)
+            with patch.object(QDialog, "accept", return_value=None) as accept:
+                dialog.accept()
             accept.assert_not_called()
-            self.assertTrue(warning.called)
+            self.assertEqual(len(boxes), 1)
+            self.assertEqual(dialog.tab_uraz_widget.druh_urazu.value(), KIND_UP_TO_3)
         finally:
             dialog.close()
 
@@ -115,9 +120,13 @@ class KontrolaDruhuUiTest(unittest.TestCase):
             self._pridej_hospitalizaci(dialog, date(2026, 1, 1), date(2026, 1, 6))
             self.assertIn("trvala 6 kalendářních dnů", self._label(dialog).text())
             self._obejdi(dialog)
+            boxes = self._answer_kind_mismatch(save=True)
             with patch.object(QDialog, "accept", return_value=None) as accept:
                 dialog.accept()
             accept.assert_called_once()
+            self.assertEqual(len(boxes), 1)
+            self.assertIn("trvala 6 kalendářních dnů", boxes[0].text())
+            self.assertEqual(dialog.tab_uraz_widget.druh_urazu.value(), KIND_OVER_3)
         finally:
             dialog.close()
 
@@ -197,3 +206,28 @@ class KontrolaDruhuUiTest(unittest.TestCase):
 
     def _label(self, dialog):
         return dialog.tab_uraz_widget.dpn_kind_warning_label
+
+    def _answer_kind_mismatch(self, *, save: bool):
+        boxes: list[QMessageBox] = []
+
+        def fake_exec(box):
+            if KIND_MISMATCH_SAVE_LABEL not in {button.text() for button in box.buttons()}:
+                return 0
+            boxes.append(box)
+            label = KIND_MISMATCH_SAVE_LABEL if save else KIND_MISMATCH_BACK_LABEL
+            for button in box.buttons():
+                if button.text() == label:
+                    box._test_clicked = button
+                    break
+            return 0
+
+        def fake_clicked(box):
+            return getattr(box, "_test_clicked", None)
+
+        exec_patch = patch.object(QMessageBox, "exec", fake_exec)
+        clicked_patch = patch.object(QMessageBox, "clickedButton", fake_clicked)
+        exec_patch.start()
+        clicked_patch.start()
+        self.addCleanup(exec_patch.stop)
+        self.addCleanup(clicked_patch.stop)
+        return boxes

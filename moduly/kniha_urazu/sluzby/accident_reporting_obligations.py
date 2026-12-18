@@ -328,12 +328,9 @@ def cssz_nemocenske_is_required(
 DPN_KIND_MISMATCH_MESSAGE = (
     "⚠ Druh pracovního úrazu pravděpodobně neodpovídá délce pracovní neschopnosti."
 )
-DPN_KIND_MISMATCH_BLOCK_MESSAGE = (
-    "Druh pracovního úrazu neodpovídá délce pracovní neschopnosti.\n\n"
-    "• Při DPN delší než 3 kalendářní dny nelze zvolit druh "
-    "s pracovní neschopností do 3 kalendářních dnů.\n"
-    "• Při DPN 0–3 kalendářní dny musí druh úrazu odpovídat "
-    "zadané délce (bez PN / do 3 dnů)."
+DPN_KIND_MISMATCH_NOTICE = (
+    "Dosud zjištěná délka pracovní neschopnosti zvolenému druhu úrazu "
+    "metodicky neodpovídá. Délka se může ještě změnit."
 )
 
 DPN_START_BEFORE_ACCIDENT_MESSAGE = (

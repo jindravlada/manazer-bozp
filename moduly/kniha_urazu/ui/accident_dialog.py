@@ -50,7 +50,7 @@ from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
     ACCIDENT_DATE_FUTURE_MESSAGE,
     DPN_END_BEFORE_START_MESSAGE,
     DPN_END_IN_FUTURE_MESSAGE,
-    DPN_KIND_MISMATCH_BLOCK_MESSAGE,
+    DPN_KIND_MISMATCH_NOTICE,
     DPN_START_BEFORE_ACCIDENT_MESSAGE,
     RECORD_DATE_BEFORE_ACCIDENT_MESSAGE,
     dny_dpn_pro_kontrolu_druhu,
@@ -101,6 +101,16 @@ ACCIDENT_DATE_CHANGE_MESSAGE = (
 )
 ACCIDENT_DATE_CHANGE_CONFIRM_LABEL = "Změnit datum úrazu"
 ACCIDENT_DATE_CHANGE_CANCEL_LABEL = "Zrušit"
+KIND_MISMATCH_CONFIRM_TITLE = "Druh pracovního úrazu"
+KIND_MISMATCH_SAVE_LABEL = "Přesto uložit"
+KIND_MISMATCH_BACK_LABEL = "Zpět k úpravě"
+KIND_MISMATCH_CONFIRM_LEAD = (
+    "Zvolený druh pracovního úrazu metodicky neodpovídá dosud zjištěné "
+    "délce pracovní neschopnosti nebo hospitalizace."
+)
+KIND_MISMATCH_CONFIRM_TAIL = (
+    "Druh úrazu se sám nezmění. Můžete jej přesto uložit, nebo se vrátit k úpravě."
+)
 UNSAVED_CHANGES_PROMPT = (
     "V záznamu pracovního úrazu jsou neuložené změny. Chcete je uložit?"
 )
@@ -558,18 +568,54 @@ class AccidentDialog(QDialog):
             )
             return False
 
-        days = self._dny_dpn_pro_kontrolu_druhu()
-        druh_urazu = self.tab_uraz_widget.druh_urazu.value()
-        if is_dpn_kind_mismatch(druh_urazu, days):
-            self._focus_tab_containing(self.tab_uraz_widget)
-            QMessageBox.warning(
-                self,
-                "Nelze uložit pracovní úraz",
-                DPN_KIND_MISMATCH_BLOCK_MESSAGE,
-            )
+        if not self._confirm_kind_mismatch():
             return False
 
         return True
+
+    def _confirm_kind_mismatch(self) -> bool:
+        """Metodický nesoulad druhu uložení nezakáže. Rozhodnutí zůstane uživateli."""
+        text = self._text_metodickeho_nesouladu()
+        if not text:
+            return True
+        self._focus_tab_containing(self.tab_uraz_widget)
+        box = QMessageBox(self)
+        box.setWindowModality(Qt.WindowModality.WindowModal)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle(KIND_MISMATCH_CONFIRM_TITLE)
+        box.setText(text)
+        save_button = box.addButton(
+            KIND_MISMATCH_SAVE_LABEL,
+            QMessageBox.ButtonRole.ActionRole,
+        )
+        back_button = box.addButton(
+            KIND_MISMATCH_BACK_LABEL,
+            QMessageBox.ButtonRole.ActionRole,
+        )
+        box.setDefaultButton(back_button)
+        box.setEscapeButton(back_button)
+        box.exec()
+        return box.clickedButton() is save_button
+
+    def _text_metodickeho_nesouladu(self) -> str:
+        casti: list[str] = []
+        days = self._dny_dpn_pro_kontrolu_druhu()
+        druh_urazu = self.tab_uraz_widget.druh_urazu.value()
+        if is_dpn_kind_mismatch(druh_urazu, days) and days is not None:
+            casti.append(
+                f"Pracovní neschopnost zatím trvá {days} kalendářních dnů. "
+                f"{DPN_KIND_MISMATCH_NOTICE}"
+            )
+        hospitalizace = self._text_hospitalizace_druh()
+        if hospitalizace:
+            casti.append(hospitalizace)
+        if not casti:
+            return ""
+        return (
+            f"{KIND_MISMATCH_CONFIRM_LEAD}\n\n"
+            + "\n\n".join(casti)
+            + f"\n\n{KIND_MISMATCH_CONFIRM_TAIL}"
+        )
 
     def _focus_tab_containing(self, inner_widget: QWidget) -> None:
         current = inner_widget
