@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, timedelta, time, date
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer
 from PySide6.QtGui import QColor
 
 from PySide6.QtWidgets import (
@@ -250,6 +250,57 @@ class _ReportingEditorController(EditorDialogController):
 # Historické klíče administrativního uzavření. Uložení je jen opíše, nové nezakládá.
 _HISTORICKE_KLICE_UZAVRENI = ("admin_pripad_uzavren", "admin_ukonceni")
 
+
+class _PrepocetVyskyScrollu(QObject):
+    """Dopočítá výšku obsahu, když rozbalení oddílu samo nezvětší rozsah posuvníku.
+
+    QScrollArea při widgetResizable zmenší obsah po sbalení, ale po rozbalení
+    LayoutRequest viewportu už výšku nevrátí. Rozložení pak ubere místo
+    následujícímu oddílu a konec formuláře zůstane mimo rozsah posuvníku.
+    """
+
+    def __init__(self, scroll: QScrollArea) -> None:
+        super().__init__(scroll)
+        self._scroll = scroll
+        self._bezi = False
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        try:
+            viewport = self._scroll.viewport()
+        except RuntimeError:
+            return False
+        if obj is viewport and event.type() == QEvent.Type.LayoutRequest:
+            QTimer.singleShot(0, self._prepocitej)
+        return False
+
+    def _prepocitej(self) -> None:
+        if self._bezi:
+            return
+        try:
+            scroll = self._scroll
+            obsah = scroll.widget()
+            viewport = scroll.viewport()
+        except RuntimeError:
+            return
+        if obsah is None or not viewport.isVisible():
+            return
+        sirka = max(scroll.viewport().width(), 1)
+        if obsah.hasHeightForWidth():
+            vyska = obsah.heightForWidth(sirka)
+        else:
+            vyska = obsah.sizeHint().height()
+        vyska = max(int(vyska), scroll.viewport().height())
+        if obsah.width() == sirka and obsah.height() == vyska:
+            return
+        lista = scroll.verticalScrollBar()
+        na_konci = lista.maximum() <= 0 or lista.value() >= lista.maximum()
+        self._bezi = True
+        try:
+            obsah.resize(sirka, vyska)
+            if na_konci:
+                lista.setValue(lista.maximum())
+        finally:
+            self._bezi = False
 
 
 class SetreniDialog(QDialog):
@@ -5609,6 +5660,8 @@ class SetreniDialog(QDialog):
         heading.setObjectName("SectionHeading")
         layout.addWidget(heading)
         self._ohlaseni_scroll = scroll
+        self._prepocet_vysky_scrollu = _PrepocetVyskyScrollu(scroll)
+        scroll.viewport().installEventFilter(self._prepocet_vysky_scrollu)
 
         form = QFormLayout()
         form.addRow("Šetření provedl – jméno:", self.admin_setreni_jmeno)

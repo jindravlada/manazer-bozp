@@ -233,6 +233,12 @@ class RecordVersionLayoutTests(unittest.TestCase):
         self._app.processEvents()
         self.assertTrue(dialog_starsi.starsi_rezim_upozorneni.isVisible())
         dialog_starsi.close()
+        dialog_novy.show()
+        dialog_novy.resize(1100, 720)
+        self._app.processEvents()
+        self._obsah_scrollu_odpovida_napovede(dialog_novy._ohlaseni_scroll)
+        self._konec_obsahu_je_ve_viewportu(dialog_novy._ohlaseni_scroll)
+        dialog_novy.close()
         for accident in (starsi, novy, bez_data):
             self.assertEqual(self._pocet_verzi(accident.id), 0)
             self.assertEqual(self._json(accident.id), json_pred[accident.id])
@@ -281,6 +287,171 @@ class RecordVersionLayoutTests(unittest.TestCase):
         self.assertIn("Prvotní záznam", zahlavi._nadpis.text())
         self.assertIn("Založeno", zahlavi._nadpis.text())
         self.assertEqual(zahlavi._odznak.text(), aktualizace.odznak.text())
+
+    def test_rozbaleni_oddilu_necha_posledni_prvek_na_konci_posuvniku(self) -> None:
+        okno = vytvor_nahled()
+        self.addCleanup(okno.close)
+        okno.show()
+        okno.resize(1100, 720)
+        self._app.processEvents()
+        cssz = next(blok for blok in okno.nahled_bloky if blok.oznaceni().startswith("ČSSZ"))
+        prvotni = next(blok for blok in okno.nahled_bloky if blok.oznaceni() == "Prvotní záznam")
+        scroll = okno._ohlaseni_scroll
+        ulozit = next(
+            tlacitko
+            for tlacitko in okno.findChildren(QPushButton)
+            if tlacitko.text() == "Uložit"
+        )
+        from PySide6.QtCore import QPoint
+
+        self.assertFalse(scroll.widget().isAncestorOf(ulozit))
+        self.assertGreater(
+            ulozit.mapTo(okno, QPoint(0, 0)).y(),
+            scroll.mapTo(okno, QPoint(0, scroll.height() - 1)).y(),
+        )
+
+        lista = scroll.verticalScrollBar()
+        lista.setValue(lista.maximum())
+        self._app.processEvents()
+        cssz.nastav_rozbaleni(False)
+        self._app.processEvents()
+        self._app.processEvents()
+        cssz.nastav_rozbaleni(True)
+        self._app.processEvents()
+        self._app.processEvents()
+        self._obsah_scrollu_odpovida_napovede(scroll)
+        self._blok_neni_usezen(prvotni)
+        self._blok_neni_usezen(cssz)
+        self._posledni_prvek_lze_doscrollovat(scroll, cssz)
+        self._posledni_prvek_je_ve_viewportu(scroll, prvotni)
+
+        prvotni.nastav_rozbaleni(False)
+        self._app.processEvents()
+        self._app.processEvents()
+        lista.setValue(lista.maximum())
+        prvotni.nastav_rozbaleni(True)
+        self._app.processEvents()
+        self._app.processEvents()
+        self._obsah_scrollu_odpovida_napovede(scroll)
+        self._blok_neni_usezen(prvotni)
+        self._posledni_prvek_je_ve_viewportu(scroll, prvotni)
+
+    def test_jiny_druh_urazu_ma_po_obnove_dostupny_konec_formulare(self) -> None:
+        with self._bez_nastaveni():
+            smrtelny = accident_service.create_accident(
+                jmeno_prijmeni="Smrtelný úraz",
+                accident_date=date(2026, 4, 1),
+                druh_urazu="smrtelný pracovní úraz",
+            )
+            bez_dpn = accident_service.create_accident(
+                jmeno_prijmeni="Úraz bez neschopnosti",
+                accident_date=date(2026, 4, 2),
+                druh_urazu="Bez pracovní neschopnosti",
+            )
+            dialog_smrtelny = SetreniDialog(accident=smrtelny, nahled_rozlozeni=True)
+            dialog_bez = SetreniDialog(accident=bez_dpn, nahled_rozlozeni=True)
+        for dialog in (dialog_smrtelny, dialog_bez):
+            self.addCleanup(dialog.close)
+            dialog.show()
+            dialog.resize(1100, 720)
+            self._app.processEvents()
+            self.assertTrue(dialog.nahled_bloky)
+            for blok in dialog.nahled_bloky:
+                blok.nastav_rozbaleni(False)
+            self._app.processEvents()
+            self._app.processEvents()
+            for blok in dialog.nahled_bloky:
+                blok.nastav_rozbaleni(True)
+            self._app.processEvents()
+            self._app.processEvents()
+            scroll = dialog._ohlaseni_scroll
+            self._obsah_scrollu_odpovida_napovede(scroll)
+            for blok in dialog.nahled_bloky:
+                self._blok_neni_usezen(blok)
+                if blok.obsah.layout().count():
+                    self._posledni_prvek_lze_doscrollovat(scroll, blok)
+            self._konec_obsahu_je_ve_viewportu(scroll)
+
+    def _obsah_scrollu_odpovida_napovede(self, scroll) -> None:
+        obsah = scroll.widget()
+        self.assertGreaterEqual(
+            obsah.height(),
+            obsah.heightForWidth(max(obsah.width(), 1)),
+        )
+
+    def _blok_neni_usezen(self, blok) -> None:
+        self.assertGreaterEqual(
+            blok.height(),
+            blok.heightForWidth(max(blok.width(), 1)),
+        )
+
+    def _konec_obsahu_je_ve_viewportu(self, scroll) -> None:
+        from PySide6.QtCore import QPoint
+
+        obsah = scroll.widget()
+        posledni = None
+        rozlozeni = obsah.layout()
+        for index in range(rozlozeni.count()):
+            widget = rozlozeni.itemAt(index).widget()
+            if widget is not None and not widget.isHidden():
+                posledni = widget
+        self.assertIsNotNone(posledni)
+        lista = scroll.verticalScrollBar()
+        lista.setValue(lista.maximum())
+        self._app.processEvents()
+        viewport = scroll.viewport()
+        ve_viewportu = posledni.mapTo(viewport, QPoint(0, posledni.height() - 1)).y()
+        self.assertGreaterEqual(ve_viewportu, 0)
+        self.assertLessEqual(ve_viewportu, viewport.height() - 1)
+
+    def _posledni_prvek_lze_doscrollovat(self, scroll, blok) -> None:
+        from PySide6.QtCore import QPoint
+
+        posledni = self._posledni_viditelny_prvek(blok)
+        if posledni is None:
+            return
+        obsah = scroll.widget()
+        viewport = scroll.viewport()
+        spodni_okraj = posledni.mapTo(obsah, QPoint(0, posledni.height() - 1)).y()
+        self.assertLessEqual(spodni_okraj, obsah.height() - 1)
+        lista = scroll.verticalScrollBar()
+        cil = max(0, spodni_okraj - viewport.height() + 1)
+        self.assertLessEqual(cil, lista.maximum())
+        lista.setValue(cil)
+        self._app.processEvents()
+        ve_viewportu = posledni.mapTo(viewport, QPoint(0, posledni.height() - 1)).y()
+        self.assertGreaterEqual(ve_viewportu, 0)
+        self.assertLessEqual(ve_viewportu, viewport.height() - 1)
+
+    def _posledni_viditelny_prvek(self, blok):
+        posledni = None
+        rozlozeni = blok.obsah.layout()
+        for index in range(rozlozeni.count()):
+            widget = rozlozeni.itemAt(index).widget()
+            if widget is not None and not widget.isHidden():
+                posledni = widget
+        return posledni
+
+    def _posledni_prvek_je_ve_viewportu(self, scroll, blok) -> None:
+        from PySide6.QtCore import QPoint
+
+        posledni = None
+        rozlozeni = blok.obsah.layout()
+        for index in range(rozlozeni.count()):
+            widget = rozlozeni.itemAt(index).widget()
+            if widget is not None and not widget.isHidden():
+                posledni = widget
+        self.assertIsNotNone(posledni)
+        obsah = scroll.widget()
+        spodni_okraj = posledni.mapTo(obsah, QPoint(0, posledni.height() - 1)).y()
+        self.assertLessEqual(spodni_okraj, obsah.height() - 1)
+        lista = scroll.verticalScrollBar()
+        lista.setValue(lista.maximum())
+        self._app.processEvents()
+        viewport = scroll.viewport()
+        ve_viewportu = posledni.mapTo(viewport, QPoint(0, posledni.height() - 1)).y()
+        self.assertGreaterEqual(ve_viewportu, 0)
+        self.assertLessEqual(ve_viewportu, viewport.height() - 1)
 
     def _zaloz(self, accident_date: date, name: str):
         with self._bez_nastaveni():
