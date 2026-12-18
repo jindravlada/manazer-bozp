@@ -8,7 +8,13 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Callable
 
-from core.export import OdtExportEngine, OdtParagraph, OdtRichContent, open_export_file
+from core.export import (
+    OdtExportEngine,
+    OdtParagraph,
+    OdtRichContent,
+    OdtTextRun,
+    open_export_file,
+)
 from core.services.attachment_service import attachment_service
 from core.services.storage_service import storage_service
 from core.shared.constants import ENTITY_ACCIDENT
@@ -29,13 +35,26 @@ _ADDITIONAL_EMPLOYER_HEADING = (
     "Další zaměstnavatel / subjekt, na jehož pracovišti došlo k úrazu"
 )
 
-# SHA-256 známých neupravených výchozích šablon Výpisu (před UX2).
+# SHA-256 známých neupravených výchozích šablon Výpisu.
+# Uživatelská úprava (jiný otisk) se nepřepisuje.
 _KNOWN_OLD_DEFAULT_SHA256 = frozenset(
     {
         "f3a749298dea6271f0543f5f82bcf286248a997ffe4fc5d21141d83eddf69a27",  # 6005ad4
         "22b71c1bebbd30338d3f5a1264e776c23bd8e83ea21d6870ddfbbe1a860ea45f",  # 265f190 UX1
+        "15368013d02102ab0b1d3eb9e0a65f640b305955c169791ae0f435e3253f9cc5",  # před oddílem DPN
     }
 )
+
+ODDIL_PRACOVNI_NESCHOPNOST = "Pracovní neschopnost a hospitalizace"
+_PLACEHOLDER_PRACOVNI_NESCHOPNOST = "pracovni_neschopnost_sekce"
+
+
+def _kalendarnich_dnu(dnu: int) -> str:
+    if dnu == 1:
+        return "1 kalendářní den"
+    if 2 <= dnu <= 4:
+        return f"{dnu} kalendářní dny"
+    return f"{dnu} kalendářních dnů"
 
 ConfirmReplaceCustom = Callable[[], bool]
 
@@ -415,6 +434,187 @@ class VypisUrazuService:
         body = "Kontrola\n" + "\n".join(f"{label}: {value}" for label, value in rows)
         return OdtRichContent(paragraphs=[OdtParagraph.text(body)])
 
+    def _pracovni_neschopnost_sekce(self, accident) -> OdtRichContent:
+        """Oddíl výpisu. Délky bere jen z evidence období, hospitalizaci k DPN nepřičítá."""
+        dpn, hospitalizace = self._odstavce_neschopnosti(accident)
+        return OdtRichContent(
+            paragraphs=[
+                OdtParagraph.text(ODDIL_PRACOVNI_NESCHOPNOST, style="Heading_20_2"),
+                *dpn,
+                OdtParagraph.blank_line(),
+                *hospitalizace,
+            ]
+        )
+
+    def _odstavce_neschopnosti(self, accident) -> tuple[list[OdtParagraph], list[OdtParagraph]]:
+        from moduly.kniha_urazu.sluzby.accident_episode_service import (
+            accident_episode_service,
+        )
+        from moduly.kniha_urazu.sluzby.accident_service import aktualni_den
+
+        if not getattr(accident, "id", None):
+            den = self._fmt_date(aktualni_den())
+            return (
+                [
+                    OdtParagraph.text(
+                        f"Rozhodné datum výpočtu: {den}\n"
+                        "Pracovní neschopnost: nezjištěno."
+                    ),
+                    self._odstavec_souctu(
+                        f"Celkem kalendářních dnů DPN k {den}",
+                        "nezjištěno",
+                    ),
+                ],
+                [OdtParagraph.text("Hospitalizace: nezjištěno.")],
+            )
+
+        rozhodny = aktualni_den()
+        dpn = accident_episode_service.nacist_dpn(accident.id, rozhodny_den=rozhodny)
+        hospitalizace = accident_episode_service.nacist_hospitalizaci(
+            accident.id,
+            rozhodny_den=rozhodny,
+        )
+        den = self._fmt_date(dpn.rozhodny_den)
+        return (
+            self._odstavce_dpn(accident, dpn, den),
+            self._odstavce_hospitalizace(hospitalizace, den),
+        )
+
+    def _odstavce_dpn(self, accident, prehled, den: str) -> list[OdtParagraph]:
+        from moduly.kniha_urazu.sluzby.accident_episode_service import ZDROJ_PRVOTNI
+
+        uvod = f"Rozhodné datum výpočtu: {den}"
+        if not prehled.obdobi and not prehled.neplatna_obdobi:
+            if self._uraz_bez_dpn(accident):
+                popis = f"{uvod}\nPracovní neschopnost nevznikla."
+                soucet = "0"
+            else:
+                popis = f"{uvod}\nPracovní neschopnost: nezjištěno."
+                soucet = "nezjištěno"
+            return [
+                OdtParagraph.text(popis),
+                self._odstavec_souctu(f"Celkem kalendářních dnů DPN k {den}", soucet),
+            ]
+
+        radky = [
+            self._radek_obdobi(
+                obdobi,
+                "Prvotní DPN" if obdobi.zdroj == ZDROJ_PRVOTNI else "Další DPN",
+            )
+            for obdobi in prehled.obdobi
+        ]
+        if prehled.neplatna_obdobi:
+            radky.append("Neplatné období DPN se do součtu nepočítá.")
+        soucet = (
+            "—"
+            if prehled.celkova_delka_k_rozhodnemu_dni is None
+            else str(prehled.celkova_delka_k_rozhodnemu_dni)
+        )
+        return [
+            OdtParagraph.text("\n".join([uvod, *radky])),
+            self._odstavec_souctu(f"Celkem kalendářních dnů DPN k {den}", soucet),
+        ]
+
+    def _uraz_bez_dpn(self, accident) -> bool:
+        """Úraz bez DPN podle schválené metodiky současné Knihy.
+
+        Platí výslovný druh bez pracovní neschopnosti a také druh
+        nepřesahující 3 kalendářní dny, pokud není evidováno žádné období.
+        Druh delší než 3 dny bez období zůstává nezjištěný. Druh se nemění
+        a délka se z něj nedopočítává.
+        """
+        from moduly.statistiky.jadro.druhy import (
+            druh_rika_bez_dpn,
+            druh_rika_dpn_nepresahujici_3,
+        )
+
+        druh = getattr(accident, "druh_urazu", "") or ""
+        return druh_rika_bez_dpn(druh) or druh_rika_dpn_nepresahujici_3(druh)
+
+    def _odstavce_hospitalizace(self, prehled, den: str) -> list[OdtParagraph]:
+        from moduly.kniha_urazu.modely.accident import (
+            STAV_HOSPITALIZACE_ANO,
+            STAV_HOSPITALIZACE_NE,
+            STAV_HOSPITALIZACE_NEZJISTENO,
+        )
+
+        stav = prehled.stav or STAV_HOSPITALIZACE_NEZJISTENO
+        if prehled.obdobi or prehled.neplatna_obdobi:
+            radky = [f"Stav hospitalizace: {stav}"]
+            radky.extend(
+                self._radek_obdobi(obdobi, "Hospitalizace") for obdobi in prehled.obdobi
+            )
+            if prehled.neplatna_obdobi:
+                radky.append("Neplatné období hospitalizace se do součtu nepočítá.")
+            nejdelsi = (
+                "—"
+                if prehled.nejdelsi_souvisla_delka_k_rozhodnemu_dni is None
+                else _kalendarnich_dnu(prehled.nejdelsi_souvisla_delka_k_rozhodnemu_dni)
+            )
+            radky.append(f"Nejdelší souvislá hospitalizace k {den}: {nejdelsi}")
+            soucet = (
+                "—"
+                if prehled.celkova_delka_k_rozhodnemu_dni is None
+                else str(prehled.celkova_delka_k_rozhodnemu_dni)
+            )
+            return [
+                OdtParagraph.text("\n".join(radky)),
+                self._odstavec_souctu(
+                    f"Celkem kalendářních dnů hospitalizace k {den}",
+                    soucet,
+                ),
+            ]
+        if stav == STAV_HOSPITALIZACE_NE:
+            return [OdtParagraph.text("Hospitalizace: ne.")]
+        if stav == STAV_HOSPITALIZACE_ANO:
+            return [
+                OdtParagraph.text(
+                    "Stav hospitalizace: Ano\nObdobí hospitalizace nejsou evidována.\n"
+                    f"Nejdelší souvislá hospitalizace k {den}: nezjištěno"
+                ),
+                self._odstavec_souctu(
+                    f"Celkem kalendářních dnů hospitalizace k {den}",
+                    "nezjištěno",
+                ),
+            ]
+        return [OdtParagraph.text("Hospitalizace: nezjištěno.")]
+
+    @staticmethod
+    def _odstavec_souctu(veta: str, hodnota: str) -> OdtParagraph:
+        return OdtParagraph(
+            runs=[
+                OdtTextRun(f"{veta}: "),
+                OdtTextRun(hodnota, bold=True),
+            ]
+        )
+
+    def _radek_obdobi(self, obdobi, nazev: str) -> str:
+        from moduly.kniha_urazu.sluzby.accident_episode_service import (
+            STAV_OBDOBI_NEVZNIKLA,
+            STAV_OBDOBI_PROBIHAJICI,
+            STAV_OBDOBI_UKONCENA,
+        )
+
+        stav = {
+            STAV_OBDOBI_UKONCENA: "Ukončeno",
+            STAV_OBDOBI_PROBIHAJICI: "Probíhá",
+            STAV_OBDOBI_NEVZNIKLA: "Nevznikla",
+        }.get(obdobi.stav, obdobi.stav)
+        ukonceni = (
+            "neukončeno" if obdobi.ukonceni is None else self._fmt_date(obdobi.ukonceni)
+        )
+        if obdobi.probihajici or obdobi.delka is None:
+            delka = (
+                "délka k rozhodnému datu "
+                f"{_kalendarnich_dnu(obdobi.delka_k_rozhodnemu_dni)}"
+            )
+        else:
+            delka = f"délka {_kalendarnich_dnu(obdobi.delka)}"
+        return (
+            f"{nazev}: zahájení {self._fmt_date(obdobi.zahajeni)}, "
+            f"ukončení {ukonceni}, {delka}, stav {stav}"
+        )
+
     def _measures_text(self, accident) -> str:
         try:
             return self._text_block(
@@ -468,6 +668,7 @@ class VypisUrazuService:
             "cinnost_pri_urazu": self._accident_attr(accident, "cinnost_pri_urazu"),
             "misto_urazu": self._text_block(self._accident_attr(accident, "misto_urazu")),
             "popis_urazoveho_deje": self._text_block(popis_deje),
+            _PLACEHOLDER_PRACOVNI_NESCHOPNOST: self._pracovni_neschopnost_sekce(accident),
             "charakteristika_pracoviste": self._text_block(self._accident_attr(accident, "charakteristika_pracoviste")),
             "zdroj_urazu": self._text_block(self._accident_attr(accident, "zdroj_urazu")),
             "pricina_urazu": self._text_block(self._accident_attr(accident, "pricina_urazu")),
