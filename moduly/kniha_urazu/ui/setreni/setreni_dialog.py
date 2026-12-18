@@ -82,6 +82,7 @@ from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
     ZAKONNA_POJISTOVNA_KEYS,
     ZAKONNA_TOGETHER_CHECKBOX_LABEL,
     cssz_row_ui_state,
+    is_cizi_zamestnanec_na_nasem_pracovisti,
     is_dpn_ended,
     is_fatal_accident,
     is_investigation_before_accident,
@@ -284,6 +285,14 @@ class SetreniDialog(QDialog):
         self._was_saved = False
         self._editor: _ReportingEditorController | None = None
         self._focus_obligation_key = (focus_obligation_key or "").strip() or None
+        from moduly.kniha_urazu.sluzby.accident_dpn_nemocenske_evidence import (
+            evidence_nemocenskeho_je_aktivni,
+        )
+
+        self._nova_evidence_nemocenskeho = evidence_nemocenskeho_je_aktivni()
+        self.sekce_nemocenskeho = None
+        self._obal_nemocenskeho = None
+        self._puvodni_radek_nemocenskeho = None
         self.investigation = investigation_service.get_or_create(accident.id) if accident is not None else None
         self._zajisteni_saved_data = {}
         if self.investigation is not None and getattr(self.investigation, "zajisteni_dukazu_json", ""):
@@ -397,6 +406,8 @@ class SetreniDialog(QDialog):
             data["evidence_plneni"] = self._evidence_snapshot()
             data["zruseni_aktualizace"] = self._zruseni_snapshot()
             data["prilohy_aktualizaci"] = self._prilohy_snapshot()
+        if self.sekce_nemocenskeho is not None:
+            data["odeslani_nemocenskeho"] = self.sekce_nemocenskeho.snapshot()
         return data
 
     def _capture_baseline(self) -> None:
@@ -430,7 +441,12 @@ class SetreniDialog(QDialog):
         baseline_admin = {
             key: value
             for key, value in baseline.items()
-            if key not in {"navrh_aktualizace", "evidence_plneni", "zruseni_aktualizace"}
+            if key not in {
+                "navrh_aktualizace",
+                "evidence_plneni",
+                "zruseni_aktualizace",
+                "odeslani_nemocenskeho",
+            }
         }
         if baseline and current != baseline_admin:
             return True
@@ -462,6 +478,8 @@ class SetreniDialog(QDialog):
     def _bude_zapis(self) -> bool:
         if self._needs_write():
             return True
+        if self._nemocenske_ma_zmeny():
+            return True
         if not getattr(self, "_nahled_rozlozeni", False):
             return False
         return (
@@ -469,6 +487,86 @@ class SetreniDialog(QDialog):
             or bool(self._zmeny_evidence())
             or bool(getattr(self, "_zruseni_navrh", None))
             or self._prilohy_maji_zmeny()
+        )
+
+    def _nemocenske_ma_zmeny(self) -> bool:
+        sekce = self.sekce_nemocenskeho
+        if sekce is None or not isinstance(self._baseline, dict):
+            return False
+        return sekce.snapshot() != self._baseline.get("odeslani_nemocenskeho")
+
+    def _po_zmene_nemocenskeho(self) -> None:
+        sekce = self.sekce_nemocenskeho
+        obal = self._obal_nemocenskeho
+        if sekce is None or obal is None:
+            return
+        obal.setVisible(sekce.ma_obsah())
+        odznak = getattr(obal, "odznak", None)
+        if odznak is None:
+            return
+        texty = [
+            label.text()
+            for label in sekce.findChildren(QLabel)
+            if label.objectName() == "StavNemocenskeho"
+        ]
+        stav, druh = souhrn_z_textu(texty)
+        odznak.setText(stav)
+        odznak.setStyleSheet(STYL_STAVU[druh])
+
+    def obnov_nemocenske_ulozena(self, rozhodny_den: date) -> None:
+        """Přestaví úseky z uložené DPN. Samo odeslání nezapisuje."""
+        if self.sekce_nemocenskeho is None or self.accident is None:
+            return
+        from moduly.kniha_urazu.sluzby.accident_episode_service import (
+            ZDROJ_PRVOTNI,
+            accident_episode_service,
+        )
+
+        prehled = accident_episode_service.nacist_dpn(
+            self.accident.id,
+            rozhodny_den=rozhodny_den,
+        )
+        opakovane = [
+            {
+                "period_id": obdobi.period_id,
+                "zahajeni": obdobi.zahajeni,
+                "ukonceni": obdobi.ukonceni,
+            }
+            for obdobi in prehled.obdobi
+            if obdobi.zdroj != ZDROJ_PRVOTNI
+        ]
+        self.obnov_nemocenske_z_editoru(
+            dpn_od=getattr(self.accident, "dpn_od", None),
+            dpn_do=getattr(self.accident, "dpn_do", None),
+            opakovane=opakovane,
+            rozhodny_den=rozhodny_den,
+            accident_date=getattr(self.accident, "accident_date", None),
+        )
+
+    def obnov_nemocenske_z_editoru(
+        self,
+        *,
+        dpn_od,
+        dpn_do,
+        opakovane,
+        rozhodny_den: date,
+        accident_date=None,
+    ) -> None:
+        """Přestaví úseky z návrhu ještě před uložením úrazu."""
+        if self.sekce_nemocenskeho is None or self.accident is None:
+            return
+        self.sekce_nemocenskeho.obnov_z_navrhu(
+            accident_id=self.accident.id,
+            accident_date=(
+                getattr(self.accident, "accident_date", None)
+                if accident_date is None
+                else accident_date
+            ),
+            dpn_od=dpn_od,
+            dpn_do=dpn_do,
+            opakovane=opakovane,
+            rozhodny_den=rozhodny_den,
+            cizi_zamestnanec=is_cizi_zamestnanec_na_nasem_pracovisti(self.accident),
         )
 
     def _save_and_close(self) -> None:
@@ -512,9 +610,19 @@ class SetreniDialog(QDialog):
                     if polozka.get("version_id") != zruseni.get("version_id")
                 ]
         prilohy = self._prilohy_maji_zmeny()
-        if not navrhy and not evidence and not zruseni and not prilohy and not self._needs_write():
+        nemocenske = self._nemocenske_ma_zmeny()
+        if (
+            not navrhy
+            and not evidence
+            and not zruseni
+            and not prilohy
+            and not nemocenske
+            and not self._needs_write()
+        ):
             return True
         try:
+            if nemocenske and self.sekce_nemocenskeho is not None:
+                self.sekce_nemocenskeho.uloz()
             if self._needs_write():
                 self._save_administrativa()
             posledni = None
@@ -3220,6 +3328,13 @@ class SetreniDialog(QDialog):
             key = row.get("key", "")
             if key in hidden_keys:
                 continue
+            if (
+                self._nova_evidence_nemocenskeho
+                and key == OBLIGATION_CSSZ_USSZ_NEMOCENSKE
+            ):
+                if self._puvodni_radek_nemocenskeho is not None:
+                    data.append(dict(self._puvodni_radek_nemocenskeho))
+                continue
             zpusob = self._radio_choice_value(row["zpusob"])
             if key == OBLIGATION_VYHOTOVENI_ZASLANI_ZAZNAMU:
                 zpusob = zpusob or METHOD_PORTAL_SUIP
@@ -3366,6 +3481,10 @@ class SetreniDialog(QDialog):
 
         saved_ohlaseni = saved.get("admin_ohlaseni") or []
         saved_zaslani = saved.get("admin_zaslani") or []
+        for item in saved_zaslani:
+            if obligation_key_from_row(item) == OBLIGATION_CSSZ_USSZ_NEMOCENSKE:
+                self._puvodni_radek_nemocenskeho = dict(item)
+                break
 
         self.admin_ohlaseni_rows = []
         self.admin_zaznam_rows = []
@@ -3419,6 +3538,12 @@ class SetreniDialog(QDialog):
                 self.admin_predani_rows.append(row)
 
         self._connect_admin_auto_dates()
+        if self._nova_evidence_nemocenskeho and self.accident is not None:
+            from moduly.kniha_urazu.ui.setreni.sekce_nemocenskeho import SekceNemocenskeho
+
+            self.sekce_nemocenskeho = SekceNemocenskeho()
+            self.sekce_nemocenskeho.zmena.connect(self._po_zmene_nemocenskeho)
+            self.obnov_nemocenske_ulozena(date.today())
 
     def _make_admin_row(self, nazev, data=None, agenda="", section="", key=""):
         data = data or {}
@@ -3942,16 +4067,25 @@ class SetreniDialog(QDialog):
         else:
             self.zakonna_together_checkbox = None
 
-        nemocenske = self._viditelne_admin_radky(self.admin_nemocenske_rows)
-        if nemocenske:
+        if self._nova_evidence_nemocenskeho and self.sekce_nemocenskeho is not None:
             self._pridej_skupinu_nahledu(
                 layout,
                 "NEMOCENSKÉ POJIŠTĚNÍ",
-                [
-                    self._admin_row_group(row, "odeslání")
-                    for row in nemocenske
-                ],
+                [self.sekce_nemocenskeho],
             )
+            self._obal_nemocenskeho = self.nahled_bloky[-1]
+            self._po_zmene_nemocenskeho()
+        else:
+            nemocenske = self._viditelne_admin_radky(self.admin_nemocenske_rows)
+            if nemocenske:
+                self._pridej_skupinu_nahledu(
+                    layout,
+                    "NEMOCENSKÉ POJIŠTĚNÍ",
+                    [
+                        self._admin_row_group(row, "odeslání")
+                        for row in nemocenske
+                    ],
+                )
 
         oddelovac = QLabel(SEKCE_ZAZNAMY)
         oddelovac.setObjectName("SectionTitle")
@@ -5433,15 +5567,23 @@ class SetreniDialog(QDialog):
         else:
             self.zakonna_together_checkbox = None
 
-        visible_nemocenske_rows = [
-            row for row in self.admin_nemocenske_rows if self._admin_row_relevant(row)
-        ]
-        if visible_nemocenske_rows:
+        if self._nova_evidence_nemocenskeho and self.sekce_nemocenskeho is not None:
             nemocenske = QGroupBox("NEMOCENSKÉ POJIŠTĚNÍ")
             nemocenske_layout = QVBoxLayout(nemocenske)
-            for row in visible_nemocenske_rows:
-                nemocenske_layout.addWidget(self._admin_row_group(row, "odeslání"))
+            nemocenske_layout.addWidget(self.sekce_nemocenskeho)
             layout.addWidget(nemocenske)
+            self._obal_nemocenskeho = nemocenske
+            self._po_zmene_nemocenskeho()
+        else:
+            visible_nemocenske_rows = [
+                row for row in self.admin_nemocenske_rows if self._admin_row_relevant(row)
+            ]
+            if visible_nemocenske_rows:
+                nemocenske = QGroupBox("NEMOCENSKÉ POJIŠTĚNÍ")
+                nemocenske_layout = QVBoxLayout(nemocenske)
+                for row in visible_nemocenske_rows:
+                    nemocenske_layout.addWidget(self._admin_row_group(row, "odeslání"))
+                layout.addWidget(nemocenske)
 
         layout.addStretch()
         scroll.setWidget(content)

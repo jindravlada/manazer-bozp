@@ -201,9 +201,20 @@ def souhrn_z_textu(texty: list[str]) -> tuple[str, str]:
     ciste = [text.strip() for text in texty if text.strip()]
     if any(text == "Po termínu" for text in ciste):
         return "Po termínu", "overdue"
-    if ciste and all(text.startswith("✔") for text in ciste):
+    if ciste and all(
+        text.startswith("✔") or text == "Podklady odeslány." for text in ciste
+    ):
         return "Splněno", "done"
-    if ciste and all("zatím není povinné" in text for text in ciste):
+    if ciste and all(
+        "zatím není povinné" in text
+        or text
+        in {
+            "Povinnost dosud nevznikla.",
+            "Povinnost se nevztahuje.",
+            "Úseky DPN nelze spočítat. Povinnost podkladů se neodvozuje.",
+        }
+        for text in ciste
+    ):
         return "Bez povinného termínu", "neutral"
     return "Nevyřízeno", "pending"
 

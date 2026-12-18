@@ -139,6 +139,13 @@ class VysledekEvidenceOdeslani:
     historicka: OdeslaniPodkladuNemocenskeho | None
 
 
+def evidence_nemocenskeho_je_aktivni() -> bool:
+    """Nové rozhraní až po úspěšném převodu. Neúspěch příznak nezapíše."""
+    from core.database.database_initializer import _data_migration_applied
+
+    return _data_migration_applied(MIGRACE_NEMOCENSKEHO)
+
+
 def migrovat_odeslani_nemocenskeho() -> VysledekMigraceNemocenskeho:
     """Přenese vyplněné podklady. Volá ji standardní aktualizace databáze."""
     if _priznak_existuje():
@@ -175,6 +182,7 @@ def ulozit_odeslani_useku(
     cas: str | None,
     zpusob: str | None,
     upresneni: str | None,
+    datum_text: str | None = None,
 ) -> None:
     """Zapíše odeslání identity úseku. Prázdné údaje řádek smažou.
 
@@ -183,18 +191,20 @@ def ulozit_odeslani_useku(
     """
     from core.database.session import transaction
 
-    hodnoty = _hodnoty_od_uzivatele(
-        predano=predano,
-        kompletni=kompletni,
-        datum=datum,
-        cas=cas,
-        zpusob=zpusob,
-        upresneni=upresneni,
-    )
     with transaction() as session:
         _vyzadovat_uraz(session, accident_id)
         _vyzadovat_obdobi(session, accident_id, period_id)
         row = _radek(session, accident_id, PRIRAZENI_USEK, period_id)
+        hodnoty = _hodnoty_od_uzivatele(
+            predano=predano,
+            kompletni=kompletni,
+            datum=datum,
+            cas=cas,
+            zpusob=zpusob,
+            upresneni=upresneni,
+            datum_text=datum_text,
+            zachovany_zpusob=None if row is None else row.zpusob,
+        )
         if not _ma_udaje(hodnoty):
             if row is not None:
                 session.delete(row)
@@ -453,6 +463,8 @@ def _hodnoty_od_uzivatele(
     cas: str | None,
     zpusob: str | None,
     upresneni: str | None,
+    datum_text: str | None = None,
+    zachovany_zpusob: str | None = None,
 ) -> dict:
     if predano is not None and not isinstance(predano, bool):
         raise NemocenskeChyba(_CHYBA_UDAJ)
@@ -461,13 +473,17 @@ def _hodnoty_od_uzivatele(
     if isinstance(datum, datetime) or (datum is not None and not isinstance(datum, date)):
         raise NemocenskeChyba(_CHYBA_DATUM)
     zpusob_text = _text(zpusob)
-    if zpusob_text is not None and zpusob_text not in ZPUSOBY_ODESLANI:
+    if (
+        zpusob_text is not None
+        and zpusob_text not in ZPUSOBY_ODESLANI
+        and zpusob_text != _text(zachovany_zpusob)
+    ):
         raise NemocenskeChyba(_CHYBA_ZPUSOB)
     return {
         "predano": predano,
         "kompletni": kompletni,
         "datum": datum,
-        "datum_text": None,
+        "datum_text": _text(datum_text),
         "cas": _text(cas),
         "zpusob": zpusob_text,
         "upresneni": _text(upresneni),
@@ -475,6 +491,8 @@ def _hodnoty_od_uzivatele(
 
 
 def _ma_udaje(hodnoty: dict) -> bool:
+    if (hodnoty.get("datum_text") or "").strip():
+        return True
     return cssz_row_has_recorded_data(
         {
             "predano": hodnoty["predano"],
