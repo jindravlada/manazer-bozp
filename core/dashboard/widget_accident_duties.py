@@ -24,6 +24,7 @@ from core.dashboard.attention_item import (
     ACCIDENT_ATTENTION_ITEM_TYPES,
     ITEM_TYPE_TASK,
     AttentionItem,
+    attention_item_identity,
     attention_item_is_overdue,
     due_then_priority_sort_int,
     priority_sort_rank,
@@ -111,6 +112,23 @@ def polozky_nevyizenych_povinnosti_urazu(
         if _je_automaticky_ukol_knihy_urazu(item, task):
             vybrane.append(item)
     return vybrane
+
+
+def polozky_bez_nevyizenych_povinnosti_urazu(
+    items: list[AttentionItem],
+    *,
+    ukoly: dict | None = None,
+) -> list[AttentionItem]:
+    """Stejná kolekce bez položek samostatného panelu povinností.
+
+    Výběr je `polozky_nevyizenych_povinnosti_urazu`, identita
+    `attention_item_identity`. Ruční úkol úrazu v kolekci zůstává.
+    """
+    vynechat = {
+        attention_item_identity(item)
+        for item in polozky_nevyizenych_povinnosti_urazu(items, ukoly=ukoly)
+    }
+    return [item for item in items if attention_item_identity(item) not in vynechat]
 
 
 def uraz_id_automatickeho_ukolu(item: AttentionItem, task) -> int | None:
@@ -253,6 +271,9 @@ class AccidentDutiesWidget(DashboardPanel):
 
     def refresh(self) -> None:
         items = polozky_nevyizenych_povinnosti_urazu(get_attention_items())
+        self.identity_zobrazenych = {
+            attention_item_identity(item) for item in items
+        }
         self.title_label.setText(f"{NAZEV_PANELU} ({len(items)})")
         self.table.setRowCount(0)
         if not items:

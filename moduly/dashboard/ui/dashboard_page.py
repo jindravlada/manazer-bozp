@@ -31,7 +31,12 @@ from moduly.sprava_dat.sluzby.instance_backup_workflow_service import (
 from moduly.sprava_dat.ui.tab_constants import TAB_BACKUP
 
 from core.dashboard.viditelnost_panelu import (
+    ROZTAHOVANE_PANELY,
+    NastaveniPlochy,
+    nacti_nastaveni_plochy,
+    nacti_usporadani_panelu,
     nacti_viditelnost_panelu,
+    uloz_nastaveni_plochy,
     uloz_viditelnost_panelu,
 )
 from core.dashboard.widget_exam_retraining import is_testy_module_enabled
@@ -49,6 +54,8 @@ from core.dashboard import (
     TodayWidget,
     UpcomingTasksWidget,
 )
+
+_MAX_SIRKA = 16777215
 
 
 class DashboardPage(QWidget):
@@ -185,15 +192,18 @@ class DashboardPage(QWidget):
 
         top_row = QHBoxLayout()
         top_row.setSpacing(14)
+        self._top_layout = top_row
         self.header = self._create_header()
         self.novinky = NovinkyDashboardCard(open_callback=self.open_novinky_callback)
         self.days_without_accident = DaysWithoutAccidentWidget(compact=True)
         self.quick_actions = self._create_quick_actions()
-        # Šířku pracovní plochy drží _sync_top_row u dvou dlaždic; zbytek patří novinkám.
+        # Vlastní šířky horní řady. Zbytek za nimi spolkne pružina,
+        # aby Novinky neskákaly, když se objeví svislý posuvník.
         top_row.addWidget(self.header, 0)
-        top_row.addWidget(self.novinky, 1)
+        top_row.addWidget(self.novinky, 0)
         top_row.addWidget(self.days_without_accident, 0)
         top_row.addWidget(self.quick_actions, 0)
+        top_row.addStretch(1)
         layout.addLayout(top_row)
 
         self.summary = SummaryWidget()
@@ -201,17 +211,15 @@ class DashboardPage(QWidget):
         self.exam_retraining = ExamRetrainingWidget(
             open_callback=self.open_exam_validity_callback,
         )
-        indicators = QHBoxLayout()
+        self._indicators = QWidget()
+        indicators = QHBoxLayout(self._indicators)
         indicators.setContentsMargins(0, 0, 0, 0)
         indicators.setSpacing(14)
         indicators.addWidget(self.summary, 1)
         indicators.addWidget(self.exam_separator, 0)
         indicators.addWidget(self.exam_retraining, 1)
-        layout.addLayout(indicators)
+        layout.addWidget(self._indicators)
         self._sync_indicator_halves()
-
-        grid = QGridLayout()
-        grid.setSpacing(14)
 
         self.today = TodayWidget(
             open_task_callback=self.open_task_by_id_callback,
@@ -242,31 +250,10 @@ class DashboardPage(QWidget):
         self.activity.setMinimumHeight(140)
         self.activity.setMaximumHeight(160)
 
-        right_column = QWidget()
-        right_layout = QVBoxLayout(right_column)
-        right_layout.setContentsMargins(0, 0, 0, 0)
-        right_layout.setSpacing(14)
-        right_layout.addWidget(self.calendar)
-        right_layout.addWidget(self.stats)
-        right_layout.addWidget(self.controls)
-        right_layout.addWidget(self.accidents)
-        right_layout.addStretch(1)
-
-        grid.addWidget(self.today, 0, 0)
-        grid.addWidget(right_column, 0, 1, 4, 1)
-        grid.addWidget(self.upcoming, 1, 0)
-        grid.addWidget(self.accident_duties, 2, 0)
-        grid.addWidget(self.activity, 3, 0)
-
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 1)
-        grid.setRowStretch(0, 0)
-        grid.setRowStretch(1, 0)
-        grid.setRowStretch(2, 0)
-        grid.setRowStretch(3, 0)
-
-        layout.addLayout(grid)
-        layout.addStretch(1)
+        self._parking = QWidget(self)
+        self._parking.hide()
+        self._sestav_dolni_cast()
+        layout.addWidget(self._lower, 1)
         self._aplikuj_viditelnost_panelu()
 
     def _create_header(self) -> QFrame:
@@ -361,12 +348,86 @@ class DashboardPage(QWidget):
         return line
 
     def _sync_indicator_halves(self) -> None:
-        tests_visible = (
-            not self.exam_retraining.isHidden() and not self.summary.isHidden()
-        )
-        self.exam_separator.setVisible(tests_visible)
+        summary_on = not self.summary.isHidden()
+        exam_on = not self.exam_retraining.isHidden()
+        self.exam_separator.setVisible(summary_on and exam_on)
+        self._indicators.setVisible(summary_on or exam_on)
         if self.isVisible():
             self._schedule_top_sync()
+
+    def _sestav_dolni_cast(self) -> None:
+        """Dva trvalé sloupce. Panely se do nich jen přesouvají."""
+        self._column_left = QWidget()
+        self._column_left.setObjectName("SloupecLevy")
+        self._column_left_layout = QVBoxLayout(self._column_left)
+        self._column_right = QWidget()
+        self._column_right.setObjectName("SloupecPravy")
+        self._column_right_layout = QVBoxLayout(self._column_right)
+        for column in (self._column_left, self._column_right):
+            column_layout = column.layout()
+            column_layout.setContentsMargins(0, 0, 0, 0)
+            column_layout.setSpacing(14)
+            column.setSizePolicy(
+                QSizePolicy.Policy.Expanding,
+                QSizePolicy.Policy.Expanding,
+            )
+        self._lower = QWidget()
+        self._lower.setObjectName("DolniCastPlochy")
+        self._lower_layout = QHBoxLayout(self._lower)
+        self._lower_layout.setContentsMargins(0, 0, 0, 0)
+        self._lower_layout.setSpacing(14)
+        self._lower_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self._lower_layout.addWidget(self._column_left, 1)
+        self._lower_layout.addWidget(self._column_right, 1)
+
+    def _odeber_dolni_panel(self, widget: QWidget) -> None:
+        videt = not widget.isHidden()
+        for layout in (self._column_left_layout, self._column_right_layout):
+            layout.removeWidget(widget)
+        widget.setParent(self._parking)
+        # Změna rodiče widget schová. Volba uživatele má zůstat.
+        widget.setVisible(videt)
+        widget.setSizePolicy(
+            QSizePolicy.Policy.Preferred,
+            QSizePolicy.Policy.Preferred,
+        )
+
+    def _prepocitej_rozlozeni(self) -> None:
+        """Složí dolní panely podle uloženého sloupce a pořadí."""
+        mapping = dict(self._panely_obsahu())
+        usporadani = nacti_usporadani_panelu()
+        for klic in usporadani.levy + usporadani.pravy:
+            widget = mapping.get(klic)
+            if widget is not None:
+                self._odeber_dolni_panel(widget)
+        self._vloz_sloupec(self._column_left_layout, usporadani.levy, mapping)
+        self._vloz_sloupec(self._column_right_layout, usporadani.pravy, mapping)
+        levy_obsazen = self._column_left_layout.count() > 0
+        pravy_obsazen = self._column_right_layout.count() > 0
+        self._column_left.setVisible(levy_obsazen)
+        self._column_right.setVisible(pravy_obsazen)
+        self._lower.setVisible(levy_obsazen or pravy_obsazen)
+
+    def _vloz_sloupec(
+        self,
+        layout: QVBoxLayout,
+        klice: list[str],
+        mapping: dict[str, QWidget],
+    ) -> None:
+        for klic in klice:
+            widget = mapping.get(klic)
+            if widget is None or widget.isHidden():
+                continue
+            if klic in ROZTAHOVANE_PANELY:
+                widget.setSizePolicy(
+                    QSizePolicy.Policy.Expanding,
+                    QSizePolicy.Policy.Expanding,
+                )
+                layout.addWidget(widget, 1)
+            else:
+                layout.addWidget(widget, 0)
+            # Změna rodiče widget schová. Do sloupce se vrací viditelný.
+            widget.setVisible(True)
 
     def _panely_obsahu(self) -> list[tuple[str, QWidget]]:
         return [
@@ -398,17 +459,45 @@ class DashboardPage(QWidget):
             if klic == "zkousky" and not zkousky_povolene:
                 videt = False
             widget.setVisible(videt)
+            if klic in ("novinky", "dny_bez_urazu", "rychle_akce") and not videt:
+                self._uvolni_pevnou_sirku(widget)
+        self._prepocitej_rozlozeni()
         self._sync_indicator_halves()
+        self._slad_duplicity_prehledu()
+
+    def _slad_duplicity_prehledu(self) -> None:
+        """Viditelný panel povinností a Nadcházející nesdílejí stejné položky.
+
+        Rozhoduje zařazení do sloupce, ne jen příznak skrytí: přesun mezi
+        sloupci widget na chvíli schová a položky by se vrátily do obou tabulek.
+        """
+        ve_sloupci = self.accident_duties.parent() in (
+            self._column_left,
+            self._column_right,
+        )
+        identity = getattr(self.accident_duties, "identity_zobrazenych", ())
+        self.upcoming.nastav_vynechani_povinnosti_urazu(
+            ve_sloupci,
+            identity=identity,
+            vynutit=True,
+        )
 
     def _otevri_nastaveni_plochy(self) -> None:
-        dialog = NastaveniPlochyDialog(nacti_viditelnost_panelu(), self)
+        dialog = NastaveniPlochyDialog(nacti_nastaveni_plochy(), self)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         self._pouzit_viditelnost_panelu(dialog.volba())
 
-    def _pouzit_viditelnost_panelu(self, volba: dict[str, bool]) -> None:
-        uloz_viditelnost_panelu(volba)
+    def _pouzit_viditelnost_panelu(self, volba: NastaveniPlochy | dict[str, bool]) -> None:
+        if isinstance(volba, NastaveniPlochy):
+            uloz_nastaveni_plochy(volba)
+        else:
+            uloz_viditelnost_panelu(volba)
         self._aplikuj_viditelnost_panelu()
+
+    def _uvolni_pevnou_sirku(self, widget: QWidget) -> None:
+        widget.setMinimumWidth(0)
+        widget.setMaximumWidth(_MAX_SIRKA)
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
@@ -436,27 +525,63 @@ class DashboardPage(QWidget):
 
     def _run_top_sync(self) -> None:
         self._top_sync_pending = False
-        self._sync_top_row()
-        pair = self._summary_pair_width()
-        if pair > 80 and abs(self.header.width() - pair) > 3 and self._top_sync_passes < 4:
-            self._top_sync_passes += 1
-            self._schedule_top_sync()
-            return
+        predchozi = None
+        for _ in range(4):
+            self._sync_top_row()
+            content = self.scroll_area.widget()
+            if content is not None and content.layout() is not None:
+                content.layout().activate()
+            aktualni = self._sirky_horni_rady()
+            viewport = self.scroll_area.viewport()
+            obsah_ok = (
+                viewport is None
+                or content is None
+                or content.width() <= viewport.width() + 2
+            )
+            if aktualni == predchozi and obsah_ok:
+                break
+            predchozi = aktualni
         self._top_sync_passes = 0
 
+    def _sirky_horni_rady(self) -> tuple[int, int, int, int]:
+        return (
+            self.header.width(),
+            0 if self.novinky.isHidden() else self.novinky.width(),
+            0 if self.days_without_accident.isHidden() else self.days_without_accident.width(),
+            0 if self.quick_actions.isHidden() else self.quick_actions.width(),
+        )
+
     def _top_row_area(self) -> int:
+        """Šířka horní řady z okna. Dlaždice ani svislý posuvník ji nemění.
+
+        Posuvník se odečte vždy, i když zrovna není vidět. Jeho objevení
+        po zapnutí Souhrnu nebo Přezkoušení by jinak posunulo Novinky.
+        """
         content = self.scroll_area.widget()
         if content is None or content.layout() is None:
             return 0
+        width = self.scroll_area.width()
+        if width < 80:
+            width = content.width()
+        bar = self.scroll_area.verticalScrollBar()
+        if bar is not None:
+            width -= max(bar.sizeHint().width(), 0)
         margins = content.layout().contentsMargins()
-        return content.width() - margins.left() - margins.right() - 14 * 3
-
-    def _summary_pair_width(self) -> int:
-        """Šířka dlaždic Po termínu a Dnes včetně mezery mezi nimi."""
-        if self.summary.width() <= 0 or self.summary.overdue.width() <= 0:
-            return 0
-        gap = self.summary.layout().spacing()
-        return self.summary.overdue.width() + gap + self.summary.today.width()
+        visible = [
+            widget
+            for widget in (
+                self.header,
+                self.novinky,
+                self.days_without_accident,
+                self.quick_actions,
+            )
+            if not widget.isHidden()
+        ]
+        spacing = self._top_layout.spacing()
+        if spacing < 0:
+            spacing = 14
+        gaps = spacing * max(0, len(visible) - 1)
+        return max(0, width - margins.left() - margins.right() - gaps)
 
     def _width_for_height(self, label: QLabel, max_height: int, cap: int = 420) -> int:
         if max_height <= 0 or not label.text():
@@ -581,24 +706,8 @@ class DashboardPage(QWidget):
         layout.activate()
 
     def _fit_header(self, width: int) -> None:
-        """Nechá celý nadpis i pozdrav ve šířce srovnané s dlaždicemi."""
-        candidates = (
-            (60, 28, 18, 20, 18, 16),
-            (60, 28, 14, 16, 12, 12),
-            (60, 28, 12, 12, 10, 10),
-            (60, 24, 12, 12, 10, 8),
-            (60, 22, 12, 12, 10, 8),
-            (60, 20, 12, 12, 10, 8),
-            (60, 18, 10, 10, 8, 6),
-            (48, 18, 10, 10, 8, 6),
-            (40, 16, 8, 8, 6, 6),
-            (40, 14, 8, 8, 6, 4),
-        )
-        if self._header_icon is None:
-            candidates = tuple(
-                (0, title_px, left, right, 0, top)
-                for _, title_px, left, right, _gap, top in candidates
-            )
+        """Zmenší logo a nadpis, jen když se původní velikost do šířky nevejde."""
+        candidates = self._header_fit_candidates()
         subtitle = self._header_subtitle
         for icon_size, title_px, left, right, gap, top in candidates:
             for compact in (False, True):
@@ -711,7 +820,7 @@ class DashboardPage(QWidget):
         return button.width() + 1 >= button.sizeHint().width()
 
     def _sync_top_row(self) -> None:
-        """Pracovní plocha ≈ Po termínu + Dnes, uvolněná šířka patří novinkám."""
+        """Horní řada má vlastní šířky. Dlaždice Souhrnu do nich nezasahují."""
         if self._top_syncing:
             return
         self._top_syncing = True
@@ -721,49 +830,124 @@ class DashboardPage(QWidget):
             self._top_syncing = False
 
     def _sync_top_row_now(self) -> None:
+        for widget in (
+            self.novinky,
+            self.days_without_accident,
+            self.quick_actions,
+        ):
+            if widget.isHidden():
+                self._uvolni_pevnou_sirku(widget)
         area = self._top_row_area()
-        pair = self._summary_pair_width()
-        if area < 240 or pair < 80 or not self._quick_buttons:
+        if area < 200 or not self._quick_buttons:
             return
-        if self._quick_rows == 1 or self._quick_one_row_width <= 0:
-            if self._quick_rows != 1:
-                self._set_quick_rows(1)
-            self._quick_one_row_width = self._quick_row_width(self._quick_buttons, 16)
-        one_row = self._quick_one_row_width
-        days_floor = self._days_floor_width()
-        news_floor = self._news_floor_width()
-        wrap = area - pair - one_row < days_floor + news_floor
-        self._set_quick_rows(2 if wrap else 1)
-        if wrap:
-            columns = [0, 0, 0]
-            for index, button in enumerate(self._quick_buttons):
-                columns[index % 3] = max(columns[index % 3], button.sizeHint().width())
-            spacing = self._quick_layout.horizontalSpacing()
-            if spacing < 0:
-                spacing = 10
-            margins = self._quick_layout.contentsMargins()
-            quick_width = (
-                sum(columns)
-                + spacing * 2
-                + margins.left()
-                + margins.right()
-            )
-            self.quick_actions.updateGeometry()
-            quick_width = max(quick_width, self.quick_actions.sizeHint().width())
+        self._rozloz_horniradu(area)
+
+    def _rozloz_horniradu(self, area: int) -> None:
+        """Hlavička drží původní logo a nadpis. Novinky berou zbytek šířky."""
+        novinky = not self.novinky.isHidden()
+        dny = not self.days_without_accident.isHidden()
+        akce = not self.quick_actions.isHidden()
+        self._uvolni_pevnou_sirku(self.novinky)
+
+        hlavicka = self._sirka_puvodni_hlavicky()
+        dny_sirka = self._sirka_dnu(area) if dny else 0
+        novinky_min = self._news_floor_width() if novinky else 0
+        if akce:
+            jedna = self._quick_min_width(1)
+            if hlavicka + dny_sirka + jedna + novinky_min <= area:
+                akce_sirka = jedna
+            else:
+                akce_sirka = self._quick_min_width(2)
         else:
-            quick_width = one_row
-        remain = max(0, area - pair - quick_width)
-        days_width = max(days_floor, int(area * 0.16))
-        if remain - days_width < news_floor:
-            days_width = max(80, remain - news_floor)
-        days_width = min(max(days_width, 80), max(80, remain - 80))
-        self.header.setFixedWidth(pair)
-        self._fit_header(pair)
-        self.days_without_accident.setFixedWidth(days_width)
-        self.quick_actions.setFixedWidth(max(quick_width, 80))
-        content = self.scroll_area.widget()
-        if content is not None and content.layout() is not None:
-            content.layout().activate()
+            akce_sirka = 0
+
+        if dny and hlavicka + dny_sirka + akce_sirka + novinky_min > area:
+            dny_sirka = max(96, area - hlavicka - akce_sirka - novinky_min)
+        if novinky and hlavicka + dny_sirka + akce_sirka + novinky_min > area:
+            novinky_min = min(
+                novinky_min,
+                max(80, area - 160 - dny_sirka - akce_sirka),
+            )
+        zbyva_na_hlavicku = area - dny_sirka - akce_sirka - novinky_min
+        if zbyva_na_hlavicku < hlavicka:
+            hlavicka = max(160, zbyva_na_hlavicku)
+            self.header.setFixedWidth(hlavicka)
+            self._fit_header(hlavicka)
+        else:
+            self.header.setFixedWidth(hlavicka)
+            self._aplikuj_puvodni_hlavicku(hlavicka)
+        if dny:
+            self.days_without_accident.setFixedWidth(max(dny_sirka, 1))
+        if akce:
+            self.quick_actions.setFixedWidth(max(akce_sirka, 1))
+        if novinky:
+            zbytek = area - self.header.width() - dny_sirka - akce_sirka
+            self.novinky.setFixedWidth(max(zbytek, 1))
+
+    def _sirka_dnu(self, area: int) -> int:
+        """Přiměřená šířka textu. S širším oknem karta mírně roste."""
+        podlaha = max(96, min(self._days_floor_width(), 220))
+        return min(max(podlaha, int(area * 0.16)), 280)
+
+    def _sirka_puvodni_hlavicky(self) -> int:
+        """První varianta: logo 60 a nadpis 28 px. Menší písmo jen když se nevejde."""
+        icon, title_px, left, right, gap, top = self._header_fit_candidates()[0]
+        self._set_settings_button_compact(False)
+        low, high = 180, 720
+        best = high
+        while low <= high:
+            mid = (low + high) // 2
+            if self._header_candidate_fits(mid, icon, title_px, left, right, gap, top):
+                best = mid
+                high = mid - 1
+            else:
+                low = mid + 1
+        # Rám karty a zaokrouhlení, ať se nadpis vejde do skutečné šířky popisku.
+        return best + max(self.header.frameWidth() * 2, 0) + 12
+
+    def _aplikuj_puvodni_hlavicku(self, width: int) -> None:
+        icon, title_px, left, right, gap, top = self._header_fit_candidates()[0]
+        self._set_settings_button_compact(False)
+        if self._header_subtitle is not None:
+            self._header_subtitle.setMinimumHeight(0)
+        self._apply_header_metrics(icon, title_px, left, right, gap, top)
+        self._reserve_subtitle_height(width, icon, left, right, gap)
+
+    def _quick_min_width(self, rows: int) -> int:
+        self._set_quick_rows(rows)
+        if rows == 1:
+            return max(80, self._quick_row_width(self._quick_buttons, 16))
+        columns = [0, 0, 0]
+        for index, button in enumerate(self._quick_buttons):
+            columns[index % 3] = max(columns[index % 3], button.sizeHint().width())
+        spacing = self._quick_layout.horizontalSpacing()
+        if spacing < 0:
+            spacing = 10
+        margins = self._quick_layout.contentsMargins()
+        return max(
+            80,
+            sum(columns) + spacing * (len(columns) - 1) + margins.left() + margins.right(),
+        )
+
+    def _header_fit_candidates(self):
+        candidates = (
+            (60, 28, 18, 20, 18, 16),
+            (60, 28, 14, 16, 12, 12),
+            (60, 28, 12, 12, 10, 10),
+            (60, 24, 12, 12, 10, 8),
+            (60, 22, 12, 12, 10, 8),
+            (60, 20, 12, 12, 10, 8),
+            (60, 18, 10, 10, 8, 6),
+            (48, 18, 10, 10, 8, 6),
+            (40, 16, 8, 8, 6, 6),
+            (40, 14, 8, 8, 6, 4),
+        )
+        if self._header_icon is None:
+            return tuple(
+                (0, title_px, left, right, 0, top)
+                for _, title_px, left, right, _gap, top in candidates
+            )
+        return candidates
 
     def _create_quick_actions(self) -> QFrame:
         panel = QFrame()

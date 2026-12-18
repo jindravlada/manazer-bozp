@@ -176,7 +176,11 @@ with patch.object(Path, "home", return_value=tmp):
 
     content = page.scroll_area.widget()
     row = content.layout().itemAt(0).layout()
-    widgets = [row.itemAt(index).widget() for index in range(row.count())]
+    widgets = []
+    for index in range(row.count()):
+        widget = row.itemAt(index).widget()
+        if widget is not None:
+            widgets.append(widget)
     assert widgets == [page.header, page.novinky, page.days_without_accident, page.quick_actions]
     from PySide6.QtWidgets import QLabel, QPushButton
     titles = [label.text() for label in page.header.findChildren(QLabel)]
@@ -223,10 +227,16 @@ with patch.object(Path, "home", return_value=tmp):
         edges = [frame_edge(widget) for widget in widgets]
         assert edges == ["#d6dce5"] * 4, (width, edges)
         assert page.novinky.layout().contentsMargins().left() > 0
-        gap = page.summary.layout().spacing()
-        pair = page.summary.overdue.width() + gap + page.summary.today.width()
-        assert abs(page.header.width() - pair) <= 8, (width, page.header.width(), pair)
-        assert text_fits(page.header.findChild(QLabel, "PageTitle"))
+        assert page._applied_icon_size == 60, (width, page._applied_icon_size)
+        assert "font-size: 28px" in page._header_title.styleSheet(), page._header_title.styleSheet()
+        title = page.header.findChild(QLabel, "PageTitle")
+        assert text_fits(title), (
+            width,
+            title.width(),
+            title.font().pixelSize(),
+            QFontMetrics(title.font()).horizontalAdvance(title.text()),
+            page.header.width(),
+        )
         info = next(label for label in page.header.findChildren(QLabel) if label.objectName() == "InfoText")
         assert text_fits(info), (width, info.width(), info.height(), info.text())
         assert page.novinky.title_label.font().pixelSize() >= 16

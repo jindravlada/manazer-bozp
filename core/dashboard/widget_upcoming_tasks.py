@@ -37,11 +37,15 @@ from core.dashboard.attention_item import (
     ITEM_TYPE_TASK,
     ITEM_TYPE_YEARLY_PLAN_MONTH,
     AttentionItem,
+    attention_item_identity,
     attention_item_is_overdue,
     due_then_priority_sort_int,
     priority_sort_rank,
 )
 from core.dashboard.attention_service import get_attention_items
+from core.dashboard.widget_accident_duties import (
+    polozky_bez_nevyizenych_povinnosti_urazu,
+)
 from core.dashboard.widget_base import DashboardPanel
 from core.widgets.typed_table_sort import (
     create_typed_item,
@@ -104,6 +108,8 @@ class UpcomingTasksWidget(DashboardPanel):
         self.open_task_callback = open_task_callback
         self.open_attention_callback = open_attention_callback
         self.open_agenda_callback = open_agenda_callback
+        self._vynechat_povinnosti_urazu = False
+        self._identity_k_vynechani: set[tuple] = set()
 
         self.empty_label = QLabel(_EMPTY_TEXT)
         self.empty_label.setWordWrap(True)
@@ -163,6 +169,26 @@ class UpcomingTasksWidget(DashboardPanel):
 
         self.refresh()
 
+    def nastav_vynechani_povinnosti_urazu(
+        self,
+        vynechat: bool,
+        *,
+        identity: set | frozenset | None = None,
+        vynutit: bool = False,
+    ) -> None:
+        """Při viditelném panelu povinností ty položky v tomto přehledu nejsou."""
+        vynechat = bool(vynechat)
+        nove = set(identity or ())
+        if (
+            not vynutit
+            and self._vynechat_povinnosti_urazu == vynechat
+            and self._identity_k_vynechani == nove
+        ):
+            return
+        self._vynechat_povinnosti_urazu = vynechat
+        self._identity_k_vynechani = nove
+        self.refresh()
+
     def _is_overdue(self, attention: AttentionItem, now: datetime) -> bool:
         return attention_item_is_overdue(attention, today=now.date())
 
@@ -206,6 +232,14 @@ class UpcomingTasksWidget(DashboardPanel):
 
     def refresh(self) -> None:
         items = get_attention_items()
+        if self._vynechat_povinnosti_urazu:
+            items = polozky_bez_nevyizenych_povinnosti_urazu(items)
+            if self._identity_k_vynechani:
+                items = [
+                    item
+                    for item in items
+                    if attention_item_identity(item) not in self._identity_k_vynechani
+                ]
         self.table.setRowCount(0)
 
         if not items:

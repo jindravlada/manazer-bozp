@@ -33,6 +33,7 @@ from core.dashboard.widget_accident_duties import (
     TEXT_PRAZDNY,
     AccidentDutiesWidget,
     barva_terminu_povinnosti,
+    polozky_bez_nevyizenych_povinnosti_urazu,
     polozky_nevyizenych_povinnosti_urazu,
     text_terminu_povinnosti,
 )
@@ -115,11 +116,16 @@ class FiltrPovinnostiUrazuTests(unittest.TestCase):
             13: _ukol(13, rucni.title, 7),
             14: _ukol(14, cizi_nazev.title, 7, source="manual"),
         }
+        polozky = [nemocenske, schuzka, hlaseni, druh, rucni, cizi_nazev]
         vybrane = polozky_nevyizenych_povinnosti_urazu(
-            [nemocenske, schuzka, hlaseni, druh, rucni, cizi_nazev],
+            polozky,
             ukoly=ukoly,
         )
         self.assertEqual(vybrane, [nemocenske, hlaseni, druh])
+        self.assertEqual(
+            polozky_bez_nevyizenych_povinnosti_urazu(polozky, ukoly=ukoly),
+            [schuzka, rucni, cizi_nazev],
+        )
 
     def test_bez_terminu_je_oranzove_a_neni_po_terminu(self) -> None:
         bez = _polozka()
@@ -301,6 +307,96 @@ class PanelPovinnostiUrazuDatabazeTests(unittest.TestCase):
         self._open_containing(panel, "nemocenské pojištění")
         self.assertEqual(len(opened), 1)
         self.assertEqual(opened[0].source_id, accident.id)
+
+    def test_prepinani_panelu_presune_polozky_a_agenda_zustane(self) -> None:
+        from core.dashboard.viditelnost_panelu import vychozi_viditelnost_panelu
+        from moduly.agenda.sluzby.agenda_service import get_agenda_items
+        from moduly.dashboard.ui.dashboard_page import DashboardPage
+
+        accident = self.accidents.create_accident(
+            jmeno_prijmeni="Jan Novák",
+            accident_date=date(2026, 1, 1),
+            druh_urazu=KIND,
+            dpn_od=date(2026, 1, 1),
+            dpn_do=date(2026, 1, 20),
+        )
+        self.migruj()
+        rucni = "Ruční kontrola zábradlí po úrazu"
+        self.tasks.create_task(
+            title=rucni,
+            due_date=date(2026, 6, 20),
+            source_module=ENTITY_ACCIDENT,
+            source_record_id=accident.id,
+            requires_verification=False,
+        )
+        page = DashboardPage()
+        page.resize(1280, 800)
+        page.show()
+        self.app.processEvents()
+        page.refresh()
+        self.app.processEvents()
+        page.refresh()
+        self.app.processEvents()
+        self.assertFalse(page.accident_duties.isHidden())
+        self.assertTrue(page.upcoming._vynechat_povinnosti_urazu)
+        povinnosti = self._identity_tabulky(page.accident_duties.table)
+        self.assertTrue(povinnosti)
+        self.assertFalse(
+            set(povinnosti) & set(self._identity_tabulky(page.upcoming.table))
+        )
+        self.assertFalse(
+            set(self._nazvy(page.accident_duties)) & set(self._nazvy(page.upcoming))
+        )
+        self.assertIn(rucni, self._nazvy(page.upcoming))
+        self.assertNotIn(rucni, self._nazvy(page.accident_duties))
+
+        def agenda():
+            return [
+                (item.item_type, item.source_id, item.title)
+                for item in get_agenda_items()
+            ]
+
+        agenda_pred = agenda()
+        self.assertIn(rucni, [title for _typ, _zdroj, title in agenda_pred])
+        pripominky = page.today.content.text()
+        volba = vychozi_viditelnost_panelu()
+        for _ in range(2):
+            volba["povinnosti_urazu"] = False
+            page._pouzit_viditelnost_panelu(volba)
+            self.assertTrue(page.accident_duties.isHidden())
+            self.assertTrue(
+                set(povinnosti) <= set(self._identity_tabulky(page.upcoming.table))
+            )
+            self.assertIn(rucni, self._nazvy(page.upcoming))
+            self.assertEqual(agenda(), agenda_pred)
+            self.assertEqual(page.today.content.text(), pripominky)
+
+            volba["povinnosti_urazu"] = True
+            page._pouzit_viditelnost_panelu(volba)
+            self.assertFalse(page.accident_duties.isHidden())
+            self.assertFalse(
+                set(povinnosti) & set(self._identity_tabulky(page.upcoming.table))
+            )
+            self.assertIn(rucni, self._nazvy(page.upcoming))
+            self.assertEqual(agenda(), agenda_pred)
+            self.assertEqual(page.today.content.text(), pripominky)
+        page.deleteLater()
+        self.app.processEvents()
+
+    def _identity_tabulky(self, table) -> list[tuple]:
+        from PySide6.QtCore import Qt
+
+        from core.dashboard.attention_item import AttentionItem, attention_item_identity
+
+        nalezene = []
+        for row in range(table.rowCount()):
+            cell = table.item(row, 0)
+            if cell is None:
+                continue
+            payload = cell.data(Qt.ItemDataRole.UserRole)
+            if isinstance(payload, AttentionItem):
+                nalezene.append(attention_item_identity(payload))
+        return nalezene
 
     def _nazvy(self, panel) -> list[str]:
         return [
