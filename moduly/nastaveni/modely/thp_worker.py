@@ -47,6 +47,9 @@ class ThpWorker(Base):
     # Den nástupu k zaměstnavateli. Nevyplněné datum zůstává prázdné
     # a samo se nepřenáší do už uložených pracovních úrazů.
     employment_start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Datum narození. Nevyplněné zůstává prázdné a do uloženého úrazu
+    # se dostane jen při výběru zaměstnance, ne pozdější úpravou evidence.
+    birth_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     workplace_id: Mapped[int | None] = mapped_column(
         Integer,
         ForeignKey("workplaces.id"),

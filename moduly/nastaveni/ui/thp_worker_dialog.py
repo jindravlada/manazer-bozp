@@ -74,6 +74,8 @@ class ThpWorkerDialog(QDialog):
         self.email = QLineEdit()
         self.performs_controls_checkbox = QCheckBox("Provádí kontroly")
         self.personal_number = QLineEdit()
+        self.birth_date = NullableDateEdit()
+        self.birth_date.setObjectName("BirthDate")
         self.employment_start_date = NullableDateEdit()
         self.employment_start_date.setObjectName("EmploymentStartDate")
         self.workplace = WorkplaceSelector(
@@ -106,6 +108,7 @@ class ThpWorkerDialog(QDialog):
         form.addRow("E-mail:", self.email)
         form.addRow("", self.performs_controls_checkbox)
         form.addRow("Osobní číslo:", self.personal_number)
+        form.addRow("Datum narození:", self.birth_date)
         form.addRow("Datum nástupu:", self.employment_start_date)
         form.addRow("Provoz (pracoviště):", self.workplace)
         form.addRow("Funkce / role:", self.roles)
@@ -131,6 +134,7 @@ class ThpWorkerDialog(QDialog):
             self.email.setText(worker.email or "")
             self.performs_controls_checkbox.setChecked(bool(worker.performs_controls))
             self.personal_number.setText(worker.personal_number or "")
+            self.birth_date.set_date_value(getattr(worker, "birth_date", None))
             self.employment_start_date.set_date_value(
                 getattr(worker, "employment_start_date", None)
             )
@@ -173,6 +177,7 @@ class ThpWorkerDialog(QDialog):
             "email": self.email.text().strip(),
             "performs_controls": self.performs_controls_checkbox.isChecked(),
             "personal_number": self.personal_number.text().strip(),
+            "birth_date": self.birth_date.get_date(),
             "employment_start_date": self.employment_start_date.get_date(),
             "workplace_id": self._workplace_id(),
             "responsibility_role_ids": self.roles.selected_role_ids(),

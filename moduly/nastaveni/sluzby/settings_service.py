@@ -199,10 +199,31 @@ class SettingsService:
             normalized["employment_start_date"] = self._optional_date(
                 normalized.get("employment_start_date")
             )
+        if "birth_date" in normalized:
+            normalized["birth_date"] = self._optional_birth_date(
+                normalized.get("birth_date")
+            )
         return normalized
 
     @staticmethod
     def _optional_date(value: object) -> date | None:
+        return SettingsService._parse_optional_date(
+            value,
+            invalid_message="Datum nástupu není platné.",
+        )
+
+    @staticmethod
+    def _optional_birth_date(value: object) -> date | None:
+        parsed = SettingsService._parse_optional_date(
+            value,
+            invalid_message="Datum narození není platné.",
+        )
+        if parsed is not None and parsed > date.today():
+            raise SettingsWorkerError("Datum narození nemůže být v budoucnosti.")
+        return parsed
+
+    @staticmethod
+    def _parse_optional_date(value: object, *, invalid_message: str) -> date | None:
         if value is None or value == "":
             return None
         if isinstance(value, datetime):
@@ -219,7 +240,7 @@ class SettingsService:
         except ValueError:
             parsed = _czech_date(text)
             if parsed is None:
-                raise SettingsWorkerError("Datum nástupu není platné.")
+                raise SettingsWorkerError(invalid_message)
             return parsed
 
     @staticmethod

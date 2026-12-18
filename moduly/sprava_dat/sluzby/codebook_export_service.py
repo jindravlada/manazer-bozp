@@ -294,8 +294,8 @@ class CodebookExportService:
     def employee_import_template(self) -> dict:
         """Prázdná importní šablona zaměstnanců.
 
-        Obsahuje všechna současná pole včetně volitelného data nástupu.
-        Starší soubor, kterému pole chybí, zůstává platným importem.
+        Obsahuje všechna současná pole včetně volitelného data nástupu
+        a data narození. Starší soubor, kterému pole chybí, zůstává platným importem.
         """
         record = {
             column.name: None if column.nullable else ""

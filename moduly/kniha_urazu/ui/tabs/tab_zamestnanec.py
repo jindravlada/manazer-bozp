@@ -130,6 +130,7 @@ class TabZamestnanec(QWidget):
         self.jmeno_prijmeni.setText((getattr(worker, "full_name", "") or "").strip())
         self.osobni_cislo.setText((getattr(worker, "personal_number", "") or "").strip())
         self.telefon_email.setText(_telefon_email_zamestnance(worker))
+        self.datum_narozeni.set_date_value(getattr(worker, "birth_date", None))
         self.den_vzniku_pravniho_vztahu.set_date_value(
             getattr(worker, "employment_start_date", None)
         )
