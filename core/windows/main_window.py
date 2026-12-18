@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 # Strop minimální velikosti okna – musí jít zúžit pod šířku 1600×900.
 _MAX_WINDOW_MIN_WIDTH = 1100
 _MAX_WINDOW_MIN_HEIGHT = 650
+_BEZ_FOKUSU_OBDOBI_PECE = object()
 
 from core.modules.module_manager import ModuleManager
 from core.navigation.source_navigator import source_navigator
@@ -795,10 +796,18 @@ class MainWindow(QMainWindow):
                 focus_obligation_key=metadata.get("obligation_key"),
             )
             return
-        if item_type in {
-            ITEM_TYPE_ACCIDENT_EXTRAORDINARY_EXAM,
-            ITEM_TYPE_ACCIDENT_SIGNED_RECORD,
-        } and entity_id is not None:
+        if item_type == ITEM_TYPE_ACCIDENT_EXTRAORDINARY_EXAM and entity_id is not None:
+            metadata = getattr(item, "open_metadata", None) or {}
+            extra = {}
+            if "focus_period_id" in metadata:
+                extra["focus_period_id"] = metadata.get("focus_period_id")
+            self._open_accident_by_id(
+                int(entity_id),
+                focus_tab=metadata.get("focus_tab"),
+                **extra,
+            )
+            return
+        if item_type == ITEM_TYPE_ACCIDENT_SIGNED_RECORD and entity_id is not None:
             metadata = getattr(item, "open_metadata", None) or {}
             self._open_accident_by_id(
                 int(entity_id),
@@ -923,7 +932,13 @@ class MainWindow(QMainWindow):
         if dashboard is not None and hasattr(dashboard, "refresh"):
             dashboard.refresh()
 
-    def _open_accident_by_id(self, accident_id: int, *, focus_tab: str | None = None) -> None:
+    def _open_accident_by_id(
+        self,
+        accident_id: int,
+        *,
+        focus_tab: str | None = None,
+        focus_period_id=_BEZ_FOKUSU_OBDOBI_PECE,
+    ) -> None:
         from moduly.kniha_urazu.sluzby.accident_service import accident_service
 
         accident = accident_service.get_by_id(accident_id)
@@ -937,7 +952,14 @@ class MainWindow(QMainWindow):
         self._show("kniha_urazu")
         page = self._page_widgets.get("kniha_urazu")
         if page is not None and hasattr(page, "open_accident"):
-            page.open_accident(accident_id, focus_tab=focus_tab)
+            if focus_period_id is _BEZ_FOKUSU_OBDOBI_PECE:
+                page.open_accident(accident_id, focus_tab=focus_tab)
+            else:
+                page.open_accident(
+                    accident_id,
+                    focus_tab=focus_tab,
+                    focus_period_id=focus_period_id,
+                )
 
         dashboard = self._page_widgets.get("dashboard")
         if dashboard is not None and hasattr(dashboard, "refresh"):

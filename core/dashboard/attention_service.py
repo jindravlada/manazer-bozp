@@ -1107,15 +1107,81 @@ def _accident_extraordinary_exam_title(accident) -> str:
     return f"Mimořádná pracovnělékařská prohlídka – pracovní úraz č. {number}"
 
 
-def _from_accident_extraordinary_exams(_today: date) -> list[AttentionItem]:
-    """Mimořádná prohlídka po úrazu – čte existující exam_deadline Knihy úrazů."""
+def _accident_extraordinary_exam_period_title(accident, povinnost) -> str:
+    zacatek = povinnost.zahajeni.strftime("%d.%m.%Y")
+    konec = povinnost.ukonceni.strftime("%d.%m.%Y")
+    return (
+        f"{_accident_extraordinary_exam_title(accident)}, "
+        f"DPN {zacatek}–{konec}"
+    )
+
+
+def _identita_prohlidky_obdobi(accident_id: int, period_id: int | None) -> str:
+    obdobi = "prvotni" if period_id is None else f"obdobi:{int(period_id)}"
+    return f"accident-extraordinary-exam:{int(accident_id)}:{obdobi}"
+
+
+def _exam_item_z_povinnosti(accident, povinnost) -> AttentionItem:
+    title = _accident_extraordinary_exam_period_title(accident, povinnost)
+    identity = _identita_prohlidky_obdobi(accident.id, povinnost.period_id)
+    return AttentionItem(
+        item_type=ITEM_TYPE_ACCIDENT_EXTRAORDINARY_EXAM,
+        source_type=ITEM_TYPE_ACCIDENT_EXTRAORDINARY_EXAM,
+        source_id=accident.id,
+        title=title,
+        date=povinnost.lhuta,
+        subtitle=SOURCE_LABEL_KNIHA_URAZU,
+        status="",
+        priority=PRIORITY_CRITICAL,
+        open_metadata={
+            "source_type": ITEM_TYPE_ACCIDENT_EXTRAORDINARY_EXAM,
+            "source_id": accident.id,
+            "focus_tab": "Po ukončení DPN",
+            "focus_period_id": povinnost.period_id,
+            "identity": identity,
+        },
+        sort_key=build_sort_key(
+            povinnost.lhuta,
+            item_type=ITEM_TYPE_ACCIDENT_EXTRAORDINARY_EXAM,
+            title=title,
+            source_id=accident.id,
+        ),
+        identity_key=identity,
+    )
+
+
+def _from_accident_extraordinary_exams(today: date) -> list[AttentionItem]:
+    """Mimořádná prohlídka po úrazu.
+
+    Úraz s uloženou evidencí po obdobích čte jen servisní výpočet.
+    JSON zůstává zdrojem jen tam, kde nová evidence není.
+    """
     from moduly.kniha_urazu.sluzby.accident_dpn_care import (
         extraordinary_exam_upcoming_deadline,
+    )
+    from moduly.kniha_urazu.sluzby.accident_dpn_care_periods import (
+        ma_ulozenou_evidenci_pece,
+        vypocitat_povinnosti_prohlidek,
     )
     from moduly.kniha_urazu.sluzby.accident_service import accident_service
 
     items: list[AttentionItem] = []
     for accident in accident_service.get_all():
+        if ma_ulozenou_evidenci_pece(int(accident.id)):
+            vysledek = vypocitat_povinnosti_prohlidek(
+                int(accident.id),
+                rozhodny_den=today,
+            )
+            if not vysledek.lze_vypocitat:
+                continue
+            for povinnost in vysledek.povinnosti:
+                if (
+                    povinnost.vyzadovana
+                    and povinnost.lhuta is not None
+                    and not povinnost.splnena
+                ):
+                    items.append(_exam_item_z_povinnosti(accident, povinnost))
+            continue
         saved = _load_accident_investigation_saved_data(accident.id)
         due_date = extraordinary_exam_upcoming_deadline(accident, saved)
         if due_date is None:

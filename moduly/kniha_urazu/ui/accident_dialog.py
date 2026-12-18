@@ -164,11 +164,23 @@ class _AccidentEditorController(EditorDialogController):
             button.setEnabled(True)
 
 
+BEZ_FOKUSU_OBDOBI_PECE = object()
+
+
 class AccidentDialog(QDialog):
-    def __init__(self, parent=None, accident=None, focus_tab=None, *, on_persist=None):
+    def __init__(
+        self,
+        parent=None,
+        accident=None,
+        focus_tab=None,
+        *,
+        on_persist=None,
+        focus_period_id=BEZ_FOKUSU_OBDOBI_PECE,
+    ):
         super().__init__(parent)
 
         self.accident = accident
+        self._focus_period_id = focus_period_id
         self._on_persist: Callable[[dict], object] | None = on_persist
         self._baseline: dict | None = None
         self._closing = False
@@ -250,6 +262,7 @@ class AccidentDialog(QDialog):
         self._refresh_logic()
         configure_form_tab_navigation(self)
         self._apply_focus_tab(focus_tab)
+        self._aplikuj_fokus_pece()
         self._capture_baseline()
 
     def showEvent(self, event) -> None:  # noqa: N802
@@ -259,6 +272,12 @@ class AccidentDialog(QDialog):
             self._baseline_after_show = True
             self._obnov_zalozku_opakovane_dpn()
             self._capture_baseline()
+        self._aplikuj_fokus_pece()
+
+    def _aplikuj_fokus_pece(self) -> None:
+        if self._focus_period_id is BEZ_FOKUSU_OBDOBI_PECE:
+            return
+        self.tab_po_ukonceni_dpn_widget.zobraz_obdobi(self._focus_period_id)
 
     @property
     def was_saved(self) -> bool:

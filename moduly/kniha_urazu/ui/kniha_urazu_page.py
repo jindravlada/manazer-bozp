@@ -11,7 +11,10 @@ from PySide6.QtWidgets import (
 from core.widgets.dialog_utils import exec_maximized
 from core.widgets.filter_bar import FilterBar
 from moduly.kniha_urazu.sluzby.accident_service import accident_service
-from moduly.kniha_urazu.ui.accident_dialog import AccidentDialog
+from moduly.kniha_urazu.ui.accident_dialog import (
+    BEZ_FOKUSU_OBDOBI_PECE,
+    AccidentDialog,
+)
 from moduly.kniha_urazu.ui.accident_summary_panel import AccidentSummaryPanel
 from moduly.kniha_urazu.ui.accident_table import AccidentTable
 from moduly.kniha_urazu.ui.setreni.setreni_dialog import SetreniDialog
@@ -188,7 +191,13 @@ class KnihaUrazuPage(QWidget):
                 continue
         return False
 
-    def open_accident(self, accident_id: int, focus_tab: str | None = None):
+    def open_accident(
+        self,
+        accident_id: int,
+        focus_tab: str | None = None,
+        *,
+        focus_period_id=BEZ_FOKUSU_OBDOBI_PECE,
+    ):
         self._select_accident(accident_id)
 
         accident = accident_service.get_by_id(accident_id)
@@ -206,6 +215,7 @@ class KnihaUrazuPage(QWidget):
                 accident=accident,
                 focus_tab=focus_tab,
                 on_persist=persist,
+                focus_period_id=focus_period_id,
             )
         )
 

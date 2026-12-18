@@ -634,6 +634,21 @@ class StavRezuPece:
     historicka_prohlidka_rezu: date | None
 
 
+def ma_ulozenou_evidenci_pece(accident_id: int) -> bool:
+    """True, pokud úraz má společné údaje nebo návrat v nové evidenci."""
+    from core.database.session import transaction
+
+    with transaction() as session:
+        if session.get(AccidentDpnCareShared, accident_id) is not None:
+            return True
+        row = session.scalars(
+            select(AccidentDpnCareReturn.id)
+            .where(AccidentDpnCareReturn.accident_id == accident_id)
+            .limit(1)
+        ).first()
+        return row is not None
+
+
 def nacist_evidenci_pece(accident_id: int) -> EvidencePece:
     """Vrátí uloženou péči. Do databáze nezapisuje."""
     from core.database.session import transaction

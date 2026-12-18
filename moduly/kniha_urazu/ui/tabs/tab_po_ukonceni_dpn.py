@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QRadioButton,
+    QScrollArea,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -160,6 +161,7 @@ class TabPoUkonceniDpn(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.zvyrazneny_blok = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
@@ -804,6 +806,34 @@ class TabPoUkonceniDpn(QWidget):
         )
         self._sestav_dalsi_bloky()
         self.set_from_dpn_range(dpn_od, dpn_do)
+
+    def zobraz_obdobi(self, period_id: int | None) -> bool:
+        """Rozbalí období a posune na něj záložku. Neznámé období nemění."""
+        blok = self._blok_obdobi(period_id)
+        self.zvyrazneny_blok = blok
+        if blok is None:
+            return False
+        blok.nastav_rozbaleni(True)
+        scroll = self._scroll_oblast()
+        if scroll is not None:
+            scroll.ensureWidgetVisible(blok, 0, 48)
+        return True
+
+    def _blok_obdobi(self, period_id: int | None):
+        if period_id is None:
+            return self.blok_prvotni
+        for blok in self._dalsi_bloky:
+            if blok.period_id == period_id:
+                return blok
+        return None
+
+    def _scroll_oblast(self) -> QScrollArea | None:
+        parent = self.parent()
+        while parent is not None:
+            if isinstance(parent, QScrollArea):
+                return parent
+            parent = parent.parent()
+        return None
 
     def export_pece(self) -> dict:
         navraty = [self._export_prvotni()]
