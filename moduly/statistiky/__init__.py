@@ -1,6 +1,8 @@
 """Statistiky a přehledy.
 
 Výpočetní jádro je v ``moduly.statistiky.jadro`` a nemá vazbu na Qt,
-SQLAlchemy ani na Knihu úrazů. Evidence nemocí souvisejících s prací
-sídlí ve vlastních tabulkách a na Knihu úrazů nenavazuje.
+SQLAlchemy ani na Knihu úrazů. Trvalá evidence ukládá měsíční vstupy,
+metodické profily a nastavení výpočtu. Vypočtené ukazatele ani pracovní
+úrazy se jako zdrojová data neukládají. Evidence nemocí souvisejících
+s prací sídlí ve vlastních tabulkách a na Knihu úrazů nenavazuje.
 """

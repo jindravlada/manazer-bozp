@@ -60,6 +60,12 @@ _HISTORICAL_USER_TABLES = (
     "test_employees",
     "nemoci_souvisejici_s_praci",
     "nemoc_dpn_obdobi",
+    # Vestavěný profil je katalog v každé databázi, proto statisticke_profily nejsou v seznamu.
+    "statisticke_mesicni_vstupy",
+    "statisticke_rocni_cile",
+    "statisticke_vekove_kategorie",
+    "statisticke_kategorie_delky_zamestnani",
+    "statisticke_nastaveni",
 )
 
 _CREATE_FAILED = (

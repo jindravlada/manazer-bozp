@@ -305,6 +305,14 @@ def initialize_database() -> None:
         NemocDpnObdobi,
         NemocSouvisejiciSPraci,
     )
+    from moduly.statistiky.modely.statisticke_zazemi import (  # noqa: F401
+        UlozenaHraniceEvidence,
+        UlozenaKategorieDelkyZamestnani,
+        UlozenaVekovaKategorie,
+        UlozenyMesicniVstup,
+        UlozenyRocniCil,
+        UlozenyStatistickyProfil,
+    )
 
     create_database()
     _ensure_thp_worker_title_columns()
@@ -320,6 +328,7 @@ def initialize_database() -> None:
     _ensure_task_columns()
     _ensure_accident_columns()
     _ensure_nemoci_souvisejici_s_praci()
+    _ensure_statisticke_zazemi()
     _ensure_investigation_columns()
     _ensure_control_columns()
     _ensure_person_columns()
@@ -1361,6 +1370,506 @@ def _ensure_nemoci_guards(allowed_states: tuple[str, ...]) -> None:
                 )
             )
         connection.commit()
+
+
+def _ensure_statisticke_zazemi() -> None:
+    """Doplní evidenci statistik a vestavěný profil. Uživatelské údaje nemění."""
+    from moduly.statistiky.jadro.dny_dpn import (
+        ROZSAH_POUZE_PROBIHAJICI_DPN,
+        ROZSAH_POUZE_UKONCENE_DPN,
+        ROZSAH_VSECHNY_DPN,
+    )
+    from moduly.statistiky.jadro.hospitalizace import (
+        METODA_DNU_HOSPITALIZACE_A,
+        METODA_DNU_HOSPITALIZACE_B,
+    )
+    from moduly.statistiky.jadro.profil import METODA_DNU_DPN_A, METODA_DNU_DPN_B
+    from moduly.statistiky.modely.statisticke_zazemi import (
+        UlozenaHraniceEvidence,
+        UlozenaKategorieDelkyZamestnani,
+        UlozenaVekovaKategorie,
+        UlozenyMesicniVstup,
+        UlozenyRocniCil,
+        UlozenyStatistickyProfil,
+    )
+
+    models = (
+        UlozenyMesicniVstup,
+        UlozenyStatistickyProfil,
+        UlozenyRocniCil,
+        UlozenaVekovaKategorie,
+        UlozenaKategorieDelkyZamestnani,
+        UlozenaHraniceEvidence,
+    )
+    if not any(_table_exists(model.__tablename__) for model in models):
+        return
+    for model in models:
+        if _table_exists(model.__tablename__):
+            _ensure_mapped_columns(model)
+    statements: list[str] = []
+    if _table_exists(UlozenyMesicniVstup.__tablename__):
+        table = UlozenyMesicniVstup.__tablename__
+        statements.extend(
+            (
+                _episode_guard_trigger(
+                    f"{table}_udaj_insert",
+                    "INSERT",
+                    table,
+                    "NEW.prumerny_pocet_zamestnancu IS NULL AND NEW.odpracovane_hodiny IS NULL",
+                    "Měsíční vstup musí obsahovat aspoň jeden údaj.",
+                ),
+                _episode_guard_trigger(
+                    f"{table}_udaj_update",
+                    "UPDATE",
+                    table,
+                    "NEW.prumerny_pocet_zamestnancu IS NULL AND NEW.odpracovane_hodiny IS NULL",
+                    "Měsíční vstup musí obsahovat aspoň jeden údaj.",
+                ),
+                _episode_guard_trigger(
+                    f"{table}_hodiny_insert",
+                    "INSERT",
+                    table,
+                    "NEW.odpracovane_hodiny IS NOT NULL AND NEW.odpracovane_hodiny < 0",
+                    "Počet odpracovaných hodin nesmí být záporný.",
+                ),
+                _episode_guard_trigger(
+                    f"{table}_hodiny_update",
+                    "UPDATE",
+                    table,
+                    "NEW.odpracovane_hodiny IS NOT NULL AND NEW.odpracovane_hodiny < 0",
+                    "Počet odpracovaných hodin nesmí být záporný.",
+                ),
+                _episode_guard_trigger(
+                    f"{table}_mesic_insert",
+                    "INSERT",
+                    table,
+                    "NEW.mesic < 1 OR NEW.mesic > 12",
+                    "Měsíc musí být v rozsahu 1 až 12.",
+                ),
+                _episode_guard_trigger(
+                    f"{table}_mesic_update",
+                    "UPDATE",
+                    table,
+                    "NEW.mesic < 1 OR NEW.mesic > 12",
+                    "Měsíc musí být v rozsahu 1 až 12.",
+                ),
+                _episode_guard_trigger(
+                    f"{table}_rok_insert",
+                    "INSERT",
+                    table,
+                    "NEW.rok < 1 OR NEW.rok > 9999",
+                    "Rok musí být v rozsahu 1 až 9999.",
+                ),
+                _episode_guard_trigger(
+                    f"{table}_rok_update",
+                    "UPDATE",
+                    table,
+                    "NEW.rok < 1 OR NEW.rok > 9999",
+                    "Rok musí být v rozsahu 1 až 9999.",
+                ),
+            )
+        )
+    if _table_exists(UlozenyStatistickyProfil.__tablename__):
+        table = UlozenyStatistickyProfil.__tablename__
+        statements.extend(
+            (
+                _episode_guard_trigger(
+                    f"{table}_nemenny_update",
+                    "UPDATE",
+                    table,
+                    "OLD.nemenny = 1",
+                    "Vestavěný profil Standardní statistika nelze měnit.",
+                ),
+                _episode_guard_trigger(
+                    f"{table}_nemenny_delete",
+                    "DELETE",
+                    table,
+                    "OLD.nemenny = 1",
+                    "Vestavěný profil Standardní statistika nelze měnit.",
+                ),
+                _episode_guard_trigger(
+                    f"{table}_delka_insert",
+                    "INSERT",
+                    table,
+                    "(NEW.maximalni_delka_neomezena = 1 AND NEW.maximalni_delka_dpn IS NOT NULL) "
+                    "OR (NEW.maximalni_delka_neomezena = 0 AND "
+                    "(NEW.maximalni_delka_dpn IS NULL OR NEW.maximalni_delka_dpn < 1))",
+                    "Maximální délka DPN je buď kladné číslo, nebo neomezená.",
+                ),
+                _episode_guard_trigger(
+                    f"{table}_delka_update",
+                    "UPDATE",
+                    table,
+                    "(NEW.maximalni_delka_neomezena = 1 AND NEW.maximalni_delka_dpn IS NOT NULL) "
+                    "OR (NEW.maximalni_delka_neomezena = 0 AND "
+                    "(NEW.maximalni_delka_dpn IS NULL OR NEW.maximalni_delka_dpn < 1))",
+                    "Maximální délka DPN je buď kladné číslo, nebo neomezená.",
+                ),
+                _episode_guard_trigger(
+                    f"{table}_metoda_dpn_insert",
+                    "INSERT",
+                    table,
+                    f"NEW.metoda_dnu_dpn NOT IN ('{METODA_DNU_DPN_A}', '{METODA_DNU_DPN_B}')",
+                    "Metoda výpočtu dnů DPN má neznámou hodnotu.",
+                ),
+                _episode_guard_trigger(
+                    f"{table}_metoda_dpn_update",
+                    "UPDATE",
+                    table,
+                    f"NEW.metoda_dnu_dpn NOT IN ('{METODA_DNU_DPN_A}', '{METODA_DNU_DPN_B}')",
+                    "Metoda výpočtu dnů DPN má neznámou hodnotu.",
+                ),
+                _episode_guard_trigger(
+                    f"{table}_metoda_hospitalizace_insert",
+                    "INSERT",
+                    table,
+                    "NEW.metoda_dnu_hospitalizace NOT IN "
+                    f"('{METODA_DNU_HOSPITALIZACE_A}', '{METODA_DNU_HOSPITALIZACE_B}')",
+                    "Metoda výpočtu dnů hospitalizace má neznámou hodnotu.",
+                ),
+                _episode_guard_trigger(
+                    f"{table}_metoda_hospitalizace_update",
+                    "UPDATE",
+                    table,
+                    "NEW.metoda_dnu_hospitalizace NOT IN "
+                    f"('{METODA_DNU_HOSPITALIZACE_A}', '{METODA_DNU_HOSPITALIZACE_B}')",
+                    "Metoda výpočtu dnů hospitalizace má neznámou hodnotu.",
+                ),
+                _episode_guard_trigger(
+                    f"{table}_rozsah_insert",
+                    "INSERT",
+                    table,
+                    "NEW.rozsah_dpn NOT IN "
+                    f"('{ROZSAH_VSECHNY_DPN}', '{ROZSAH_POUZE_UKONCENE_DPN}', "
+                    f"'{ROZSAH_POUZE_PROBIHAJICI_DPN}')",
+                    "Rozsah započítávaných DPN má neznámou hodnotu.",
+                ),
+                _episode_guard_trigger(
+                    f"{table}_rozsah_update",
+                    "UPDATE",
+                    table,
+                    "NEW.rozsah_dpn NOT IN "
+                    f"('{ROZSAH_VSECHNY_DPN}', '{ROZSAH_POUZE_UKONCENE_DPN}', "
+                    f"'{ROZSAH_POUZE_PROBIHAJICI_DPN}')",
+                    "Rozsah započítávaných DPN má neznámou hodnotu.",
+                ),
+            )
+        )
+    if _table_exists(UlozenyRocniCil.__tablename__):
+        table = UlozenyRocniCil.__tablename__
+        prazdny_cil = (
+            "NEW.cetnost_vsech IS NULL AND NEW.cetnost_s_dpn IS NULL AND "
+            "NEW.cetnost_dpn_delsi_nez_3 IS NULL AND NEW.ltifr IS NULL AND NEW.ltisr IS NULL AND "
+            "NEW.pocet_celkem IS NULL AND NEW.pocet_bez_dpn IS NULL AND NEW.pocet_s_dpn IS NULL AND "
+            "NEW.pocet_dpn_delsi_nez_3 IS NULL AND NEW.pocet_zavaznych IS NULL AND "
+            "NEW.pocet_smrtelnych IS NULL AND NEW.prumerna_delka_ukoncene_dpn IS NULL"
+        )
+        statements.extend(
+            (
+                _episode_guard_trigger(
+                    f"{table}_udaj_insert",
+                    "INSERT",
+                    table,
+                    prazdny_cil,
+                    "Roční cíl musí obsahovat aspoň jednu hodnotu.",
+                ),
+                _episode_guard_trigger(
+                    f"{table}_udaj_update",
+                    "UPDATE",
+                    table,
+                    prazdny_cil,
+                    "Roční cíl musí obsahovat aspoň jednu hodnotu.",
+                ),
+                _episode_guard_trigger(
+                    f"{table}_rok_insert",
+                    "INSERT",
+                    table,
+                    "NEW.rok < 1 OR NEW.rok > 9999",
+                    "Rok musí být v rozsahu 1 až 9999.",
+                ),
+                _episode_guard_trigger(
+                    f"{table}_rok_update",
+                    "UPDATE",
+                    table,
+                    "NEW.rok < 1 OR NEW.rok > 9999",
+                    "Rok musí být v rozsahu 1 až 9999.",
+                ),
+            )
+        )
+    for model, mesice in (
+        (UlozenaVekovaKategorie, False),
+        (UlozenaKategorieDelkyZamestnani, True),
+    ):
+        if not _table_exists(model.__tablename__):
+            continue
+        statements.extend(_statisticke_kategorie_triggers(model.__tablename__, mesice=mesice))
+    if _table_exists(UlozenaHraniceEvidence.__tablename__):
+        table = UlozenaHraniceEvidence.__tablename__
+        statements.extend(
+            (
+                _episode_guard_trigger(
+                    f"{table}_id_insert",
+                    "INSERT",
+                    table,
+                    "NEW.id != 1",
+                    "Nastavení statistik má jediný záznam.",
+                ),
+                _episode_guard_trigger(
+                    f"{table}_id_update",
+                    "UPDATE",
+                    table,
+                    "NEW.id != 1",
+                    "Nastavení statistik má jediný záznam.",
+                ),
+            )
+        )
+    with _db_engine().connect() as connection:
+        if _table_exists(UlozenyRocniCil.__tablename__):
+            _sjednotit_rocni_cile(connection)
+        for name in (
+            "statisticke_rocni_cile_udaj_insert",
+            "statisticke_rocni_cile_udaj_update",
+            "statisticke_kategorie_delky_zamestnani_prekryv_insert",
+            "statisticke_kategorie_delky_zamestnani_prekryv_update",
+            "statisticke_kategorie_delky_zamestnani_rozsah_insert",
+            "statisticke_kategorie_delky_zamestnani_rozsah_update",
+        ):
+            connection.execute(text(f"DROP TRIGGER IF EXISTS {name}"))
+        for statement in statements:
+            connection.execute(text(statement))
+        if _table_exists(UlozenyStatistickyProfil.__tablename__):
+            _doplnit_standardni_profil(connection)
+        connection.commit()
+
+
+def _statisticke_kategorie_triggers(table: str, *, mesice: bool) -> tuple[str, ...]:
+    if mesice:
+        srovnani = ">="
+        rozsah = (
+            "NEW.horni_hranice IS NOT NULL AND NEW.dolni_hranice IS NOT NULL "
+            "AND NEW.horni_hranice <= NEW.dolni_hranice"
+        )
+        zprava_rozsahu = "Horní hranice v měsících musí být vyšší než dolní."
+    else:
+        srovnani = ">"
+        rozsah = (
+            "NEW.horni_hranice IS NOT NULL AND NEW.dolni_hranice IS NOT NULL "
+            "AND NEW.horni_hranice < NEW.dolni_hranice"
+        )
+        zprava_rozsahu = "Dolní hranice kategorie nesmí být vyšší než horní."
+    prekryv = (
+        "EXISTS ("
+        f"SELECT 1 FROM {table} AS jina "
+        "WHERE jina.id != IFNULL(NEW.id, -1) AND NOT ("
+        f"(NEW.horni_hranice IS NOT NULL AND jina.dolni_hranice {srovnani} NEW.horni_hranice) "
+        f"OR (jina.horni_hranice IS NOT NULL AND NEW.dolni_hranice {srovnani} jina.horni_hranice)"
+        "))"
+    )
+    zaporna = (
+        "NEW.dolni_hranice < 0 OR "
+        "(NEW.horni_hranice IS NOT NULL AND NEW.horni_hranice < 0)"
+    )
+    prazdna = "NEW.dolni_hranice IS NULL OR NEW.nazev IS NULL OR trim(NEW.nazev) = ''"
+    return (
+        _episode_guard_trigger(
+            f"{table}_prekryv_insert",
+            "INSERT",
+            table,
+            prekryv,
+            "Kategorie se nesmí překrývat.",
+        ),
+        _episode_guard_trigger(
+            f"{table}_prekryv_update",
+            "UPDATE",
+            table,
+            prekryv,
+            "Kategorie se nesmí překrývat.",
+        ),
+        _episode_guard_trigger(
+            f"{table}_zaporna_insert",
+            "INSERT",
+            table,
+            zaporna,
+            "Hranice kategorie nesmí být záporná.",
+        ),
+        _episode_guard_trigger(
+            f"{table}_zaporna_update",
+            "UPDATE",
+            table,
+            zaporna,
+            "Hranice kategorie nesmí být záporná.",
+        ),
+        _episode_guard_trigger(
+            f"{table}_rozsah_insert",
+            "INSERT",
+            table,
+            rozsah,
+            zprava_rozsahu,
+        ),
+        _episode_guard_trigger(
+            f"{table}_rozsah_update",
+            "UPDATE",
+            table,
+            rozsah,
+            zprava_rozsahu,
+        ),
+        _episode_guard_trigger(
+            f"{table}_nazev_insert",
+            "INSERT",
+            table,
+            prazdna,
+            "Kategorie musí mít název a dolní hranici.",
+        ),
+        _episode_guard_trigger(
+            f"{table}_nazev_update",
+            "UPDATE",
+            table,
+            prazdna,
+            "Kategorie musí mít název a dolní hranici.",
+        ),
+    )
+
+
+_SLOUPCE_ROCNICH_CILU = (
+    "rok",
+    "cetnost_vsech",
+    "cetnost_s_dpn",
+    "cetnost_dpn_delsi_nez_3",
+    "ltifr",
+    "ltisr",
+    "pocet_celkem",
+    "pocet_bez_dpn",
+    "pocet_s_dpn",
+    "pocet_dpn_delsi_nez_3",
+    "pocet_zavaznych",
+    "pocet_smrtelnych",
+    "prumerna_delka_ukoncene_dpn",
+)
+
+
+def _sjednotit_rocni_cile(connection) -> None:
+    """Doplní nové volitelné cíle. Už uloženou hodnotu nemění a nulu nedoplňuje."""
+    definition = connection.execute(
+        text(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' "
+            "AND name = 'statisticke_rocni_cile'"
+        )
+    ).fetchone()
+    if definition is None or not definition[0]:
+        return
+    sql = definition[0]
+    if (
+        "pocet_celkem IS NOT NULL" in sql
+        and "prumerna_delka_ukoncene_dpn IS NOT NULL" in sql
+    ):
+        return
+    existing = {
+        str(row[1])
+        for row in connection.execute(text("PRAGMA table_info(statisticke_rocni_cile)"))
+    }
+    connection.execute(
+        text("ALTER TABLE statisticke_rocni_cile RENAME TO statisticke_rocni_cile_pred_doplnenim")
+    )
+    connection.execute(
+        text(
+            """
+            CREATE TABLE statisticke_rocni_cile (
+                rok INTEGER NOT NULL PRIMARY KEY,
+                cetnost_vsech VARCHAR(64),
+                cetnost_s_dpn VARCHAR(64),
+                cetnost_dpn_delsi_nez_3 VARCHAR(64),
+                ltifr VARCHAR(64),
+                ltisr VARCHAR(64),
+                pocet_celkem INTEGER,
+                pocet_bez_dpn INTEGER,
+                pocet_s_dpn INTEGER,
+                pocet_dpn_delsi_nez_3 INTEGER,
+                pocet_zavaznych INTEGER,
+                pocet_smrtelnych INTEGER,
+                prumerna_delka_ukoncene_dpn VARCHAR(64),
+                CONSTRAINT ck_statisticke_rocni_cile_rok CHECK (rok >= 1 AND rok <= 9999),
+                CONSTRAINT ck_statisticke_rocni_cile_udaj CHECK (
+                    cetnost_vsech IS NOT NULL OR cetnost_s_dpn IS NOT NULL OR
+                    cetnost_dpn_delsi_nez_3 IS NOT NULL OR ltifr IS NOT NULL OR
+                    ltisr IS NOT NULL OR pocet_celkem IS NOT NULL OR
+                    pocet_bez_dpn IS NOT NULL OR pocet_s_dpn IS NOT NULL OR
+                    pocet_dpn_delsi_nez_3 IS NOT NULL OR pocet_zavaznych IS NOT NULL OR
+                    pocet_smrtelnych IS NOT NULL OR prumerna_delka_ukoncene_dpn IS NOT NULL
+                )
+            )
+            """
+        )
+    )
+    sloupce = [name for name in _SLOUPCE_ROCNICH_CILU if name in existing]
+    seznam = ", ".join(sloupce)
+    connection.execute(
+        text(
+            f"INSERT INTO statisticke_rocni_cile ({seznam}) "
+            f"SELECT {seznam} FROM statisticke_rocni_cile_pred_doplnenim"
+        )
+    )
+    connection.execute(text("DROP TABLE statisticke_rocni_cile_pred_doplnenim"))
+
+
+def _doplnit_standardni_profil(connection) -> None:
+    """Vloží vestavěný profil, jen když v evidenci ještě není. Existující řádek nemění."""
+    from moduly.statistiky.jadro.profil import NEOMEZENA_DELKA_DPN, STANDARDNI_STATISTIKA
+
+    profil = STANDARDNI_STATISTIKA
+    exists = connection.execute(
+        text("SELECT 1 FROM statisticke_profily WHERE identifikator = :identifikator"),
+        {"identifikator": profil.identifikator},
+    ).fetchone()
+    if exists is not None:
+        return
+    neomezena = profil.maximalni_delka_dpn is NEOMEZENA_DELKA_DPN
+    connection.execute(
+        text(
+            """
+            INSERT INTO statisticke_profily (
+                identifikator, nazev, popis,
+                koeficient_cetnosti, koeficient_ltifr, koeficient_ltisr,
+                minimalni_delka_dpn_ltifr, zahrnout_smrtelne_do_ltifr,
+                minimalni_delka_dpn_soucet, zahrnout_den_vzniku_urazu,
+                maximalni_delka_dpn, maximalni_delka_neomezena,
+                metoda_dnu_dpn, rozsah_dpn,
+                minimalni_delka_hospitalizace, zahrnout_den_vzniku_hospitalizace,
+                metoda_dnu_hospitalizace, nemenny
+            ) VALUES (
+                :identifikator, :nazev, :popis,
+                :koeficient_cetnosti, :koeficient_ltifr, :koeficient_ltisr,
+                :minimalni_delka_dpn_ltifr, :zahrnout_smrtelne_do_ltifr,
+                :minimalni_delka_dpn_soucet, :zahrnout_den_vzniku_urazu,
+                :maximalni_delka_dpn, :maximalni_delka_neomezena,
+                :metoda_dnu_dpn, :rozsah_dpn,
+                :minimalni_delka_hospitalizace, :zahrnout_den_vzniku_hospitalizace,
+                :metoda_dnu_hospitalizace, :nemenny
+            )
+            """
+        ),
+        {
+            "identifikator": profil.identifikator,
+            "nazev": profil.nazev,
+            "popis": profil.popis,
+            "koeficient_cetnosti": format(profil.koeficient_cetnosti, "f"),
+            "koeficient_ltifr": format(profil.koeficient_ltifr, "f"),
+            "koeficient_ltisr": format(profil.koeficient_ltisr, "f"),
+            "minimalni_delka_dpn_ltifr": profil.minimalni_delka_dpn_ltifr,
+            "zahrnout_smrtelne_do_ltifr": 1 if profil.zahrnout_smrtelne_do_ltifr else 0,
+            "minimalni_delka_dpn_soucet": profil.minimalni_delka_dpn_soucet,
+            "zahrnout_den_vzniku_urazu": 1 if profil.zahrnout_den_vzniku_urazu else 0,
+            "maximalni_delka_dpn": None if neomezena else int(profil.maximalni_delka_dpn),
+            "maximalni_delka_neomezena": 1 if neomezena else 0,
+            "metoda_dnu_dpn": profil.metoda_dnu_dpn,
+            "rozsah_dpn": profil.rozsah_dpn,
+            "minimalni_delka_hospitalizace": profil.minimalni_delka_hospitalizace,
+            "zahrnout_den_vzniku_hospitalizace": (
+                1 if profil.zahrnout_den_vzniku_hospitalizace else 0
+            ),
+            "metoda_dnu_hospitalizace": profil.metoda_dnu_hospitalizace,
+            "nemenny": 1,
+        },
+    )
 
 
 def _episode_guard_trigger(
