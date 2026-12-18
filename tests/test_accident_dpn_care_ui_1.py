@@ -10,7 +10,7 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from PySide6.QtWidgets import QApplication, QGroupBox
+from PySide6.QtWidgets import QApplication, QGroupBox, QLabel
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -40,7 +40,12 @@ with patch.object(Path, "home", return_value=_TMP):
     from moduly.kniha_urazu.sluzby.accident_dpn_care_periods import PeceNavratChyba
     from moduly.kniha_urazu.sluzby.accident_service import accident_service
     from moduly.kniha_urazu.ui.accident_dialog import AccidentDialog
-    from moduly.kniha_urazu.ui.tabs.tab_po_ukonceni_dpn import SECTION_ROZSAH_NAHRADY
+    from moduly.kniha_urazu.ui.tabs.tab_po_ukonceni_dpn import (
+        SECTION_EXAM_EVALUATION,
+        SECTION_ROZSAH_NAHRADY,
+        SOUHRN_VSE_SPLNENO,
+        TEXT_SPOLECNE_UDAJE,
+    )
 
 
 class AccidentDpnCareUiTests(unittest.TestCase):
@@ -108,8 +113,69 @@ class AccidentDpnCareUiTests(unittest.TestCase):
         self.assertIn("30.01.2026", tab._dalsi_bloky[0].text_zahlavi())
         self.assertFalse(tab._dalsi_bloky[0].pokracovani.isVisible())
         self.assertEqual(self._odznaky(dialog), ["Není povinná", "Není povinná"])
+        self.assertEqual(tab.shared_care_hint.text(), TEXT_SPOLECNE_UDAJE)
         titles = [group.title() for group in tab.findChildren(QGroupBox)]
         self.assertEqual(titles.count(SECTION_ROZSAH_NAHRADY), 1)
+        dialog.close()
+
+    def test_later_period_keeps_exam_duty_out_of_shared_section(self) -> None:
+        accident = self._create()
+        dialog = AccidentDialog(accident=accident)
+        self._pridej(dialog, date(2026, 1, 29), date(2026, 2, 26))
+        tab = dialog.tab_po_ukonceni_dpn_widget
+        exam = next(
+            group
+            for group in tab.findChildren(QGroupBox)
+            if group.title() == SECTION_EXAM_EVALUATION
+        )
+        texty = "\n".join(label.text() for label in exam.findChildren(QLabel))
+        self.assertNotIn("DPN delší než 8 týdnů", texty)
+        self.assertNotIn("VYŽADOVÁNA", texty)
+        self.assertIn("individuálně", tab.shared_care_hint.text())
+        self.assertEqual(tab.blok_prvotni.odznak.text(), "Součást přerušení")
+        self.assertEqual(tab._dalsi_bloky[0].odznak.text(), "Povinná")
+        self.assertIn("přesahuje 8 týdnů", tab._dalsi_bloky[0].duvod.text())
+        self.assertIn("Nesplněné prohlídky: 1", tab.exam_summary_banner.text())
+        self.assertIn("#fff3cd", tab.exam_summary_banner.styleSheet())
+        self.assertNotIn("není vyžadována", tab.exam_summary_banner.text())
+        poradi = tab.section_groups[1].layout()
+        exam = next(
+            group
+            for group in tab.findChildren(QGroupBox)
+            if group.title() == SECTION_EXAM_EVALUATION
+        )
+        self.assertLess(poradi.indexOf(exam), poradi.indexOf(tab.exam_summary_banner))
+        self.assertLess(
+            poradi.indexOf(tab.exam_summary_banner),
+            poradi.indexOf(tab.blok_prvotni),
+        )
+        dialog.close()
+
+    def test_summary_uses_every_period_and_the_most_severe_state(self) -> None:
+        accident = self._create(
+            dpn_od=date(2026, 1, 1),
+            dpn_do=date(2026, 2, 26),
+        )
+        dialog = AccidentDialog(accident=accident)
+        self._pridej(dialog, date(2026, 4, 1), date(2026, 5, 31))
+        tab = dialog.tab_po_ukonceni_dpn_widget
+        self.assertEqual(self._odznaky(dialog), ["Povinná", "Povinná"])
+        self.assertIn("Nesplněné prohlídky: 2", tab.exam_summary_banner.text())
+        self.assertIn("#fff3cd", tab.exam_summary_banner.styleSheet())
+
+        tab.return_mode.setCurrentIndex(tab.return_mode.findData(RETURN_MODE_SAME))
+        tab.return_date.set_date_value(date(2026, 3, 2))
+        self.assertEqual(tab.blok_prvotni.odznak.text(), "Po termínu")
+        self.assertEqual(tab._dalsi_bloky[0].odznak.text(), "Povinná")
+        self.assertIn("po termínu", tab.exam_summary_banner.text())
+        self.assertIn("Nesplněné prohlídky: 2", tab.exam_summary_banner.text())
+        self.assertIn("#f8d7da", tab.exam_summary_banner.styleSheet())
+
+        tab.exam_date.set_date_value(date(2026, 3, 4))
+        tab._dalsi_bloky[0].exam_date.set_date_value(date(2026, 6, 2))
+        self.assertEqual(tab.exam_summary_banner.text(), SOUHRN_VSE_SPLNENO)
+        self.assertIn("#d9f0dd", tab.exam_summary_banner.styleSheet())
+        self.assertEqual(self._odznaky(dialog), ["Splněno", "Splněno"])
         dialog.close()
 
     def test_consecutive_periods_show_one_interruption_and_history(self) -> None:

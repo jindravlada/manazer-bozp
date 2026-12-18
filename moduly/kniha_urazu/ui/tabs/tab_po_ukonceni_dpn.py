@@ -63,7 +63,6 @@ from moduly.kniha_urazu.sluzby.accident_dpn_care import (
     empty_dpn_care_return,
     evaluate_dpn_care_return,
     exam_details_relevant,
-    exam_required_banner_text,
     return_date_relevant,
 )
 from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
@@ -117,14 +116,83 @@ EXAM_NO_HEALTH_HINT = (
     "Diagnózy a jiné zdravotní údaje se sem nezadávají."
 )
 
-BANNER_STYLE_REQUIRED = (
-    "font-weight: bold; color: #842029; background: #f8d7da; "
-    "border: 1px solid #d39a9f; border-radius: 3px; padding: 8px;"
+TEXT_SPOLECNE_UDAJE = (
+    "Kategorie práce a profesní riziko jsou společný výchozí údaj. "
+    "U každého období DPN je lze nastavit individuálně. "
+    "Ostatní důvody prohlídky platí pro celý úraz."
 )
-BANNER_STYLE_NOT_REQUIRED = (
-    "font-weight: bold; color: #0b5d1e; background: #d9f0dd; "
-    "border: 1px solid #91c79c; border-radius: 3px; padding: 8px;"
-)
+
+SOUHRN_NENI_VYZHADOVANA = "Mimořádná pracovnělékařská prohlídka není vyžadována."
+SOUHRN_VSE_SPLNENO = "Všechny požadované mimořádné prohlídky byly provedeny."
+SOUHRN_NELZE = "Délku přerušení nelze spočítat. Povinnost prohlídky se neodvozuje."
+SOUHRN_PROBIHA = "DPN probíhá. Povinnost mimořádné prohlídky zatím nevzniká."
+
+
+def _styl_souhrnu(druh: str) -> str:
+    """Stejné stavové barvy jako odznaky bloků, na celou šířku pruhu."""
+    barvy = {
+        "done": ("#0b5d1e", "#d9f0dd", "#91c79c"),
+        "pending": ("#7a4b00", "#fff3cd", "#d6b656"),
+        "overdue": ("#842029", "#f8d7da", "#d39a9f"),
+        "neutral": ("#334155", "#eef2f6", "#c5d0dc"),
+    }
+    text, pozadi, okraj = barvy[druh]
+    return (
+        "font-weight: bold; "
+        f"color: {text}; background: {pozadi}; "
+        f"border: 1px solid {okraj}; border-radius: 3px; padding: 8px;"
+    )
+
+
+def souhrn_mimoradnych_prohlidek(stavy, rozhodny_den: date | None):
+    """Nejzávažnější stav všech období. Zelený verdikt jen při úplném vyhodnocení."""
+    if not stavy:
+        return None
+    if any(not stav.lze_vypocitat for stav in stavy):
+        return SOUHRN_NELZE, _styl_souhrnu("neutral")
+    nesplnene_po_terminu = False
+    nesplnene = 0
+    splnene = 0
+    probiha = False
+    for stav in stavy:
+        if stav.probiha:
+            probiha = True
+            continue
+        if not stav.posledni_v_bloku:
+            continue
+        povinnost = stav.povinnost
+        if povinnost is None:
+            return SOUHRN_NELZE, _styl_souhrnu("neutral")
+        if not povinnost.vyzadovana:
+            continue
+        if povinnost.splnena:
+            splnene += 1
+            continue
+        nesplnene += 1
+        if (
+            povinnost.lhuta is not None
+            and rozhodny_den is not None
+            and povinnost.lhuta < rozhodny_den
+        ):
+            nesplnene_po_terminu = True
+    if nesplnene:
+        if nesplnene_po_terminu:
+            text = (
+                "Mimořádná prohlídka je po termínu. "
+                f"Nesplněné prohlídky: {nesplnene}."
+            )
+            return text, _styl_souhrnu("overdue")
+        text = (
+            "Mimořádná prohlídka je vyžadována. "
+            f"Nesplněné prohlídky: {nesplnene}."
+        )
+        return text, _styl_souhrnu("pending")
+    if probiha:
+        return SOUHRN_PROBIHA, _styl_souhrnu("neutral")
+    if splnene:
+        return SOUHRN_VSE_SPLNENO, _styl_souhrnu("done")
+    return SOUHRN_NENI_VYZHADOVANA, _styl_souhrnu("done")
+
 BANNER_STYLE_DEADLINE = (
     "font-weight: bold; color: #7a4b00; background: #fff3cd; "
     "border: 1px solid #d6b656; border-radius: 3px; padding: 8px;"
@@ -281,10 +349,10 @@ class TabPoUkonceniDpn(QWidget):
         exam_hint.setWordWrap(True)
         self._exam_form.addRow(exam_hint)
 
-        shared_hint = QLabel("Kategorie, riziko a důvody prohlídky platí pro celý úraz.")
-        shared_hint.setObjectName("MutedText")
-        shared_hint.setWordWrap(True)
-        self._exam_form.addRow(shared_hint)
+        self.shared_care_hint = QLabel(TEXT_SPOLECNE_UDAJE)
+        self.shared_care_hint.setObjectName("MutedText")
+        self.shared_care_hint.setWordWrap(True)
+        self._exam_form.addRow(self.shared_care_hint)
 
         self.work_category = QComboBox()
         self.work_category.addItem("", "")
@@ -297,9 +365,6 @@ class TabPoUkonceniDpn(QWidget):
         self.professional_risk.addItem("Ano", RIZIKO_JE)
         self.professional_risk.addItem("Ne", RIZIKO_NENI)
         self._exam_form.addRow("Profesní riziko:", self.professional_risk)
-
-        self.dpn_over_8_weeks_value = QLabel(EXAM_REQUIRED_NO)
-        self._exam_form.addRow("DPN delší než 8 týdnů:", self.dpn_over_8_weeks_value)
 
         (
             self.category_1_row,
@@ -338,12 +403,12 @@ class TabPoUkonceniDpn(QWidget):
             self.fitness_change_row,
         )
 
-        self.exam_required_banner = QLabel()
-        self.exam_required_banner.setObjectName("ExamRequiredBanner")
-        self.exam_required_banner.setWordWrap(True)
-        self.exam_required_banner.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.exam_required_banner.setMinimumHeight(36)
-        self._exam_form.addRow(self.exam_required_banner)
+        self.exam_summary_banner = QLabel()
+        self.exam_summary_banner.setObjectName("ExamSummaryBanner")
+        self.exam_summary_banner.setWordWrap(True)
+        self.exam_summary_banner.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.exam_summary_banner.setMinimumHeight(36)
+        self.exam_summary_banner.hide()
 
         self._return_date_widget = QWidget()
         self._return_form = QFormLayout(self._return_date_widget)
@@ -440,6 +505,7 @@ class TabPoUkonceniDpn(QWidget):
         self._dalsi_layout.setSpacing(10)
 
         layout.addWidget(exam_group)
+        layout.addWidget(self.exam_summary_banner)
         layout.addWidget(self.blok_prvotni)
         layout.addWidget(self._dalsi_obdobi)
 
@@ -656,14 +722,6 @@ class TabPoUkonceniDpn(QWidget):
         show_return_date = return_date_relevant(state)
         over_8_weeks = state.get(CARE_DPN_OVER_8_WEEKS) == EXAM_REQUIRED_YES
         active = self._dpn_ended
-
-        self.dpn_over_8_weeks_value.setText(
-            EXAM_REQUIRED_YES if over_8_weeks else EXAM_REQUIRED_NO
-        )
-        self.exam_required_banner.setText(exam_required_banner_text(exam_needed))
-        self.exam_required_banner.setStyleSheet(
-            BANNER_STYLE_REQUIRED if exam_needed else BANNER_STYLE_NOT_REQUIRED
-        )
 
         self._update_exam_deadline_notice(state)
         self._exam_followup_widget.setVisible(exam_needed)
@@ -896,6 +954,7 @@ class TabPoUkonceniDpn(QWidget):
             self._set_combo_value(self.work_category, "")
             self._set_combo_value(self.professional_risk, "")
         self._synchronizuji = False
+        self._refresh_care_relevance()
 
     def _sync_volbu_z_kategorie(self, *_args) -> None:
         if self._synchronizuji:
@@ -986,13 +1045,27 @@ class TabPoUkonceniDpn(QWidget):
             predpoklad_zmeny_zpusobilosti=data["predpoklad_zmeny_zpusobilosti"],
         )
 
+    def _nastav_souhrn_prohlidek(self, souhrn) -> None:
+        if souhrn is None:
+            self.exam_summary_banner.hide()
+            self.exam_summary_banner.setText("")
+            return
+        text, styl = souhrn
+        self.exam_summary_banner.setText(text)
+        self.exam_summary_banner.setStyleSheet(styl)
+        self.exam_summary_banner.show()
+
     def _obnov_zahlavi_bloku(self) -> None:
         if self._prehled is None:
+            self._nastav_souhrn_prohlidek(None)
             return
         stavy = stavy_rezu_pece(
             self._prehled,
             sdilene=self._sdilene_z_formulare(),
             navraty=self._navraty_z_formulare(),
+        )
+        self._nastav_souhrn_prohlidek(
+            souhrn_mimoradnych_prohlidek(stavy, self._rozhodny_den)
         )
         if not stavy:
             return

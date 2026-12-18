@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from PySide6.QtWidgets import QApplication, QGroupBox
+from PySide6.QtWidgets import QApplication, QGroupBox, QLabel
 from sqlalchemy import inspect as sa_inspect
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -50,8 +50,6 @@ with patch.object(Path, "home", return_value=_TMP):
         CARE_UNCONSCIOUSNESS_OR_SEVERE_HARM,
         DPN_CARE_RETURN_KEY,
         DPN_EXTRAORDINARY_EXAM_AFTER_DAYS,
-        EXAM_REQUIRED_BANNER_NO,
-        EXAM_REQUIRED_BANNER_YES,
         EXAM_REQUIRED_NO,
         EXAM_REQUIRED_YES,
         EXAM_RESULT_FIT,
@@ -75,6 +73,11 @@ with patch.object(Path, "home", return_value=_TMP):
         EXAM_DEADLINE_NEED_RETURN,
         EXAM_DEADLINE_UNTIL_LABEL,
         SECTION_EXAM_EVALUATION,
+        SOUHRN_NENI_VYZHADOVANA,
+        SOUHRN_PROBIHA,
+        SOUHRN_VSE_SPLNENO,
+        TEXT_SPOLECNE_UDAJE,
+        souhrn_mimoradnych_prohlidek,
     )
     from moduly.ukoly.modely.task import Task
 
@@ -131,6 +134,14 @@ class PuDpn7TestCase(unittest.TestCase):
         }
         data.update(overrides)
         return accident_service.create_accident(**data)
+
+    def _texty_spolecne_casti(self, tab) -> str:
+        exam = next(
+            group
+            for group in tab.findChildren(QGroupBox)
+            if group.title() == SECTION_EXAM_EVALUATION
+        )
+        return "\n".join(label.text() for label in exam.findChildren(QLabel))
 
     def _saved_data(self, accident_id: int) -> dict:
         investigation = investigation_service.get_or_create(accident_id)
@@ -303,18 +314,55 @@ class PuDpn7TestCase(unittest.TestCase):
         titles = [group.title() for group in tab.findChildren(QGroupBox)]
         self.assertIn(SECTION_EXAM_EVALUATION, titles)
         self.assertFalse(hasattr(tab, "exam_required_ano"))
-        self.assertEqual(tab.dpn_over_8_weeks_value.text(), EXAM_REQUIRED_NO)
+        self.assertFalse(hasattr(tab, "dpn_over_8_weeks_value"))
+        self.assertFalse(hasattr(tab, "exam_required_banner"))
+        self.assertEqual(tab.shared_care_hint.text(), TEXT_SPOLECNE_UDAJE)
+        self.assertNotIn(
+            "DPN delší než 8 týdnů",
+            self._texty_spolecne_casti(tab),
+        )
         self.assertFalse(tab._exam_form.isRowVisible(tab.category_1_row))
-        self.assertEqual(tab.exam_required_banner.text(), EXAM_REQUIRED_BANNER_NO)
+        self.assertEqual(tab.blok_prvotni.odznak.text(), "Není povinná")
+        self.assertEqual(tab.exam_summary_banner.text(), SOUHRN_NENI_VYZHADOVANA)
+        self.assertIn("#d9f0dd", tab.exam_summary_banner.styleSheet())
+        self.assertTrue(tab.exam_summary_banner.isVisibleTo(tab))
         dialog.tab_uraz_widget.dpn_do.set_date_value(DPN_OVER_8_WEEKS_TO)
-        self.assertEqual(tab.dpn_over_8_weeks_value.text(), EXAM_REQUIRED_YES)
         self.assertTrue(tab._exam_form.isRowVisible(tab.category_1_row))
-        self.assertEqual(tab.exam_required_banner.text(), EXAM_REQUIRED_BANNER_YES)
+        self.assertEqual(tab.blok_prvotni.odznak.text(), "Povinná")
+        self.assertIn("přesahuje 8 týdnů", tab.primary_duvod.text())
+        self.assertIn("Nesplněné prohlídky: 1", tab.exam_summary_banner.text())
+        self.assertIn("#fff3cd", tab.exam_summary_banner.styleSheet())
         tab.category_1_no_risk_ano.setChecked(True)
-        self.assertEqual(tab.exam_required_banner.text(), EXAM_REQUIRED_BANNER_NO)
+        self.assertEqual(tab.blok_prvotni.odznak.text(), "Není povinná")
+        self.assertEqual(tab.exam_summary_banner.text(), SOUHRN_NENI_VYZHADOVANA)
         tab.severe_consequences_ano.setChecked(True)
-        self.assertEqual(tab.exam_required_banner.text(), EXAM_REQUIRED_BANNER_YES)
+        self.assertEqual(tab.blok_prvotni.odznak.text(), "Povinná")
+        self.assertIn("je vyžadována", tab.exam_summary_banner.text())
         dialog.close()
+
+    def test_open_dpn_does_not_show_green_summary(self) -> None:
+        accident = self._create(dpn_od=date(2026, 12, 1), dpn_do=date(2027, 3, 1))
+        dialog = AccidentDialog(accident=accident)
+        tab = dialog.tab_po_ukonceni_dpn_widget
+        try:
+            self.assertEqual(tab.exam_summary_banner.text(), SOUHRN_PROBIHA)
+            self.assertIn("#eef2f6", tab.exam_summary_banner.styleSheet())
+            self.assertNotIn("není vyžadována", tab.exam_summary_banner.text())
+            self.assertEqual(tab.blok_prvotni.odznak.text(), "Probíhá")
+        finally:
+            dialog.close()
+
+    def test_unknown_length_does_not_show_green_summary(self) -> None:
+        stav = SimpleNamespace(
+            lze_vypocitat=False,
+            probiha=False,
+            posledni_v_bloku=True,
+            povinnost=None,
+        )
+        text, styl = souhrn_mimoradnych_prohlidek((stav,), date(2026, 12, 18))
+        self.assertIn("nelze spočítat", text)
+        self.assertIn("#eef2f6", styl)
+        self.assertNotIn("#d9f0dd", styl)
 
     def test_ui_checklist_and_deadline(self) -> None:
         accident = self._create()
@@ -323,7 +371,7 @@ class PuDpn7TestCase(unittest.TestCase):
         self.assertEqual(tab.get_dpn_care_return()[CARE_DPN_OVER_8_WEEKS], EXAM_REQUIRED_NO)
         self.assertTrue(tab._exam_followup_widget.isHidden())
         tab.unconsciousness_ano.setChecked(True)
-        self.assertEqual(tab.exam_required_banner.text(), EXAM_REQUIRED_BANNER_YES)
+        self.assertEqual(tab.blok_prvotni.odznak.text(), "Povinná")
         self.assertFalse(tab._exam_followup_widget.isHidden())
         self.assertEqual(tab.exam_deadline_label.text(), EXAM_DEADLINE_NEED_RETURN)
         tab.return_mode.setCurrentIndex(tab.return_mode.findData(RETURN_MODE_SAME))
@@ -335,7 +383,7 @@ class PuDpn7TestCase(unittest.TestCase):
         )
         tab.fitness_change_ne.setChecked(True)
         tab.unconsciousness_ne.setChecked(True)
-        self.assertEqual(tab.exam_required_banner.text(), EXAM_REQUIRED_BANNER_NO)
+        self.assertEqual(tab.blok_prvotni.odznak.text(), "Není povinná")
         self.assertTrue(tab._exam_followup_widget.isHidden())
         dialog.close()
 
@@ -383,7 +431,10 @@ class PuDpn7TestCase(unittest.TestCase):
         reopened = AccidentDialog(accident=accident_service.get_by_id(accident.id))
         tab = reopened.tab_po_ukonceni_dpn_widget
         self.assertEqual(tab.get_dpn_care_return(), saved)
-        self.assertEqual(tab.exam_required_banner.text(), EXAM_REQUIRED_BANNER_YES)
+        self.assertEqual(tab.blok_prvotni.odznak.text(), "Splněno")
+        self.assertEqual(tab.exam_summary_banner.text(), SOUHRN_VSE_SPLNENO)
+        self.assertIn("#d9f0dd", tab.exam_summary_banner.styleSheet())
+        self.assertIn("přesahuje 8 týdnů", tab.primary_duvod.text())
         self.assertTrue(tab.category_1_no_risk_ne.isChecked())
         self.assertIn("27.04.2026", tab.exam_deadline_label.text())
         reopened.close()
