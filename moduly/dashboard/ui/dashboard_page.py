@@ -27,6 +27,7 @@ from moduly.sprava_dat.sluzby.instance_backup_workflow_service import (
 from moduly.sprava_dat.ui.tab_constants import TAB_BACKUP
 
 from core.dashboard import (
+    AccidentDutiesWidget,
     AccidentsWidget,
     CalendarPlaceholderWidget,
     ControlsWidget,
@@ -58,6 +59,7 @@ class DashboardPage(QWidget):
         refresh_sprava_dat_callback=None,
         open_exam_validity_callback=None,
         open_novinky_callback=None,
+        open_accident_by_id_callback=None,
     ) -> None:
         super().__init__()
         self.open_tasks_callback = open_tasks_callback
@@ -72,6 +74,7 @@ class DashboardPage(QWidget):
         self.refresh_sprava_dat_callback = refresh_sprava_dat_callback
         self.open_exam_validity_callback = open_exam_validity_callback
         self.open_novinky_callback = open_novinky_callback
+        self.open_accident_by_id_callback = open_accident_by_id_callback
         self._top_sync_pending = False
         self._top_syncing = False
         self._top_sync_passes = 0
@@ -201,6 +204,10 @@ class DashboardPage(QWidget):
             open_attention_callback=self.open_attention_callback,
             open_agenda_callback=self.open_agenda_callback,
         )
+        self.accident_duties = AccidentDutiesWidget(
+            open_attention_callback=self.open_attention_callback,
+            open_accident_callback=self.open_accident_by_id_callback,
+        )
         self.calendar = CalendarPlaceholderWidget()
         self.activity = RecentActivityWidget()
         self.stats = StatisticsPlaceholderWidget()
@@ -228,15 +235,17 @@ class DashboardPage(QWidget):
         right_layout.addStretch(1)
 
         grid.addWidget(self.today, 0, 0)
-        grid.addWidget(right_column, 0, 1, 3, 1)
+        grid.addWidget(right_column, 0, 1, 4, 1)
         grid.addWidget(self.upcoming, 1, 0)
-        grid.addWidget(self.activity, 2, 0)
+        grid.addWidget(self.accident_duties, 2, 0)
+        grid.addWidget(self.activity, 3, 0)
 
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 1)
         grid.setRowStretch(0, 0)
         grid.setRowStretch(1, 0)
         grid.setRowStretch(2, 0)
+        grid.setRowStretch(3, 0)
 
         layout.addLayout(grid)
         layout.addStretch(1)
@@ -706,6 +715,7 @@ class DashboardPage(QWidget):
             self.summary,
             self.today,
             self.upcoming,
+            self.accident_duties,
             self.calendar,
             self.activity,
             self.stats,

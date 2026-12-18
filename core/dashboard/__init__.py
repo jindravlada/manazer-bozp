@@ -8,4 +8,5 @@ from .widget_days_without_accident import DaysWithoutAccidentWidget
 from .widget_novinky import NovinkyDashboardCard
 from .widget_controls import ControlsWidget
 from .widget_accidents import AccidentsWidget
+from .widget_accident_duties import AccidentDutiesWidget
 from .widget_exam_retraining import ExamRetrainingWidget

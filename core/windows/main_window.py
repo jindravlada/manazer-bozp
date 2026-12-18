@@ -341,6 +341,7 @@ class MainWindow(QMainWindow):
                 open_sprava_dat_callback=self._open_sprava_dat,
                 refresh_sprava_dat_callback=self._refresh_sprava_dat_status,
                 open_exam_validity_callback=self._open_exam_validity_from_dashboard,
+                open_accident_by_id_callback=self._open_accident_by_id,
             )
 
         if module.key == "kniha_urazu":
