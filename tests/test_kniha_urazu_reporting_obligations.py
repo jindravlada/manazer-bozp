@@ -45,9 +45,18 @@ with patch.object(Path, "home", return_value=_TMP):
         SECTION_OHLASENI,
         SECTION_PREDANI,
         SECTION_ZAZNAM,
+        CATEGORY_FATAL,
+        CATEGORY_NO_PN,
+        CATEGORY_PN_OVER_3,
+        CATEGORY_PN_UP_TO_3,
+        CATEGORY_SERIOUS,
         applicable_obligations,
+        accident_category,
+        has_pn,
         is_criminal_suspicion,
+        is_no_pn_kind,
         is_obligation_relevant,
+        is_obligation_visible,
         is_row_relevant,
         obligations_summary_state,
         obligation_rows_for_summary,
@@ -466,6 +475,112 @@ class KnihaUrazuReportingObligationsTestCase(unittest.TestCase):
 
         self.assertEqual(row_status(done_row, date(2026, 7, 1)), "done")
 
+    def test_bez_pn_je_samostatna_kategorie(self) -> None:
+        druh = "Bez pracovní neschopnosti"
+        self.assertTrue(is_no_pn_kind(druh))
+        self.assertTrue(is_no_pn_kind("  bez   pracovní   neschopnosti  "))
+        self.assertFalse(
+            is_no_pn_kind(
+                "pracovní úraz s pracovní neschopností delší než 3 kalendářní dny"
+            )
+        )
+        self.assertFalse(
+            is_no_pn_kind(
+                "pracovní úraz s pracovní neschopností nepřesahující 3 kalendářní dny"
+            )
+        )
+        self.assertFalse(is_no_pn_kind("bez pn"))
+        bez = AccidentStub(druh_urazu=druh)
+        self.assertFalse(has_pn(bez))
+        self.assertEqual(accident_category(bez), CATEGORY_NO_PN)
+        s_daty = AccidentStub(
+            druh_urazu=druh,
+            dpn_od=date(2026, 3, 2),
+            dpn_do=date(2026, 3, 20),
+        )
+        self.assertTrue(has_pn(s_daty))
+        self.assertEqual(accident_category(s_daty), CATEGORY_NO_PN)
+        self.assertEqual(self._keys(s_daty, union_active=False), set())
+        saved = {
+            "admin_zaslani": [
+                {
+                    "key": OBLIGATION_OIP_OBU_ZASLANI,
+                    "predano": True,
+                    "datum": "2026-03-04",
+                }
+            ]
+        }
+        self.assertFalse(
+            is_obligation_relevant(s_daty, OBLIGATION_OIP_OBU_ZASLANI)
+        )
+        self.assertTrue(
+            is_obligation_visible(
+                s_daty,
+                OBLIGATION_OIP_OBU_ZASLANI,
+                saved_data=saved,
+            )
+        )
+        self.assertFalse(
+            is_obligation_visible(s_daty, OBLIGATION_OIP_OBU_ZASLANI, saved_data={})
+        )
+        self.assertNotIn(
+            OBLIGATION_OIP_OBU_ZASLANI,
+            self._keys(s_daty, union_active=False),
+        )
+        self.assertIsNone(
+            obligations_summary_state(
+                bez,
+                [],
+                date(2026, 12, 18),
+                union_organization_active=False,
+                saved_data=saved,
+            )
+        )
+
+    def test_ostatni_druhy_si_drzi_kategorii_a_povinnosti(self) -> None:
+        self.assertEqual(
+            accident_category(AccidentStub(druh_urazu="smrtelný")),
+            CATEGORY_FATAL,
+        )
+        self.assertEqual(
+            accident_category(AccidentStub(druh_urazu="smrtelný pracovní úraz")),
+            CATEGORY_FATAL,
+        )
+        self.assertEqual(
+            accident_category(
+                AccidentStub(
+                    druh_urazu=(
+                        "závažný pracovní úraz "
+                        "(hospitalizace více než 5 po sobě jdoucích dnů)"
+                    )
+                )
+            ),
+            CATEGORY_SERIOUS,
+        )
+        nad_3 = "pracovní úraz s pracovní neschopností delší než 3 kalendářní dny"
+        do_3 = "pracovní úraz s pracovní neschopností nepřesahující 3 kalendářní dny"
+        self.assertEqual(
+            accident_category(AccidentStub(druh_urazu=nad_3)),
+            CATEGORY_PN_OVER_3,
+        )
+        self.assertTrue(has_pn(AccidentStub(druh_urazu=nad_3)))
+        self.assertEqual(
+            accident_category(AccidentStub(druh_urazu=do_3)),
+            CATEGORY_PN_UP_TO_3,
+        )
+        self.assertTrue(has_pn(AccidentStub(druh_urazu=do_3)))
+        prodlouzeny = AccidentStub(
+            druh_urazu=do_3,
+            dpn_od=date(2026, 1, 1),
+            dpn_do=date(2026, 1, 10),
+        )
+        self.assertEqual(accident_category(prodlouzeny), CATEGORY_PN_OVER_3)
+        self.assertIn(OBLIGATION_VYHOTOVENI_ZAZNAMU, self._keys(prodlouzeny))
+        self.assertEqual(
+            accident_category(AccidentStub(druh_urazu="")),
+            CATEGORY_NO_PN,
+        )
+
 
 class SetreniDialogExecTestCase(unittest.TestCase):
     @classmethod
@@ -495,6 +610,7 @@ class SetreniDialogExecTestCase(unittest.TestCase):
         self.assertEqual(result, QDialog.Accepted)
         mock_prepare.assert_called_once_with(dialog)
         mock_exec.assert_called_once()
+
 
 class AccidentDialogExecTestCase(unittest.TestCase):
     @classmethod

@@ -684,16 +684,21 @@ class SetreniDialog(QDialog):
         obal = self._obal_nemocenskeho
         if sekce is None or obal is None:
             return
-        obal.setVisible(sekce.ma_obsah())
+        ma_obsah = sekce.ma_obsah()
+        obal.nerelevantni_prazdny = not ma_obsah
+        obal.setVisible(ma_obsah)
         odznak = getattr(obal, "odznak", None)
-        if odznak is None:
+        if odznak is None or not ma_obsah:
             return
         texty = [
             label.text()
             for label in sekce.findChildren(QLabel)
             if label.objectName() == "StavNemocenskeho"
         ]
-        stav, druh = souhrn_z_textu(texty)
+        if not texty:
+            stav, druh = "Bez povinného termínu", "neutral"
+        else:
+            stav, druh = souhrn_z_textu(texty)
         odznak.setText(stav)
         odznak.setStyleSheet(STYL_STAVU[druh])
 
@@ -4322,30 +4327,39 @@ class SetreniDialog(QDialog):
             "font-size: 16px; font-weight: bold; color: #1f2937;"
             "border-top: 2px solid #94a3b8; margin-top: 8px; padding-top: 12px;"
         )
-        layout.addWidget(oddelovac)
-
         zaznam = self._viditelne_admin_radky(
             self.admin_zaznam_rows + self.admin_odeslani_rows
         )
         predani = self._viditelne_admin_radky(self.admin_predani_rows)
         prvotni_radky = zaznam + predani
-        prvotni_formulare = [
-            self._admin_row_group(row, self._rezim_formulare_zaznamu(row))
-            for row in prvotni_radky
-        ]
-        splnene, relevantni = self._spocitej_splneni(prvotni_radky)
-        self._pridej_verzi_nahledu(
-            layout,
-            BlokVerze(
-                0,
-                self._stav_prvotniho_zaznamu(prvotni_radky),
-                getattr(self.accident, "accident_date", None),
-                splnene,
-                relevantni,
-                druh="prvotni",
-            ),
-            prvotni_formulare,
-        )
+        ma_aktualizace = False
+        if self.accident is not None and getattr(self.accident, "id", None):
+            ma_aktualizace = any(
+                verze.druh == DRUH_AKTUALIZACE
+                for verze in accident_record_version_service.nacti_verze(
+                    int(self.accident.id)
+                )
+            )
+        if prvotni_radky or ma_aktualizace:
+            layout.addWidget(oddelovac)
+        if prvotni_radky:
+            prvotni_formulare = [
+                self._admin_row_group(row, self._rezim_formulare_zaznamu(row))
+                for row in prvotni_radky
+            ]
+            splnene, relevantni = self._spocitej_splneni(prvotni_radky)
+            self._pridej_verzi_nahledu(
+                layout,
+                BlokVerze(
+                    0,
+                    self._stav_prvotniho_zaznamu(prvotni_radky),
+                    getattr(self.accident, "accident_date", None),
+                    splnene,
+                    relevantni,
+                    druh="prvotni",
+                ),
+                prvotni_formulare,
+            )
 
         self._aktualizace_obsah = QWidget()
         self._aktualizace_layout = QVBoxLayout(self._aktualizace_obsah)
@@ -4394,6 +4408,9 @@ class SetreniDialog(QDialog):
         skryt = bool(getattr(self, "_skryt_splnene", False))
         pocet = 0
         for blok in getattr(self, "nahled_bloky", []):
+            if getattr(blok, "nerelevantni_prazdny", False):
+                blok.setVisible(False)
+                continue
             if getattr(blok, "ponechat_pri_skryti", False):
                 blok.setVisible(True)
                 for povinnost in self._povinnosti_bloku(blok):

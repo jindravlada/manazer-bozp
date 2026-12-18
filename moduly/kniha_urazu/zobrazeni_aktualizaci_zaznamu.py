@@ -200,6 +200,8 @@ def druh_stavu_verze(stav: str) -> str:
 def souhrn_z_textu(texty: list[str]) -> tuple[str, str]:
     """Souhrnný stav skupiny ze stávajících stavových pruhů."""
     ciste = [text.strip() for text in texty if text.strip()]
+    if not ciste:
+        return "Bez povinného termínu", "neutral"
     if any(text == "Po termínu" for text in ciste):
         return "Po termínu", "overdue"
     if ciste and all(

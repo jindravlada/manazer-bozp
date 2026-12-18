@@ -360,8 +360,10 @@ def is_dpn_over_3_kind(druh_urazu: str) -> bool:
 
 
 def is_no_pn_kind(druh_urazu: str) -> bool:
-    text = (druh_urazu or "").lower()
-    return "bez pracovní neschopnosti" in text or "bez pn" in text
+    """Celý text druhu, ne část slova „neschopnost“."""
+    from moduly.statistiky.jadro.druhy import druh_rika_bez_dpn
+
+    return druh_rika_bez_dpn(druh_urazu or "")
 
 
 def je_novy_rezim_druhu_urazu(accident_date: date | None) -> bool:
@@ -898,11 +900,19 @@ def accident_kind_info_message(druh_urazu: str) -> str | None:
 
 
 def has_pn(accident: AccidentLike | None) -> bool:
+    """Evidovaný začátek DPN, nebo druh, který pracovní neschopnost sám uvádí.
+
+    Druh „Bez pracovní neschopnosti“ se nepočítá. Nestačí výskyt slova
+    „neschopnost“, protože je i v druhu bez pracovní neschopnosti.
+    """
     if accident is None:
         return False
     if getattr(accident, "dpn_od", None):
         return True
-    return "neschop" in accident_kind_text(accident)
+    text = getattr(accident, "druh_urazu", "") or ""
+    if is_no_pn_kind(text):
+        return False
+    return is_dpn_up_to_3_kind(text) or is_dpn_over_3_kind(text)
 
 
 def has_pn_over_3_days(accident: AccidentLike | None) -> bool:
@@ -918,6 +928,8 @@ def accident_category(accident: AccidentLike | None) -> str:
         return CATEGORY_FATAL
     if is_serious_accident(accident):
         return CATEGORY_SERIOUS
+    if is_no_pn_kind(getattr(accident, "druh_urazu", "") or ""):
+        return CATEGORY_NO_PN
     if has_pn_over_3_days(accident):
         return CATEGORY_PN_OVER_3
     if has_pn(accident):
@@ -1265,6 +1277,10 @@ def is_obligation_visible(
         return post_dpn_row_is_historical_record(
             obligation_row_from_saved_data(saved_data, obligation_key)
         )
+    if _je_historicky_splneny_radek(row) or _je_historicky_splneny_radek(
+        obligation_row_from_saved_data(saved_data, obligation_key)
+    ):
+        return True
     return is_obligation_relevant(
         accident,
         obligation_key,
@@ -1637,6 +1653,24 @@ def parse_saved_date(value: Any) -> date | None:
             except Exception:
                 continue
     return None
+
+
+def _je_historicky_splneny_radek(row: dict[str, Any] | None) -> bool:
+    """Uložené splnění. Nestačí samotná lhůta ani widget ve formuláři."""
+    if not isinstance(row, dict):
+        return False
+    for flag in ("predano", "kompletni"):
+        value = row.get(flag)
+        if value is True or value == 1:
+            return True
+    datum = row.get("datum")
+    if isinstance(datum, datetime):
+        return True
+    if isinstance(datum, date) and not isinstance(datum, datetime):
+        return True
+    if isinstance(datum, str) and datum.strip():
+        return True
+    return False
 
 
 def row_is_done(row: dict[str, Any]) -> bool:
