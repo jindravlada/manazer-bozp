@@ -1,5 +1,5 @@
-from PySide6.QtCore import QEvent, Qt, QTimer
-from PySide6.QtGui import QFontMetrics, QIcon, QPixmap
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer
+from PySide6.QtGui import QFont, QFontMetrics, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,
@@ -14,6 +14,10 @@ from PySide6.QtWidgets import (
 )
 
 from core.resources.app_icon import load_app_icon
+from moduly.dashboard.ui.nastaveni_plochy_dialog import (
+    NastaveniPlochyDialog,
+    ikona_ozubeneho_kola,
+)
 from moduly.dashboard.ui.complete_backup_dialog import (
     ACTION_CANCEL,
     ACTION_GO_TO_SPRAVA_DAT,
@@ -26,6 +30,11 @@ from moduly.sprava_dat.sluzby.instance_backup_workflow_service import (
 )
 from moduly.sprava_dat.ui.tab_constants import TAB_BACKUP
 
+from core.dashboard.viditelnost_panelu import (
+    nacti_viditelnost_panelu,
+    uloz_viditelnost_panelu,
+)
+from core.dashboard.widget_exam_retraining import is_testy_module_enabled
 from core.dashboard import (
     AccidentDutiesWidget,
     AccidentsWidget,
@@ -144,6 +153,15 @@ class DashboardPage(QWidget):
                 font-weight: 600;
             }
 
+            QPushButton#NastaveniPracovniPlochy {
+                min-height: 26px;
+                max-height: 28px;
+                padding: 1px 8px;
+                font-size: 12px;
+                font-weight: 600;
+                color: #174a8b;
+            }
+
             QFrame#HeaderIconSection {
                 border-right: 1px solid #e8ecf1;
             }
@@ -249,13 +267,15 @@ class DashboardPage(QWidget):
 
         layout.addLayout(grid)
         layout.addStretch(1)
+        self._aplikuj_viditelnost_panelu()
 
     def _create_header(self) -> QFrame:
         header_icon_size = 60
 
         header = QFrame()
         header.setObjectName("HeaderCard")
-        header.setFixedHeight(100)
+        # Výška pojme nadpis, pozdrav a tlačítko nastavení i v úzké hlavičce.
+        header.setFixedHeight(128)
         header.setMinimumWidth(220)
 
         layout = QHBoxLayout(header)
@@ -300,8 +320,20 @@ class DashboardPage(QWidget):
         subtitle.setMinimumWidth(0)
         subtitle.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
 
+        self.settings_button = QPushButton("Nastavení pracovní plochy")
+        self.settings_button.setObjectName("NastaveniPracovniPlochy")
+        self.settings_button.setIcon(ikona_ozubeneho_kola(16))
+        self.settings_button.setIconSize(QSize(16, 16))
+        self.settings_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.settings_button.setSizePolicy(
+            QSizePolicy.Policy.Maximum,
+            QSizePolicy.Policy.Fixed,
+        )
+        self.settings_button.clicked.connect(self._otevri_nastaveni_plochy)
+
         text_layout.addWidget(title, 0, Qt.AlignmentFlag.AlignTop)
         text_layout.addWidget(subtitle, 0, Qt.AlignmentFlag.AlignTop)
+        text_layout.addWidget(self.settings_button, 0, Qt.AlignmentFlag.AlignLeft)
         text_layout.addStretch(1)
 
         self._header_title = title
@@ -329,10 +361,54 @@ class DashboardPage(QWidget):
         return line
 
     def _sync_indicator_halves(self) -> None:
-        tests_visible = not self.exam_retraining.isHidden()
+        tests_visible = (
+            not self.exam_retraining.isHidden() and not self.summary.isHidden()
+        )
         self.exam_separator.setVisible(tests_visible)
         if self.isVisible():
             self._schedule_top_sync()
+
+    def _panely_obsahu(self) -> list[tuple[str, QWidget]]:
+        return [
+            ("novinky", self.novinky),
+            ("dny_bez_urazu", self.days_without_accident),
+            ("rychle_akce", self.quick_actions),
+            ("souhrn", self.summary),
+            ("zkousky", self.exam_retraining),
+            ("pripominky", self.today),
+            ("nadchazejici", self.upcoming),
+            ("povinnosti_urazu", self.accident_duties),
+            ("posledni_aktivita", self.activity),
+            ("kalendar", self.calendar),
+            ("statistiky", self.stats),
+            ("kontroly", self.controls),
+            ("urazy", self.accidents),
+        ]
+
+    def _aplikuj_viditelnost_panelu(self) -> None:
+        """Skryje panely podle uložené volby. Hlavička zůstává.
+
+        Vypnutý modul přezkoušení panel zkoušek nenechá zobrazit,
+        i když ho uživatel má zaškrtnutý.
+        """
+        volba = nacti_viditelnost_panelu()
+        zkousky_povolene = is_testy_module_enabled()
+        for klic, widget in self._panely_obsahu():
+            videt = bool(volba.get(klic, True))
+            if klic == "zkousky" and not zkousky_povolene:
+                videt = False
+            widget.setVisible(videt)
+        self._sync_indicator_halves()
+
+    def _otevri_nastaveni_plochy(self) -> None:
+        dialog = NastaveniPlochyDialog(nacti_viditelnost_panelu(), self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        self._pouzit_viditelnost_panelu(dialog.volba())
+
+    def _pouzit_viditelnost_panelu(self, volba: dict[str, bool]) -> None:
+        uloz_viditelnost_panelu(volba)
+        self._aplikuj_viditelnost_panelu()
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
@@ -472,29 +548,6 @@ class DashboardPage(QWidget):
             layout.setColumnStretch(3, 1)
         self._quick_rows = rows
 
-    def _header_text_fits(self) -> bool:
-        title = self._header_title
-        subtitle = self._header_subtitle
-        if title is None or title.width() <= 0:
-            return False
-        title_need = QFontMetrics(title.font()).horizontalAdvance(title.text())
-        if title.width() + 1 < title_need:
-            return False
-        if subtitle is not None and subtitle.text():
-            needed = subtitle.heightForWidth(max(subtitle.width(), 1))
-            margins = self.header.layout().contentsMargins()
-            available = (
-                self.header.height()
-                - margins.top()
-                - margins.bottom()
-                - title.sizeHint().height()
-                - self.header.layout().spacing()
-            )
-            if available + 2 < needed:
-                return False
-            subtitle.setMinimumHeight(needed)
-        return True
-
     def _apply_header_metrics(
         self,
         icon_size: int,
@@ -538,6 +591,8 @@ class DashboardPage(QWidget):
             (60, 20, 12, 12, 10, 8),
             (60, 18, 10, 10, 8, 6),
             (48, 18, 10, 10, 8, 6),
+            (40, 16, 8, 8, 6, 6),
+            (40, 14, 8, 8, 6, 4),
         )
         if self._header_icon is None:
             candidates = tuple(
@@ -546,15 +601,114 @@ class DashboardPage(QWidget):
             )
         subtitle = self._header_subtitle
         for icon_size, title_px, left, right, gap, top in candidates:
-            if subtitle is not None:
-                subtitle.setMinimumHeight(0)
-            self._apply_header_metrics(icon_size, title_px, left, right, gap, top)
-            title = self._header_title
-            if title is not None and title.width() <= 0:
+            for compact in (False, True):
+                self._set_settings_button_compact(compact)
+                if not self._header_candidate_fits(
+                    width, icon_size, title_px, left, right, gap, top
+                ):
+                    continue
+                if subtitle is not None:
+                    subtitle.setMinimumHeight(0)
+                self._apply_header_metrics(icon_size, title_px, left, right, gap, top)
+                self._reserve_subtitle_height(width, icon_size, left, right, gap)
                 return
-            if self._header_text_fits():
-                return
+        self._set_settings_button_compact(True)
         self._apply_header_metrics(*candidates[-1])
+
+    def _text_column_width(
+        self,
+        header_width: int,
+        icon_size: int,
+        left: int,
+        right: int,
+        gap: int,
+    ) -> int:
+        icon_block = icon_size + gap if icon_size > 0 and self._header_icon is not None else 0
+        return max(0, header_width - left - right - icon_block)
+
+    def _header_candidate_fits(
+        self,
+        header_width: int,
+        icon_size: int,
+        title_px: int,
+        left: int,
+        right: int,
+        gap: int,
+        top: int,
+    ) -> bool:
+        """Rozhoduje z rozměrů kandidáta, ne z právě vykreslené šířky."""
+        column = self._text_column_width(header_width, icon_size, left, right, gap)
+        title = self._header_title
+        if title is None or column <= 0:
+            return False
+        font = QFont(title.font())
+        font.setPixelSize(title_px)
+        font.setWeight(QFont.Weight.Bold)
+        if QFontMetrics(font).horizontalAdvance(title.text()) > column + 1:
+            return False
+        button = self.settings_button
+        button_h = 0
+        if button is not None and not button.isHidden():
+            hint = button.sizeHint()
+            if hint.width() > column:
+                return False
+            button_h = hint.height()
+        subtitle = self._header_subtitle
+        if subtitle is None or not subtitle.text():
+            return True
+        text_layout = title.parentWidget().layout() if title.parentWidget() else None
+        text_gap = text_layout.spacing() if text_layout is not None else 6
+        gaps = text_gap + (text_gap if button_h else 0)
+        available = (
+            self.header.height()
+            - top
+            - top
+            - QFontMetrics(font).height()
+            - gaps
+            - button_h
+        )
+        needed = subtitle.heightForWidth(column)
+        return available + 2 >= needed
+
+    def _reserve_subtitle_height(
+        self,
+        header_width: int,
+        icon_size: int,
+        left: int,
+        right: int,
+        gap: int,
+    ) -> None:
+        subtitle = self._header_subtitle
+        column = self._text_column_width(header_width, icon_size, left, right, gap)
+        if subtitle is None or not subtitle.text() or column <= 0:
+            return
+        subtitle.setMinimumHeight(subtitle.heightForWidth(column))
+
+    def _set_settings_button_compact(self, compact: bool) -> None:
+        button = self.settings_button
+        if button is None:
+            return
+        style = (
+            "min-height: 22px; padding: 0px 4px; font-size: 11px; "
+            "font-weight: 600; color: #174a8b;"
+            if compact
+            else ""
+        )
+        if button.styleSheet() != style:
+            button.setStyleSheet(style)
+            button.style().unpolish(button)
+            button.style().polish(button)
+            button.updateGeometry()
+        icon = 14 if compact else 16
+        if button.iconSize().width() != icon:
+            button.setIcon(ikona_ozubeneho_kola(icon))
+            button.setIconSize(QSize(icon, icon))
+
+    def _settings_button_fits(self) -> bool:
+        button = self.settings_button
+        if button is None or button.isHidden():
+            return True
+        return button.width() + 1 >= button.sizeHint().width()
 
     def _sync_top_row(self) -> None:
         """Pracovní plocha ≈ Po termínu + Dnes, uvolněná šířka patří novinkám."""
@@ -727,4 +881,4 @@ class DashboardPage(QWidget):
         ]:
             if hasattr(widget, "refresh"):
                 widget.refresh()
-        self._sync_indicator_halves()
+        self._aplikuj_viditelnost_panelu()
