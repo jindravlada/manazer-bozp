@@ -336,7 +336,7 @@ class CiziZamestnanecDialogTestCase(unittest.TestCase):
         self.assertIn("OHLÁŠENÍ", titles)
         self.assertNotIn(OBLIGATION_LABELS[OBLIGATION_OO_OHLASENI], titles)
         self.assertNotIn("ZÁZNAM O PRACOVNÍM ÚRAZU", titles)
-        self.assertNotIn("NEMOCENSKÉ POJIŠTĚNÍ", titles)
+        self.assertNotIn("ČSSZ / ÚSSZ – nemocenské pojištění", titles)
         self.assertNotIn("ZÁKONNÁ POJIŠŤOVNA", titles)
         self.assertNotIn("AKTUALIZACE ZÁZNAMU PO UKONČENÍ DPN", titles)
         group = next(box for box in dialog.findChildren(QGroupBox) if box.title() == NOTICE_LABEL)

@@ -66,6 +66,16 @@ _CHYBA_OBDOBI = "Období DPN nebylo nalezeno."
 _CHYBA_DATUM = "Datum odeslání podkladů není platné."
 _CHYBA_UDAJ = "Údaj odeslání podkladů není platný."
 _CHYBA_ZPUSOB = "Způsob odeslání podkladů není platný."
+_CHYBA_USEK = "K datu odeslání není souvislý úsek DPN."
+_CHYBA_VYPOCET = "Úseky DPN nelze spočítat. Datum odeslání nelze ověřit."
+TEXT_DATUM_PRED_ZACATKEM = (
+    "Datum odeslání předchází začátku tohoto úseku DPN. "
+    "Povinnost tím není splněná. Datum upravte nebo vymažte."
+)
+TEXT_DATUM_V_BUDOUCNOSTI = (
+    "Datum odeslání je v budoucnosti. "
+    "Povinnost tím není splněná. Datum upravte nebo vymažte."
+)
 
 
 class NemocenskeChyba(Exception):
@@ -139,6 +149,46 @@ class VysledekEvidenceOdeslani:
     historicka: OdeslaniPodkladuNemocenskeho | None
 
 
+def duvod_data_odeslani(
+    datum: date | None,
+    zahajeni: date,
+    rozhodny_den: date,
+) -> str | None:
+    """Prázdný text znamená datum v pořádku. Odeslání před 15. dnem zůstává platné.
+
+    Datum nesmí předcházet začátku úseku ani ležet za rozhodným dnem.
+    Konec DPN se nehlídá: podklady lze odeslat i po návratu do práce.
+    """
+    if datum is None:
+        return None
+    if isinstance(datum, datetime) or not isinstance(datum, date):
+        return _CHYBA_DATUM
+    if isinstance(zahajeni, datetime) or not isinstance(zahajeni, date):
+        return _CHYBA_DATUM
+    if isinstance(rozhodny_den, datetime) or not isinstance(rozhodny_den, date):
+        return _CHYBA_DATUM
+    if datum > rozhodny_den:
+        return TEXT_DATUM_V_BUDOUCNOSTI
+    if datum < zahajeni:
+        return TEXT_DATUM_PRED_ZACATKEM
+    return None
+
+
+def nektery_usek_vyzaduje_neodeslane(
+    accident_id: int,
+    *,
+    rozhodny_den: date,
+) -> bool:
+    """True, když aspoň jeden souvislý úsek podklady vyžaduje a nemá je odeslané.
+
+    Historická evidence úsek nesplňuje. Neplatný výpočet povinnost nevytváří.
+    """
+    vysledek = stav_odeslani_useku(accident_id, rozhodny_den=rozhodny_den)
+    if not vysledek.lze_vypocitat:
+        return False
+    return any(usek.vyzadovana and not usek.splneno for usek in vysledek.useky)
+
+
 def evidence_nemocenskeho_je_aktivni() -> bool:
     """Nové rozhraní až po úspěšném převodu. Neúspěch příznak nezapíše."""
     from core.database.database_initializer import _data_migration_applied
@@ -183,14 +233,19 @@ def ulozit_odeslani_useku(
     zpusob: str | None,
     upresneni: str | None,
     datum_text: str | None = None,
+    rozhodny_den: date | None = None,
 ) -> None:
     """Zapíše odeslání identity úseku. Prázdné údaje řádek smažou.
 
     ``period_id`` prázdné je úsek začínající prvotní DPN. Historickou
-    evidenci tato funkce nemění ani na úsek nepřenáší.
+    evidenci tato funkce nemění ani na úsek nepřenáší. Datum před začátkem
+    úseku nebo za rozhodným dnem se nezapíše. Už uložené datum se při
+    pozdější změně DPN samo nemaže.
     """
     from core.database.session import transaction
 
+    if datum is not None:
+        _odmitnout_neplatne_datum(accident_id, period_id, datum, rozhodny_den)
     with transaction() as session:
         _vyzadovat_uraz(session, accident_id)
         _vyzadovat_obdobi(session, accident_id, period_id)
@@ -291,7 +346,7 @@ def stav_odeslani_useku(
         odeslani = _pro_identitu(evidence.useky, klic)
         if odeslani is not None:
             pouzite.add(klic)
-        prirazene.append(_stav_useku(usek, odeslani))
+        prirazene.append(_stav_useku(usek, odeslani, rozhodny_den))
     neprirazena = tuple(
         zaznam
         for zaznam in evidence.useky
@@ -309,6 +364,7 @@ def stav_odeslani_useku(
 def _stav_useku(
     usek: UsekPodkladuNemocenskeho,
     odeslani: OdeslaniPodkladuNemocenskeho | None,
+    rozhodny_den: date,
 ) -> StavOdeslaniUseku:
     return StavOdeslaniUseku(
         identita_zdroj=usek.identita_zdroj,
@@ -319,8 +375,56 @@ def _stav_useku(
         probiha=usek.probiha,
         vyzadovana=usek.vyzadovana,
         odeslani=odeslani,
-        splneno=bool(odeslani and odeslani.je_splneno()),
+        splneno=_odeslani_splnuje_usek(odeslani, usek.zahajeni, rozhodny_den),
     )
+
+
+def _odeslani_splnuje_usek(
+    odeslani: OdeslaniPodkladuNemocenskeho | None,
+    zahajeni: date,
+    rozhodny_den: date,
+) -> bool:
+    """Chronologicky neplatné datum úsek nesplní, i když řádek zůstane uložený."""
+    if odeslani is None or not odeslani.je_splneno():
+        return False
+    if odeslani.datum is None:
+        return True
+    return duvod_data_odeslani(odeslani.datum, zahajeni, rozhodny_den) is None
+
+
+def _odmitnout_neplatne_datum(
+    accident_id: int,
+    period_id: int | None,
+    datum: date,
+    rozhodny_den: date | None,
+) -> None:
+    if rozhodny_den is None:
+        raise NemocenskeChyba(_CHYBA_DATUM)
+    vypocet = vypocitat_podklady_nemocenskeho(
+        accident_id,
+        rozhodny_den=rozhodny_den,
+    )
+    if not vypocet.lze_vypocitat:
+        raise NemocenskeChyba(_CHYBA_VYPOCET)
+    zahajeni = None
+    for usek in vypocet.useky:
+        if period_id is None:
+            shoda = (
+                usek.identita_zdroj == ZDROJ_PRVOTNI and usek.identita_obdobi is None
+            )
+        else:
+            shoda = (
+                usek.identita_zdroj == ZDROJ_OPAKOVANE
+                and usek.identita_obdobi == period_id
+            )
+        if shoda:
+            zahajeni = usek.zahajeni
+            break
+    if zahajeni is None:
+        raise NemocenskeChyba(_CHYBA_USEK)
+    duvod = duvod_data_odeslani(datum, zahajeni, rozhodny_den)
+    if duvod:
+        raise NemocenskeChyba(duvod)
 
 
 def _pro_identitu(

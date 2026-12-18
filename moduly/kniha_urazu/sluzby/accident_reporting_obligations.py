@@ -1753,7 +1753,18 @@ def _cssz_required_unsent(
     saved_data: dict[str, Any] | None,
     today: date,
 ) -> bool:
-    """Povinné a dosud neodeslané podklady k nemocenskému, bez vlastní lhůty."""
+    """Povinné a dosud neodeslané podklady k nemocenskému, bez vlastní lhůty.
+
+    Po migraci rozhodují souvislé úseky. Do té doby zůstává původní řádek.
+    """
+    from moduly.kniha_urazu.sluzby.accident_dpn_nemocenske_evidence import (
+        evidence_nemocenskeho_je_aktivni,
+        nektery_usek_vyzaduje_neodeslane,
+    )
+
+    accident_id = getattr(accident, "id", None)
+    if evidence_nemocenskeho_je_aktivni() and accident_id is not None:
+        return nektery_usek_vyzaduje_neodeslane(int(accident_id), rozhodny_den=today)
     if not cssz_nemocenske_is_required(accident, today=today):
         return False
     row = rows_by_key.get(OBLIGATION_CSSZ_USSZ_NEMOCENSKE)

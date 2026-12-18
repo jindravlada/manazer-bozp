@@ -27,6 +27,8 @@ ITEM_TYPE_ACCIDENT_UPDATED_RECORD_DISTRIBUTION = (
     "accident_updated_record_distribution"
 )
 ITEM_TYPE_ACCIDENT_RECORD_OBLIGATION = "accident_record_obligation"
+ITEM_TYPE_ACCIDENT_SICKNESS_DOCUMENTS = "accident_sickness_documents"
+NAZEV_NEMOCENSKEHO_POJISTENI = "ČSSZ / ÚSSZ – nemocenské pojištění"
 ACCIDENT_ATTENTION_ITEM_TYPES = frozenset(
     {
         ITEM_TYPE_ACCIDENT_DPN_RECORD_UPDATE,
@@ -34,6 +36,7 @@ ACCIDENT_ATTENTION_ITEM_TYPES = frozenset(
         ITEM_TYPE_ACCIDENT_SIGNED_RECORD,
         ITEM_TYPE_ACCIDENT_UPDATED_RECORD_DISTRIBUTION,
         ITEM_TYPE_ACCIDENT_RECORD_OBLIGATION,
+        ITEM_TYPE_ACCIDENT_SICKNESS_DOCUMENTS,
     }
 )
 # Zpětná kompatibilita staršího interního názvu.
@@ -62,6 +65,7 @@ TYPE_LABELS = {
         "Distribuce aktualizovaného záznamu"
     ),
     ITEM_TYPE_ACCIDENT_RECORD_OBLIGATION: "Povinnost aktualizace záznamu",
+    ITEM_TYPE_ACCIDENT_SICKNESS_DOCUMENTS: NAZEV_NEMOCENSKEHO_POJISTENI,
 }
 
 SOURCE_LABEL_AUDIT = "Audit systému řízení"

@@ -180,6 +180,7 @@ class AccidentDpnSicknessSendTests(unittest.TestCase):
             cas=None,
             zpusob=None,
             upresneni=None,
+            rozhodny_den=ROZHODNY,
         )
         with self.assertRaises(MigraceNemocenskehoChyba):
             migrovat_odeslani_nemocenskeho()
@@ -282,6 +283,7 @@ class AccidentDpnSicknessSendTests(unittest.TestCase):
             cas="09:00",
             zpusob="E-mail",
             upresneni=None,
+            rozhodny_den=ROZHODNY,
         )
         opraveny = stav_odeslani_useku(accident_id, rozhodny_den=ROZHODNY)
         self.assertEqual(opraveny.useky[0].odeslani.datum, date(2026, 1, 18))
@@ -360,6 +362,7 @@ class AccidentDpnSicknessSendTests(unittest.TestCase):
             cas=None,
             zpusob="Datová schránka",
             upresneni=None,
+            rozhodny_den=ROZHODNY,
         )
 
     def _accident(

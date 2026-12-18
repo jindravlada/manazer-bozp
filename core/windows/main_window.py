@@ -684,6 +684,7 @@ class MainWindow(QMainWindow):
             ITEM_TYPE_ACCIDENT_DPN_RECORD_UPDATE,
             ITEM_TYPE_ACCIDENT_EXTRAORDINARY_EXAM,
             ITEM_TYPE_ACCIDENT_RECORD_OBLIGATION,
+            ITEM_TYPE_ACCIDENT_SICKNESS_DOCUMENTS,
             ITEM_TYPE_ACCIDENT_SIGNED_RECORD,
             ITEM_TYPE_ACCIDENT_UPDATED_RECORD_DISTRIBUTION,
             ITEM_TYPE_AUDIT,
@@ -776,6 +777,13 @@ class MainWindow(QMainWindow):
                 target_tab=metadata.get("target_tab"),
                 focus_kind=metadata.get("kind"),
                 focus_child_id=metadata.get("child_id"),
+            )
+            return
+        if item_type == ITEM_TYPE_ACCIDENT_SICKNESS_DOCUMENTS and entity_id is not None:
+            metadata = getattr(item, "open_metadata", None) or {}
+            self._open_accident_reporting_by_id(
+                int(entity_id),
+                focus_obligation_key=metadata.get("obligation_key"),
             )
             return
         if item_type == ITEM_TYPE_ACCIDENT_RECORD_OBLIGATION and entity_id is not None:

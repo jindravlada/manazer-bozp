@@ -1,6 +1,5 @@
 """Rozhraní podkladů k nemocenskému po souvislých úsecích DPN.
 
-Pracovní plochu, Agendu a barvu řádku v seznamu úrazů nemění.
 Bez příznaku migrace zůstává původní jeden řádek.
 """
 
@@ -132,6 +131,10 @@ class AccidentDpnSicknessUiTests(unittest.TestCase):
         self._migruj()
         dialog = self._dialog(accident)
         dialog.obnov_nemocenske_ulozena(ROZHODNY)
+        self.assertEqual(
+            dialog._obal_nemocenskeho.title(),
+            "ČSSZ / ÚSSZ – nemocenské pojištění",
+        )
         stav = self._stavy(dialog)
         self.assertEqual(stav, [STAV_NEVZNIKLA])
         self.assertIn("#eef2f6", self._styly(dialog)[0])
@@ -291,7 +294,7 @@ class AccidentDpnSicknessUiTests(unittest.TestCase):
         dialog.reject()
         self.assertEqual(self._pocet_odeslani(accident.id), 1)
 
-    def test_otevreni_nezapise_a_souhrn_seznamu_novou_tabulku_necte(self) -> None:
+    def test_otevreni_nezapise_a_souhrn_seznamu_cte_nesplneny_usek(self) -> None:
         accident = self._create(date(2026, 1, 1), date(2026, 1, 10))
         self._period(accident.id, date(2026, 3, 1), date(2026, 3, 20))
         self._migruj()
@@ -303,7 +306,7 @@ class AccidentDpnSicknessUiTests(unittest.TestCase):
         self.assertEqual(self._pocet_odeslani(accident.id), pred)
         nacteny = self._nacteny(accident.id)
         self.assertFalse(cssz_nemocenske_is_required(nacteny, today=ROZHODNY))
-        self.assertFalse(
+        self.assertTrue(
             _cssz_required_unsent(nacteny, {}, None, ROZHODNY)
         )
 

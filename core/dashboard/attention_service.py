@@ -12,6 +12,8 @@ from core.dashboard.attention_item import (
     ITEM_TYPE_ACCIDENT_EXTRAORDINARY_EXAM,
     ITEM_TYPE_ACCIDENT_SIGNED_RECORD,
     ITEM_TYPE_ACCIDENT_RECORD_OBLIGATION,
+    ITEM_TYPE_ACCIDENT_SICKNESS_DOCUMENTS,
+    NAZEV_NEMOCENSKEHO_POJISTENI,
     ITEM_TYPE_ACCIDENT_UPDATED_RECORD_DISTRIBUTION,
     ACCIDENT_ATTENTION_ITEM_TYPES,
     ITEM_TYPE_AUDIT,
@@ -1370,6 +1372,81 @@ def get_state_supervision_reminder_items(
         return []
 
 
+def _rozsah_useku_nemocenskeho(zahajeni: date, ukonceni: date | None) -> str:
+    zacatek = zahajeni.strftime("%d.%m.%Y")
+    konec = "dosud" if ukonceni is None else ukonceni.strftime("%d.%m.%Y")
+    return f"{zacatek}–{konec}"
+
+
+def _identita_upozorneni_nemocenskeho(accident_id: int, period_id: int | None) -> str:
+    obdobi = "prvotni" if period_id is None else f"opakovane:{int(period_id)}"
+    return f"accident-sickness-documents:{int(accident_id)}:{obdobi}"
+
+
+def _from_accident_sickness_documents(today: date) -> list[AttentionItem]:
+    """Jedno upozornění na každý povinný neodeslaný úsek. Bez lhůty a bez úkolu.
+
+    Vzniká výpočtem k rozhodnému dni, takže 15. den DPN ho vytvoří i bez úpravy
+    úrazu. Historická evidence úsek nesplňuje. Bez migrace se nic nepřidává.
+    """
+    from moduly.kniha_urazu.sluzby.accident_dpn_nemocenske_evidence import (
+        evidence_nemocenskeho_je_aktivni,
+        stav_odeslani_useku,
+    )
+    from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
+        OBLIGATION_CSSZ_USSZ_NEMOCENSKE,
+    )
+    from moduly.kniha_urazu.sluzby.accident_service import accident_service
+
+    if not evidence_nemocenskeho_je_aktivni():
+        return []
+    items: list[AttentionItem] = []
+    for accident in accident_service.get_all():
+        vysledek = stav_odeslani_useku(int(accident.id), rozhodny_den=today)
+        if not vysledek.lze_vypocitat:
+            continue
+        number = (getattr(accident, "number", None) or "").strip() or str(accident.id)
+        for usek in vysledek.useky:
+            if not usek.vyzadovana or usek.splneno:
+                continue
+            rozsah = _rozsah_useku_nemocenskeho(usek.zahajeni, usek.ukonceni)
+            title = (
+                f"{NAZEV_NEMOCENSKEHO_POJISTENI} – pracovní úraz č. {number}, "
+                f"DPN {rozsah}"
+            )
+            identity = _identita_upozorneni_nemocenskeho(
+                int(accident.id),
+                usek.identita_obdobi,
+            )
+            items.append(
+                AttentionItem(
+                    item_type=ITEM_TYPE_ACCIDENT_SICKNESS_DOCUMENTS,
+                    source_type=ITEM_TYPE_ACCIDENT_SICKNESS_DOCUMENTS,
+                    source_id=int(accident.id),
+                    title=title,
+                    date=None,
+                    subtitle=SOURCE_LABEL_KNIHA_URAZU,
+                    status="",
+                    priority="",
+                    open_metadata={
+                        "source_type": ITEM_TYPE_ACCIDENT_SICKNESS_DOCUMENTS,
+                        "source_id": int(accident.id),
+                        "obligation_key": OBLIGATION_CSSZ_USSZ_NEMOCENSKE,
+                        "open_reporting": True,
+                        "identity": identity,
+                    },
+                    sort_key=build_sort_key(
+                        None,
+                        item_type=ITEM_TYPE_ACCIDENT_SICKNESS_DOCUMENTS,
+                        title=title,
+                        source_id=int(accident.id),
+                    ),
+                    identity_key=identity,
+                )
+            )
+    return items
+
+
 def get_attention_items(*, today: date | None = None) -> list[AttentionItem]:
     """Vrátí položky pro Nadcházející včetně upozornění na měsíc Ročního plánu.
 
@@ -1403,6 +1480,7 @@ def get_attention_items(*, today: date | None = None) -> list[AttentionItem]:
         + _from_state_supervision_upcoming(today)
         + _from_accident_dpn_record_updates(today)
         + _from_accident_extraordinary_exams(today)
+        + _from_accident_sickness_documents(today)
         + povinnosti_aktualizaci
         + _from_accident_signed_records(today)
         + _from_accident_updated_record_distribution(today)

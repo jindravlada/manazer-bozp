@@ -423,7 +423,7 @@ class CsszDialogPersistenceTestCase(unittest.TestCase):
     def _status_texts(self, dialog: SetreniDialog) -> list[str]:
         texts: list[str] = []
         for box in dialog.findChildren(QGroupBox):
-            if box.title() == CSSZ_LABEL or box.title() == "NEMOCENSKÉ POJIŠTĚNÍ":
+            if box.title() == CSSZ_LABEL or box.title() == "ČSSZ / ÚSSZ – nemocenské pojištění":
                 texts.extend(label.text() for label in box.findChildren(QLabel))
         return texts
 
@@ -442,7 +442,10 @@ class CsszDialogPersistenceTestCase(unittest.TestCase):
         ):
             dialog = SetreniDialog(accident=accident)
         self.assertFalse(self._visible_cssz(dialog))
-        self.assertNotIn("NEMOCENSKÉ POJIŠTĚNÍ", [box.title() for box in dialog.findChildren(QGroupBox)])
+        self.assertNotIn(
+            "ČSSZ / ÚSSZ – nemocenské pojištění",
+            [box.title() for box in dialog.findChildren(QGroupBox)],
+        )
 
     def test_visible_with_dpn_od_and_optional_status(self) -> None:
         today = date.today()

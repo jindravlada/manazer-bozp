@@ -134,6 +134,7 @@ from moduly.kniha_urazu.sluzby.investigation_service import investigation_servic
 from moduly.kniha_urazu.zobrazeni_aktualizaci_zaznamu import (
     NAHLED_BEZPECNOSTNI_VETA,
     NAZVY_STAVU,
+    SKUPINA_NEMOCENSKE,
     STYL_STAVU,
     SEKCE_ZAZNAMY,
     BlokVerze,
@@ -588,6 +589,9 @@ class SetreniDialog(QDialog):
 
     def _persist(self) -> bool:
         """Společný zápis pro Uložit, Uložit a zavřít i Uložit v dotazu při zavření."""
+        from moduly.kniha_urazu.sluzby.accident_dpn_nemocenske_evidence import (
+            NemocenskeChyba,
+        )
         navrhy = []
         evidence = []
         zruseni = None
@@ -648,6 +652,9 @@ class SetreniDialog(QDialog):
                 self._nastav_dostupnost_aktualizace()
         except VerzeZaznamuChyba as exc:
             QMessageBox.warning(self, "Aktualizace záznamu", str(exc))
+            return False
+        except NemocenskeChyba as exc:
+            QMessageBox.warning(self, SKUPINA_NEMOCENSKE, str(exc))
             return False
         except Exception as exc:
             QMessageBox.warning(
@@ -3756,10 +3763,26 @@ class SetreniDialog(QDialog):
         return label
 
     def _zamirit_na_povinnost(self) -> None:
+        if self._focus_obligation_key == OBLIGATION_CSSZ_USSZ_NEMOCENSKE:
+            self._zamirit_na_nemocenske()
+            return
         if getattr(self, "_nahled_rozlozeni", False):
             self._zamirit_na_aktualizaci()
             return
         self._focus_obligation_row(self._focus_obligation_key)
+
+    def _zamirit_na_nemocenske(self) -> None:
+        cil = self._obal_nemocenskeho
+        if cil is None:
+            return
+        if hasattr(cil, "nastav_rozbaleni") and not cil.je_rozbaleny():
+            cil.nastav_rozbaleni(True)
+        scroll = getattr(self, "_ohlaseni_scroll", None)
+        if scroll is not None:
+            scroll.ensureWidgetVisible(cil)
+        sekce = self.sekce_nemocenskeho
+        if sekce is not None and sekce.bloky():
+            sekce.bloky()[0].datum.setFocus()
 
     def _zamirit_na_aktualizaci(self) -> None:
         poradi = getattr(self, "_focus_poradi", None)
@@ -4070,7 +4093,7 @@ class SetreniDialog(QDialog):
         if self._nova_evidence_nemocenskeho and self.sekce_nemocenskeho is not None:
             self._pridej_skupinu_nahledu(
                 layout,
-                "NEMOCENSKÉ POJIŠTĚNÍ",
+                SKUPINA_NEMOCENSKE,
                 [self.sekce_nemocenskeho],
             )
             self._obal_nemocenskeho = self.nahled_bloky[-1]
@@ -4080,12 +4103,13 @@ class SetreniDialog(QDialog):
             if nemocenske:
                 self._pridej_skupinu_nahledu(
                     layout,
-                    "NEMOCENSKÉ POJIŠTĚNÍ",
+                    SKUPINA_NEMOCENSKE,
                     [
                         self._admin_row_group(row, "odeslání")
                         for row in nemocenske
                     ],
                 )
+                self._obal_nemocenskeho = self.nahled_bloky[-1]
 
         oddelovac = QLabel(SEKCE_ZAZNAMY)
         oddelovac.setObjectName("SectionTitle")
@@ -5568,7 +5592,7 @@ class SetreniDialog(QDialog):
             self.zakonna_together_checkbox = None
 
         if self._nova_evidence_nemocenskeho and self.sekce_nemocenskeho is not None:
-            nemocenske = QGroupBox("NEMOCENSKÉ POJIŠTĚNÍ")
+            nemocenske = QGroupBox(SKUPINA_NEMOCENSKE)
             nemocenske_layout = QVBoxLayout(nemocenske)
             nemocenske_layout.addWidget(self.sekce_nemocenskeho)
             layout.addWidget(nemocenske)
@@ -5579,11 +5603,12 @@ class SetreniDialog(QDialog):
                 row for row in self.admin_nemocenske_rows if self._admin_row_relevant(row)
             ]
             if visible_nemocenske_rows:
-                nemocenske = QGroupBox("NEMOCENSKÉ POJIŠTĚNÍ")
+                nemocenske = QGroupBox(SKUPINA_NEMOCENSKE)
                 nemocenske_layout = QVBoxLayout(nemocenske)
                 for row in visible_nemocenske_rows:
                     nemocenske_layout.addWidget(self._admin_row_group(row, "odeslání"))
                 layout.addWidget(nemocenske)
+                self._obal_nemocenskeho = nemocenske
 
         layout.addStretch()
         scroll.setWidget(content)

@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from core.dashboard.attention_item import NAZEV_NEMOCENSKEHO_POJISTENI
 from core.theme.status_colors import STATUS_WARNING_BG, STATUS_WARNING_TEXT
 from moduly.kniha_urazu.modely.accident_record_version import (
     DRUH_PRVOTNI,
@@ -49,7 +50,7 @@ NAHLED_BEZPECNOSTNI_VETA = (
 
 SKUPINA_OHLASENI = "OHLÁŠENÍ"
 SKUPINA_POJISTOVNA = "ZÁKONNÁ POJIŠŤOVNA"
-SKUPINA_NEMOCENSKE = "NEMOCENSKÉ POJIŠTĚNÍ"
+SKUPINA_NEMOCENSKE = NAZEV_NEMOCENSKEHO_POJISTENI
 SKUPINY_NAD_VERZEMI = (
     SKUPINA_OHLASENI,
     SKUPINA_POJISTOVNA,

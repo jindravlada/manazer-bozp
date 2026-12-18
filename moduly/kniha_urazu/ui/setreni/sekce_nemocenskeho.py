@@ -16,7 +16,9 @@ from moduly.kniha_urazu.sluzby.accident_dpn_nemocenske import useky_podkladu_nem
 from moduly.kniha_urazu.sluzby.accident_dpn_nemocenske_evidence import (
     PRIRAZENI_USEK,
     ZPUSOBY_ODESLANI,
+    NemocenskeChyba,
     OdeslaniPodkladuNemocenskeho,
+    duvod_data_odeslani,
     nacist_evidenci_odeslani,
     ulozit_odeslani_useku,
 )
@@ -91,6 +93,8 @@ class _BlokUseku(QGroupBox):
         self.setObjectName("UsekNemocenskeho")
         self.zdroj = ZDROJ_PRVOTNI
         self.period_id: int | None = None
+        self.zahajeni: date | None = None
+        self.rozhodny_den: date | None = None
         self.vyzadovana = False
         self.vyjimka = False
         self._predano_puvodni: bool | None = None
@@ -110,6 +114,11 @@ class _BlokUseku(QGroupBox):
         self.puvodni_datum.hide()
         self.datum = NullableDateEdit()
         self.datum.setObjectName("DatumOdeslaniNemocenskeho")
+        self.upozorneni = QLabel()
+        self.upozorneni.setObjectName("UpozorneniDataNemocenskeho")
+        self.upozorneni.setWordWrap(True)
+        self.upozorneni.setStyleSheet("color: #b45309;")
+        self.upozorneni.hide()
         self.cas = QLineEdit()
         self.cas.setPlaceholderText("např. 14:35")
         self.zpusob = QComboBox()
@@ -124,6 +133,7 @@ class _BlokUseku(QGroupBox):
         form.addRow(self.stav)
         form.addRow("Délka:", self.delka)
         form.addRow("Datum odeslání:", self.datum)
+        form.addRow(self.upozorneni)
         form.addRow(self.puvodni_datum)
         form.addRow("Čas odeslání:", self.cas)
         form.addRow("Způsob odeslání:", self.zpusob)
@@ -148,9 +158,12 @@ class _BlokUseku(QGroupBox):
         vyzadovana: bool,
         vyjimka: bool,
         probiha: bool = False,
+        rozhodny_den: date | None = None,
     ) -> None:
         self.zdroj = zdroj
         self.period_id = period_id
+        self.zahajeni = zahajeni
+        self.rozhodny_den = rozhodny_den
         self.vyzadovana = vyzadovana
         self.vyjimka = vyjimka
         konec = None if probiha and ukonceni is None else ukonceni
@@ -200,9 +213,19 @@ class _BlokUseku(QGroupBox):
         self._nacitani = False
         self._obnov_stav()
 
+    def duvod_data(self) -> str | None:
+        if self.zahajeni is None or self.rozhodny_den is None:
+            return None
+        return duvod_data_odeslani(
+            self.datum.get_date(),
+            self.zahajeni,
+            self.rozhodny_den,
+        )
+
     def odeslano(self) -> bool:
-        if self.datum.get_date() is not None:
-            return True
+        datum = self.datum.get_date()
+        if datum is not None:
+            return self.duvod_data() is None
         if self.vymazano:
             return False
         return bool(
@@ -251,6 +274,7 @@ class _BlokUseku(QGroupBox):
             zpusob=str(self.zpusob.currentData() or ""),
             upresneni=self.upresneni.text(),
             datum_text=datum_text,
+            rozhodny_den=self.rozhodny_den,
         )
         if datum is not None:
             self._predano_puvodni = True
@@ -300,6 +324,13 @@ class _BlokUseku(QGroupBox):
         )
         self.stav.setText(text)
         self.stav.setStyleSheet(_STYL[druh])
+        duvod = self.duvod_data()
+        if duvod:
+            self.upozorneni.setText(duvod)
+            self.upozorneni.show()
+        else:
+            self.upozorneni.clear()
+            self.upozorneni.hide()
 
 
 class SekceNemocenskeho(QWidget):
@@ -335,6 +366,12 @@ class SekceNemocenskeho(QWidget):
     def uloz(self) -> None:
         if self._accident_id is None:
             return
+        for blok in self._bloky:
+            if not blok.lze_ulozit():
+                continue
+            duvod = blok.duvod_data()
+            if duvod:
+                raise NemocenskeChyba(duvod)
         for blok in self._bloky:
             blok.uloz(self._accident_id)
 
@@ -402,6 +439,7 @@ class SekceNemocenskeho(QWidget):
                     vyzadovana=usek.vyzadovana,
                     vyjimka=vysledek.vyjimka_cizi_zamestnanec,
                     probiha=usek.probiha,
+                    rozhodny_den=rozhodny_den,
                 )
                 klic = (usek.identita_zdroj, usek.identita_obdobi)
                 if klic in rozpracovane:
