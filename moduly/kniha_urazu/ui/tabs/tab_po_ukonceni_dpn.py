@@ -193,10 +193,6 @@ def souhrn_mimoradnych_prohlidek(stavy, rozhodny_den: date | None):
         return SOUHRN_VSE_SPLNENO, _styl_souhrnu("done")
     return SOUHRN_NENI_VYZHADOVANA, _styl_souhrnu("done")
 
-BANNER_STYLE_DEADLINE = (
-    "font-weight: bold; color: #7a4b00; background: #fff3cd; "
-    "border: 1px solid #d6b656; border-radius: 3px; padding: 8px;"
-)
 BANNER_STYLE_DEADLINE_WAIT = (
     "font-weight: bold; color: #5c5c5c; background: #f4f4f4; "
     "border: 1px solid #d0d0d0; border-radius: 3px; padding: 8px;"
@@ -208,6 +204,43 @@ EXAM_DEADLINE_UNTIL_LABEL = (
 EXAM_DEADLINE_NEED_RETURN = (
     "Pro stanovení termínu zadejte datum skutečného návratu do práce."
 )
+TEXT_PROHLIDKA_PROVEDENA = "Mimořádná pracovnělékařská prohlídka provedena."
+TEXT_SPLNENO_V_TERMINU = "Splněno v termínu."
+TEXT_SPLNENO_PO_TERMINU = "Splněno po termínu."
+
+
+def signalizace_terminu_prohlidky(
+    *,
+    lhuta: date | None,
+    provedeno: date | None,
+    rozhodny_den: date | None,
+) -> tuple[str, str]:
+    """Barva a text termínu uvnitř bloku. Výpočet lhůty nemění.
+
+    Oranžová je nesplněná prohlídka před termínem i v den termínu.
+    Červená je nesplněná prohlídka po termínu. Zelená je provedená prohlídka.
+    """
+    if provedeno is not None:
+        return _text_provedene_prohlidky(lhuta, provedeno), _styl_souhrnu("done")
+    if lhuta is None:
+        return EXAM_DEADLINE_NEED_RETURN, BANNER_STYLE_DEADLINE_WAIT
+    text = f"{EXAM_DEADLINE_UNTIL_LABEL}\n{ceske_datum(lhuta)}"
+    if rozhodny_den is not None and lhuta < rozhodny_den:
+        return text, _styl_souhrnu("overdue")
+    return text, _styl_souhrnu("pending")
+
+
+def _text_provedene_prohlidky(lhuta: date | None, provedeno: date) -> str:
+    radky = [TEXT_PROHLIDKA_PROVEDENA]
+    if lhuta is None:
+        radky.append(f"Provedeno: {ceske_datum(provedeno)}")
+        return "\n".join(radky)
+    radky.append(f"Termín: {ceske_datum(lhuta)} | Provedeno: {ceske_datum(provedeno)}")
+    if provedeno > lhuta:
+        radky.append(TEXT_SPLNENO_PO_TERMINU)
+    else:
+        radky.append(TEXT_SPLNENO_V_TERMINU)
+    return "\n".join(radky)
 
 RESPONSIBILITY_HINT = (
     "Navržený rozsah náhrady je stanovisko zaměstnavatele před řešením "
@@ -738,15 +771,13 @@ class TabPoUkonceniDpn(QWidget):
         self._obnov_zahlavi_bloku()
 
     def _update_exam_deadline_notice(self, state: dict) -> None:
-        deadline = parse_saved_date(state.get(CARE_EXAM_DEADLINE))
-        if deadline is None:
-            self.exam_deadline_label.setText(EXAM_DEADLINE_NEED_RETURN)
-            self.exam_deadline_label.setStyleSheet(BANNER_STYLE_DEADLINE_WAIT)
-            return
-        self.exam_deadline_label.setText(
-            f"{EXAM_DEADLINE_UNTIL_LABEL}\n{deadline.strftime('%d.%m.%Y')}"
+        text, styl = signalizace_terminu_prohlidky(
+            lhuta=parse_saved_date(state.get(CARE_EXAM_DEADLINE)),
+            provedeno=self.exam_date.get_date(),
+            rozhodny_den=self._rozhodny_den,
         )
-        self.exam_deadline_label.setStyleSheet(BANNER_STYLE_DEADLINE)
+        self.exam_deadline_label.setText(text)
+        self.exam_deadline_label.setStyleSheet(styl)
 
     def get_dpn_record_update(self):
         if not self._puvodni_aktualizace_povolena:
@@ -1115,13 +1146,11 @@ class TabPoUkonceniDpn(QWidget):
         lhuta = ""
         styl = BANNER_STYLE_DEADLINE_WAIT
         if stav.povinnost is not None and stav.povinnost.vyzadovana:
-            if stav.povinnost.lhuta is None:
-                lhuta = EXAM_DEADLINE_NEED_RETURN
-            else:
-                lhuta = (
-                    f"{EXAM_DEADLINE_UNTIL_LABEL}\n{ceske_datum(stav.povinnost.lhuta)}"
-                )
-                styl = BANNER_STYLE_DEADLINE
+            lhuta, styl = signalizace_terminu_prohlidky(
+                lhuta=stav.povinnost.lhuta,
+                provedeno=stav.povinnost.datum_prohlidky,
+                rozhodny_den=self._rozhodny_den,
+            )
         blok.nastav_texty(
             pokracovani=pokracovani,
             historie=self._text_historie(stav),

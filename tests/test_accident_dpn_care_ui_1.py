@@ -36,14 +36,22 @@ with patch.object(Path, "home", return_value=_TMP):
         AccidentDpnCareShared,
     )
     from moduly.kniha_urazu.modely.investigation import AccidentInvestigation
-    from moduly.kniha_urazu.sluzby.accident_dpn_care import RETURN_MODE_SAME
+    from moduly.kniha_urazu.sluzby.accident_dpn_care import (
+        CARE_EXAM_DEADLINE,
+        RETURN_MODE_SAME,
+        exam_deadline_from_return_date,
+    )
     from moduly.kniha_urazu.sluzby.accident_dpn_care_periods import PeceNavratChyba
     from moduly.kniha_urazu.sluzby.accident_service import accident_service
     from moduly.kniha_urazu.ui.accident_dialog import AccidentDialog
     from moduly.kniha_urazu.ui.tabs.tab_po_ukonceni_dpn import (
         SECTION_EXAM_EVALUATION,
         SECTION_ROZSAH_NAHRADY,
+        EXAM_DEADLINE_UNTIL_LABEL,
         SOUHRN_VSE_SPLNENO,
+        TEXT_PROHLIDKA_PROVEDENA,
+        TEXT_SPLNENO_PO_TERMINU,
+        TEXT_SPLNENO_V_TERMINU,
         TEXT_SPOLECNE_UDAJE,
     )
 
@@ -176,6 +184,75 @@ class AccidentDpnCareUiTests(unittest.TestCase):
         self.assertEqual(tab.exam_summary_banner.text(), SOUHRN_VSE_SPLNENO)
         self.assertIn("#d9f0dd", tab.exam_summary_banner.styleSheet())
         self.assertEqual(self._odznaky(dialog), ["Splněno", "Splněno"])
+        dialog.close()
+
+    def test_deadline_color_inside_blocks_updates_before_save(self) -> None:
+        accident = self._create(
+            dpn_od=date(2026, 1, 1),
+            dpn_do=date(2026, 2, 26),
+        )
+        dialog = AccidentDialog(accident=accident)
+        self._pridej(dialog, date(2026, 6, 1), date(2026, 8, 10))
+        tab = dialog.tab_po_ukonceni_dpn_widget
+        navrat = date(2026, 4, 20)
+        tab.return_mode.setCurrentIndex(tab.return_mode.findData(RETURN_MODE_SAME))
+        tab.return_date.set_date_value(navrat)
+        termin = date.fromisoformat(exam_deadline_from_return_date(navrat))
+        self.assertEqual(termin, date(2026, 4, 27))
+
+        tab._rozhodny_den = date(2026, 4, 26)
+        tab._refresh_care_relevance()
+        self.assertIn(EXAM_DEADLINE_UNTIL_LABEL, tab.exam_deadline_label.text())
+        self.assertIn("#fff3cd", tab.exam_deadline_label.styleSheet())
+
+        tab._rozhodny_den = termin
+        tab._refresh_care_relevance()
+        self.assertIn("#fff3cd", tab.exam_deadline_label.styleSheet())
+        self.assertNotIn("#f8d7da", tab.exam_deadline_label.styleSheet())
+
+        tab._rozhodny_den = date(2026, 4, 28)
+        tab._refresh_care_relevance()
+        self.assertIn("#f8d7da", tab.exam_deadline_label.styleSheet())
+        self.assertIn(EXAM_DEADLINE_UNTIL_LABEL, tab.exam_deadline_label.text())
+
+        tab.exam_date.set_date_value(termin)
+        self.assertEqual(tab.exam_deadline_label.text(), "\n".join((
+            TEXT_PROHLIDKA_PROVEDENA,
+            "Termín: 27.04.2026 | Provedeno: 27.04.2026",
+            TEXT_SPLNENO_V_TERMINU,
+        )))
+        self.assertIn("#d9f0dd", tab.exam_deadline_label.styleSheet())
+        self.assertNotIn(EXAM_DEADLINE_UNTIL_LABEL, tab.exam_deadline_label.text())
+
+        tab.exam_date.set_date_value(date(2026, 4, 28))
+        self.assertIn(TEXT_SPLNENO_PO_TERMINU, tab.exam_deadline_label.text())
+        self.assertIn("Termín: 27.04.2026", tab.exam_deadline_label.text())
+        self.assertIn("Provedeno: 28.04.2026", tab.exam_deadline_label.text())
+        self.assertIn("#d9f0dd", tab.exam_deadline_label.styleSheet())
+        self.assertEqual(tab.get_dpn_care_return()[CARE_EXAM_DEADLINE], "2026-04-27")
+        self.assertEqual(tab.blok_prvotni.odznak.text(), "Splněno")
+
+        druhy = tab._dalsi_bloky[0]
+        druhy_navrat = date(2026, 8, 11)
+        druhy.return_mode.setCurrentIndex(druhy.return_mode.findData(RETURN_MODE_SAME))
+        druhy.return_date.set_date_value(druhy_navrat)
+        druhy_termin = date.fromisoformat(exam_deadline_from_return_date(druhy_navrat))
+        tab._rozhodny_den = druhy_termin
+        tab._refresh_care_relevance()
+        self.assertIn(EXAM_DEADLINE_UNTIL_LABEL, druhy.lhuta.text())
+        self.assertIn(druhy_termin.strftime("%d.%m.%Y"), druhy.lhuta.text())
+        self.assertIn("#fff3cd", druhy.lhuta.styleSheet())
+
+        tab._rozhodny_den = druhy_termin.fromordinal(druhy_termin.toordinal() + 1)
+        tab._refresh_care_relevance()
+        self.assertIn("#f8d7da", druhy.lhuta.styleSheet())
+
+        druhy.exam_date.set_date_value(druhy_termin.fromordinal(druhy_termin.toordinal() + 1))
+        self.assertIn(TEXT_PROHLIDKA_PROVEDENA, druhy.lhuta.text())
+        self.assertIn(TEXT_SPLNENO_PO_TERMINU, druhy.lhuta.text())
+        self.assertIn(druhy_termin.strftime("%d.%m.%Y"), druhy.lhuta.text())
+        self.assertIn("#d9f0dd", druhy.lhuta.styleSheet())
+        self.assertEqual(tab.get_dpn_care_return()[CARE_EXAM_DEADLINE], "2026-04-27")
         dialog.close()
 
     def test_consecutive_periods_show_one_interruption_and_history(self) -> None:
