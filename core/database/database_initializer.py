@@ -103,6 +103,7 @@ def initialize_database() -> None:
     from moduly.kniha_urazu.modely.accident import Accident  # noqa: F401
     from moduly.kniha_urazu.modely.accident_dpn_evidence import (  # noqa: F401
         AccidentDpnCareReturn,
+        AccidentDpnCareShared,
         AccidentDpnRecordUpdate,
     )
     from moduly.kniha_urazu.modely.accident_dpn_period import AccidentDpnPeriod  # noqa: F401
@@ -946,6 +947,14 @@ def _ensure_accident_columns() -> None:
     from moduly.kniha_urazu.modely.accident import Accident
 
     _ensure_mapped_columns(Accident)
+    from moduly.kniha_urazu.modely.accident_dpn_evidence import (
+        AccidentDpnCareReturn,
+        AccidentDpnCareShared,
+    )
+
+    AccidentDpnCareShared.__table__.create(bind=_db_engine(), checkfirst=True)
+    _ensure_mapped_columns(AccidentDpnCareReturn)
+    _ensure_accident_dpn_care_shared_guards()
     _ensure_accident_episode_guards()
     _ensure_accident_record_version_shape()
     _ensure_accident_record_reason_shape()
@@ -1097,6 +1106,44 @@ def _episode_integrity_triggers() -> tuple[str, ...]:
         )
     )
     return tuple(statements)
+
+
+def _ensure_accident_dpn_care_shared_guards() -> None:
+    """Společné údaje péče patří k existujícímu úrazu a mažou se spolu s ním."""
+    if not _table_exists("accident_dpn_care_shared") or not _table_exists("accidents"):
+        return
+    missing = (
+        "NOT EXISTS (SELECT 1 FROM accidents WHERE id = NEW.accident_id)"
+    )
+    message = "Společné údaje péče nelze přiřadit k neexistujícímu úrazu."
+    statements = (
+        _episode_guard_trigger(
+            "accident_dpn_care_shared_accident_insert",
+            "INSERT",
+            "accident_dpn_care_shared",
+            missing,
+            message,
+        ),
+        _episode_guard_trigger(
+            "accident_dpn_care_shared_accident_update",
+            "UPDATE",
+            "accident_dpn_care_shared",
+            missing,
+            message,
+        ),
+        """
+        CREATE TRIGGER IF NOT EXISTS accidents_delete_care_shared
+        BEFORE DELETE ON accidents
+        FOR EACH ROW
+        BEGIN
+            DELETE FROM accident_dpn_care_shared WHERE accident_id = OLD.id;
+        END
+        """,
+    )
+    with _db_engine().connect() as connection:
+        for statement in statements:
+            connection.execute(text(statement))
+        connection.commit()
 
 
 def _ensure_accident_episode_guards() -> None:
@@ -3871,6 +3918,7 @@ def run_kniha_urazu_release_4_3_1_updates() -> None:
     _run_verify_kind_short_dpn_completion_once()
     _synchronizovat_ukoly_overeni_druhu_pri_startu()
     _aktivovat_evidenci_aktualizaci_zaznamu()
+    _aktivovat_migraci_pece_a_navratu()
 
 
 def _aktivovat_evidenci_aktualizaci_zaznamu() -> None:
@@ -3888,6 +3936,24 @@ def _aktivovat_evidenci_aktualizaci_zaznamu() -> None:
         logging.getLogger(__name__).exception(
             "Migrace evidence aktualizací záznamů se nezdařila. "
             "Původní evidence zůstává v platnosti."
+        )
+
+
+def _aktivovat_migraci_pece_a_navratu() -> None:
+    """Přenese vyplněnou péči. Příznak je v téže transakci jako zápis."""
+    import logging
+
+    from moduly.kniha_urazu.sluzby.accident_dpn_care_periods import (
+        MigracePeceChyba,
+        migrovat_peci_a_navraty,
+    )
+
+    try:
+        migrovat_peci_a_navraty()
+    except MigracePeceChyba:
+        logging.getLogger(__name__).exception(
+            "Migrace péče a návratu po DPN se nezdařila. "
+            "Původní JSON zůstává beze změny."
         )
 
 

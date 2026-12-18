@@ -1,14 +1,17 @@
-"""Vazba budoucí evidence aktualizace záznamu a péče na konkrétní DPN.
+"""Vazba evidence aktualizace záznamu a péče na konkrétní DPN.
 
 ``period_id`` prázdné znamená prvotní DPN ve sloupcích úrazu. Vyplněné
 ``period_id`` znamená další období z ``accident_dpn_periods``. Rozsah
 odpovědnosti zaměstnavatele sem nepatří, zůstává společný pro celý úraz
-v dosavadním JSON šetření. Migrace sem žádná data nepřenáší.
+v dosavadním JSON šetření. Migrace péče přenese jen údaje, které v JSON
+opravdu jsou, a původní JSON nemění.
 """
 
 from __future__ import annotations
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, Integer, text
+from datetime import date
+
+from sqlalchemy import CheckConstraint, Date, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from core.database.base import Base
@@ -52,8 +55,39 @@ class AccidentDpnRecordUpdate(Base):
     poradi: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
+class AccidentDpnCareShared(Base):
+    """Společné údaje úrazu pro předvyplnění jednotlivých návratů.
+
+    Prázdné pole se nepovažuje za zjištěnou kategorii ani riziko.
+    Individuální hodnota na návratu má přednost.
+    """
+
+    __tablename__ = "accident_dpn_care_shared"
+
+    accident_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("accidents.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    work_category: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    professional_risk: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    severe_consequences: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    unconsciousness_or_severe_harm: Mapped[str | None] = mapped_column(
+        String(10), nullable=True
+    )
+    fitness_change_presumed: Mapped[str | None] = mapped_column(
+        String(10), nullable=True
+    )
+
+
 class AccidentDpnCareReturn(Base):
-    """Péče, návrat a mimořádná prohlídka jedné DPN."""
+    """Péče, návrat a mimořádná prohlídka jednoho období DPN.
+
+    ``poradi`` 1 je aktuální návrat tohoto období. Vyplněná kategorie práce
+    a profesní riziko platí jen pro tento návrat. Prázdné se předvyplní ze
+    společných údajů úrazu. Prohlídka uložená u dřívějšího úseku téhož
+    přerušení zůstává v historii a pozdější návrat sama nesplní.
+    """
 
     __tablename__ = "accident_dpn_care_returns"
     __table_args__ = (
@@ -88,3 +122,10 @@ class AccidentDpnCareReturn(Base):
         index=True,
     )
     poradi: Mapped[int] = mapped_column(Integer, nullable=False)
+    return_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    return_mode: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    exam_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    exam_result: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    exam_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    work_category: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    professional_risk: Mapped[str | None] = mapped_column(String(10), nullable=True)
