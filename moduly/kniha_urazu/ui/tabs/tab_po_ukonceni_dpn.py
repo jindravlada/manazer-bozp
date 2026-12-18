@@ -71,6 +71,7 @@ from moduly.kniha_urazu.sluzby.accident_reporting_obligations import (
     DPN_RECORD_UPDATE_PORTAL_DONE,
     DPN_RECORD_UPDATE_SIGNED_DATE,
     DPN_RECORD_UPDATE_SIGNED_DONE,
+    BEZ_ZMENY_AKTUALIZACE_ZAZNAMU,
     empty_dpn_record_update,
     is_dpn_ended,
     normalize_dpn_record_update,
@@ -185,9 +186,9 @@ class TabPoUkonceniDpn(QWidget):
         sections_layout.setSpacing(10)
 
         self.section_groups: list[QGroupBox] = []
-        update_group = self._build_zou_update_section()
-        self.section_groups.append(update_group)
-        sections_layout.addWidget(update_group)
+        self.update_group = self._build_zou_update_section()
+        self.section_groups.append(self.update_group)
+        sections_layout.addWidget(self.update_group)
 
         care_group = self._build_care_return_section()
         self.section_groups.append(care_group)
@@ -211,6 +212,7 @@ class TabPoUkonceniDpn(QWidget):
         self._dalsi_bloky: list[BlokPeceObdobi] = []
         self._koncepty: dict = {}
         self._duvod_prvotni = ""
+        self._puvodni_aktualizace_povolena = True
         self.set_dpn_ended(False)
 
     def _build_zou_update_section(self) -> QGroupBox:
@@ -552,11 +554,23 @@ class TabPoUkonceniDpn(QWidget):
         self.info_panel.setVisible(not self._dpn_ended)
         self.sections_widget.setVisible(self._dpn_ended)
         self.sections_widget.setEnabled(self._dpn_ended)
+        self._nastav_ovladani_aktualizace()
+        self._refresh_care_relevance()
+
+    def nastav_puvodni_aktualizaci(self, povolena: bool) -> None:
+        """Původní sekce zůstává jen tam, kde nová evidence aktualizací neplatí."""
+        self._puvodni_aktualizace_povolena = bool(povolena)
+        self._nastav_ovladani_aktualizace()
+
+    def _nastav_ovladani_aktualizace(self) -> None:
+        povolena = self._puvodni_aktualizace_povolena
+        self.update_group.setVisible(povolena)
+        self.update_group.setEnabled(povolena)
         self.portal_suip_done.setEnabled(False)
         self.portal_suip_date.setEnabled(False)
-        self.signed_record_done.setEnabled(self._dpn_ended)
-        self.signed_record_date.setEnabled(self._dpn_ended)
-        self._refresh_care_relevance()
+        zapis = povolena and self._dpn_ended
+        self.signed_record_done.setEnabled(zapis)
+        self.signed_record_date.setEnabled(zapis)
 
     def set_from_dpn_do(self, dpn_do) -> None:
         self._dpn_do = dpn_do
@@ -676,7 +690,9 @@ class TabPoUkonceniDpn(QWidget):
         )
         self.exam_deadline_label.setStyleSheet(BANNER_STYLE_DEADLINE)
 
-    def get_dpn_record_update(self) -> dict:
+    def get_dpn_record_update(self):
+        if not self._puvodni_aktualizace_povolena:
+            return BEZ_ZMENY_AKTUALIZACE_ZAZNAMU
         return {
             DPN_RECORD_UPDATE_SIGNED_DONE: self.signed_record_done.isChecked(),
             DPN_RECORD_UPDATE_SIGNED_DATE: self.signed_record_date.get_date(),

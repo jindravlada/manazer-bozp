@@ -263,6 +263,7 @@ class AccidentDialog(QDialog):
         configure_form_tab_navigation(self)
         self._apply_focus_tab(focus_tab)
         self._aplikuj_fokus_pece()
+        self._nastav_puvodni_aktualizaci()
         self._capture_baseline()
 
     def showEvent(self, event) -> None:  # noqa: N802
@@ -406,6 +407,7 @@ class AccidentDialog(QDialog):
             return
         self.tab_attachments_widget.set_entity(ENTITY_ACCIDENT, int(accident_id))
         self._was_saved = True
+        self._nastav_puvodni_aktualizaci()
 
         def update(data: dict, accident_id: int = int(accident_id)) -> bool:
             return accident_service.update_accident(accident_id, **data) is not None
@@ -975,6 +977,16 @@ class AccidentDialog(QDialog):
         self._refresh_po_ukonceni_dpn()
         self._obnov_zalozku_opakovane_dpn()
         self.tab_uraz_widget.refresh_date_and_kind_hints()
+        self._nastav_puvodni_aktualizaci()
+
+    def _nastav_puvodni_aktualizaci(self) -> None:
+        from moduly.kniha_urazu.sluzby.accident_record_version_migration import (
+            nove_rozhrani_aktualizaci_je_aktivni,
+        )
+
+        self.tab_po_ukonceni_dpn_widget.nastav_puvodni_aktualizaci(
+            not nove_rozhrani_aktualizaci_je_aktivni(self.accident)
+        )
 
     def _load_dpn_record_update(self, accident) -> None:
         if accident is None or getattr(accident, "id", None) is None:

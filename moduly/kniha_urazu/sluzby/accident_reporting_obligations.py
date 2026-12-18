@@ -761,6 +761,9 @@ def dpn_record_update_completion_date(state: dict[str, Any] | None) -> date | No
     return max(present)
 
 
+BEZ_ZMENY_AKTUALIZACE_ZAZNAMU = object()
+
+
 def apply_dpn_record_update_to_saved_data(
     saved_data: dict[str, Any] | None,
     *,
@@ -774,6 +777,8 @@ def apply_dpn_record_update_to_saved_data(
     evidence podpisů; samotná stará kopie portálu důvodem k ponechání není.
     """
     data = dict(saved_data or {})
+    if ui_state is BEZ_ZMENY_AKTUALIZACE_ZAZNAMU:
+        return data
     existing = dpn_record_update_from_saved_data(data)
     ended = is_dpn_ended(
         getattr(accident, "dpn_do", None) if accident is not None else None
