@@ -782,6 +782,7 @@ class AccidentDialog(QDialog):
         self.tab_uraz_widget.accident_date.dateChanged.connect(self._obnov_zalozku_opakovane_dpn)
         self.tab_uraz_widget.pridat_dalsi_dpn_button.clicked.connect(self._zahajit_dalsi_dpn)
         self.tab_opakovane_dpn.zmeneno.connect(self._obnov_zalozku_opakovane_dpn)
+        self.tab_opakovane_dpn.zmeneno.connect(self._refresh_po_ukonceni_dpn)
         self.tab_uraz_widget.stav_hospitalizace.currentTextChanged.connect(
             self._zmenit_stav_hospitalizace
         )
@@ -925,9 +926,14 @@ class AccidentDialog(QDialog):
         self._refresh_dpn_kind_warning()
 
     def _refresh_po_ukonceni_dpn(self, *_args) -> None:
-        self.tab_po_ukonceni_dpn_widget.set_from_dpn_range(
-            self.tab_uraz_widget.dpn_od.get_date(),
-            self.tab_uraz_widget.dpn_do.get_date(),
+        uraz = self.tab_uraz_widget
+        self.tab_po_ukonceni_dpn_widget.obnov_z_editoru(
+            accident_id=getattr(self.accident, "id", None),
+            accident_date=uraz.get_accident_date(),
+            dpn_od=uraz.dpn_od.get_date(),
+            dpn_do=uraz.dpn_do.get_date(),
+            opakovane=self.tab_opakovane_dpn.export_navrhu(),
+            rozhodny_den=date.today(),
         )
 
     def _load(self, accident):
@@ -975,6 +981,7 @@ class AccidentDialog(QDialog):
         self.tab_po_ukonceni_dpn_widget.load_dpn_care_return(
             dpn_care_return_from_saved_data(saved)
         )
+        self.tab_po_ukonceni_dpn_widget.nacti_ulozenou_evidenci(accident.id)
         self.tab_po_ukonceni_dpn_widget.load_dpn_employer_responsibility(
             dpn_employer_responsibility_from_saved_data(saved)
         )
@@ -1023,6 +1030,7 @@ class AccidentDialog(QDialog):
         data.update(self.tab_svedci_widget.get_data())
         data.update({name: self._get_widget_value(getattr(self, name)) for name in self._field_names() if hasattr(self, name)})
         data["dpn_care_return"] = self.tab_po_ukonceni_dpn_widget.get_dpn_care_return()
+        data["pece_evidence"] = self.tab_po_ukonceni_dpn_widget.export_pece()
         data["dpn_record_update"] = self.tab_po_ukonceni_dpn_widget.get_dpn_record_update()
         data["dpn_employer_responsibility"] = (
             self.tab_po_ukonceni_dpn_widget.get_dpn_employer_responsibility()

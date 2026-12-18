@@ -114,6 +114,7 @@ class AccidentService:
         dpn_record_update = data.pop("dpn_record_update", None)
         dpn_care_return = data.pop("dpn_care_return", None)
         dpn_employer_responsibility = data.pop("dpn_employer_responsibility", None)
+        pece_evidence = data.pop("pece_evidence", None)
         self._enrich_workplace(data)
         self._sync_legacy_fields(data)
 
@@ -129,14 +130,13 @@ class AccidentService:
             navrh_obdobi is _BEZ_NAVRHU_OBDOBI
             and navrh_hospitalizace is _BEZ_HOSPITALIZACE
         ):
-            saved = self.repository.add(accident)
-            saved.number = self._make_number(saved.id, saved.year)
-            saved = self.repository.update(saved)
+            saved = self._zapis_novy_uraz_bez_obdobi(accident, pece_evidence)
         else:
             saved = self._zapis_novy_uraz_s_obdobimi(
                 accident,
                 navrh_obdobi,
                 navrh_hospitalizace,
+                pece_evidence,
             )
         self._dokonci_novy_uraz(
             saved,
@@ -158,6 +158,7 @@ class AccidentService:
         dpn_record_update = data.pop("dpn_record_update", None)
         dpn_care_return = data.pop("dpn_care_return", None)
         dpn_employer_responsibility = data.pop("dpn_employer_responsibility", None)
+        pece_evidence = data.pop("pece_evidence", None)
         self._enrich_workplace(data)
         self._sync_legacy_fields(data)
 
@@ -171,6 +172,7 @@ class AccidentService:
                 accident_id,
                 data,
                 None,
+                pece_evidence,
             )
         else:
             saved, previous_dpn_do = self._zapis_zmenu_urazu_s_obdobimi(
@@ -178,6 +180,7 @@ class AccidentService:
                 data,
                 navrh_obdobi,
                 navrh_hospitalizace,
+                pece_evidence,
             )
         if saved is None:
             return None
@@ -229,11 +232,26 @@ class AccidentService:
         )
         self._sync_reporting_tasks(saved)
 
+    def _zapis_novy_uraz_bez_obdobi(self, accident: Accident, pece_evidence) -> Accident:
+        from core.database.session import transaction
+
+        with transaction() as session:
+            session.add(accident)
+            session.flush()
+            accident.number = self._make_number(accident.id, accident.year)
+            self._zapsat_peci(session, accident.id, pece_evidence)
+            accident_id = accident.id
+        saved = self.repository.get_by_id(accident_id)
+        if saved is None:
+            raise RuntimeError("Uložený pracovní úraz se nepodařilo znovu načíst.")
+        return saved
+
     def _zapis_novy_uraz_s_obdobimi(
         self,
         accident: Accident,
         navrh_obdobi,
         navrh_hospitalizace,
+        pece_evidence=None,
     ) -> Accident:
         from core.database.session import transaction
         from moduly.kniha_urazu.sluzby.accident_episode_service import (
@@ -246,6 +264,8 @@ class AccidentService:
             session.flush()
             accident.number = self._make_number(accident.id, accident.year)
             aplikovat_zmeny_obdobi(session, accident, zmeny)
+            session.flush()
+            self._zapsat_peci(session, accident.id, pece_evidence)
             accident_id = accident.id
         saved = self.repository.get_by_id(accident_id)
         if saved is None:
@@ -258,11 +278,27 @@ class AccidentService:
         data: dict,
         navrh_obdobi,
         navrh_hospitalizace,
+        pece_evidence=None,
     ):
         zmeny = self._zmeny_obdobi(navrh_obdobi, navrh_hospitalizace)
-        return self._zapsat_ulozeni_urazu(accident_id, data, zmeny)
+        return self._zapsat_ulozeni_urazu(accident_id, data, zmeny, pece_evidence)
 
-    def _zapsat_ulozeni_urazu(self, accident_id: int, data: dict, zmeny_obdobi):
+    def _zapsat_peci(self, session, accident_id: int, pece_evidence) -> None:
+        if not pece_evidence:
+            return
+        from moduly.kniha_urazu.sluzby.accident_dpn_care_periods import (
+            ulozit_evidenci_pece,
+        )
+
+        ulozit_evidenci_pece(session, accident_id, pece_evidence)
+
+    def _zapsat_ulozeni_urazu(
+        self,
+        accident_id: int,
+        data: dict,
+        zmeny_obdobi,
+        pece_evidence=None,
+    ):
         """Jedna transakce pro údaje úrazu a případné automatické důvody."""
         from core.database.session import transaction
         from moduly.kniha_urazu.sluzby.accident_record_auto_change import (
@@ -299,6 +335,8 @@ class AccidentService:
                 int(accident.id),
                 self._automaticke_zmeny_pri_ulozeni(session, accident, pred),
             )
+            session.flush()
+            self._zapsat_peci(session, accident.id, pece_evidence)
         saved = self.repository.get_by_id(accident_id)
         return saved, previous_dpn_do
 

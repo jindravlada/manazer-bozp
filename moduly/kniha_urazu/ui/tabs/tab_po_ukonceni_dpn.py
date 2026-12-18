@@ -1,3 +1,5 @@
+from datetime import date
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -16,6 +18,31 @@ from PySide6.QtWidgets import (
 
 from core.widgets.no_wheel_guards import NoWheelSpinBox
 from core.widgets.nullable_date_edit import NullableDateEdit
+from moduly.kniha_urazu.sluzby.accident_dpn_care_periods import (
+    KATEGORIE_PRACE,
+    RIZIKO_JE,
+    RIZIKO_NENI,
+    NavratObdobiPece,
+    SpolecneUdajePece,
+    nacist_evidenci_pece,
+    stavy_rezu_pece,
+    texty_duvodu_prohlidky,
+)
+from moduly.kniha_urazu.sluzby.accident_episode_service import (
+    ZDROJ_PRVOTNI,
+    accident_episode_service,
+)
+from moduly.kniha_urazu.ui.tabs.blok_pece_obdobi import (
+    TEXT_HISTORIE,
+    TEXT_NAVZUJE_DALSI,
+    TEXT_NELZE,
+    TEXT_POKRACOVANI,
+    TEXT_PROBIHA,
+    TEXT_SOUCAST,
+    BlokPeceObdobi,
+    ceske_datum,
+)
+from moduly.kniha_urazu.zobrazeni_aktualizaci_zaznamu import RozbalovaciBlok
 from moduly.kniha_urazu.sluzby.accident_dpn_care import (
     CARE_CATEGORY_1_NO_RISK,
     CARE_DPN_OVER_8_WEEKS,
@@ -176,6 +203,12 @@ class TabPoUkonceniDpn(QWidget):
         self._dpn_od = None
         self._dpn_do = None
         self._legacy_exam_reason = ""
+        self._synchronizuji = False
+        self._prehled = None
+        self._rozhodny_den: date | None = None
+        self._dalsi_bloky: list[BlokPeceObdobi] = []
+        self._koncepty: dict = {}
+        self._duvod_prvotni = ""
         self.set_dpn_ended(False)
 
     def _build_zou_update_section(self) -> QGroupBox:
@@ -243,6 +276,23 @@ class TabPoUkonceniDpn(QWidget):
         exam_hint.setObjectName("MutedText")
         exam_hint.setWordWrap(True)
         self._exam_form.addRow(exam_hint)
+
+        shared_hint = QLabel("Kategorie, riziko a důvody prohlídky platí pro celý úraz.")
+        shared_hint.setObjectName("MutedText")
+        shared_hint.setWordWrap(True)
+        self._exam_form.addRow(shared_hint)
+
+        self.work_category = QComboBox()
+        self.work_category.addItem("", "")
+        for kategorie in KATEGORIE_PRACE:
+            self.work_category.addItem(kategorie, kategorie)
+        self._exam_form.addRow("Kategorie práce:", self.work_category)
+
+        self.professional_risk = QComboBox()
+        self.professional_risk.addItem("", "")
+        self.professional_risk.addItem("Ano", RIZIKO_JE)
+        self.professional_risk.addItem("Ne", RIZIKO_NENI)
+        self._exam_form.addRow("Profesní riziko:", self.professional_risk)
 
         self.dpn_over_8_weeks_value = QLabel(EXAM_REQUIRED_NO)
         self._exam_form.addRow("DPN delší než 8 týdnů:", self.dpn_over_8_weeks_value)
@@ -336,13 +386,72 @@ class TabPoUkonceniDpn(QWidget):
             self.return_mode.addItem(label, label)
         self._return_mode_form.addRow("Způsob návratu:", self.return_mode)
 
+        self.primary_kategorie = QComboBox()
+        self.primary_kategorie.addItem("ze společných údajů", "")
+        for kategorie in KATEGORIE_PRACE:
+            self.primary_kategorie.addItem(kategorie, kategorie)
+        self.primary_riziko = QComboBox()
+        self.primary_riziko.addItem("ze společných údajů", "")
+        self.primary_riziko.addItem("Ano", RIZIKO_JE)
+        self.primary_riziko.addItem("Ne", RIZIKO_NENI)
+        override = QWidget()
+        override_form = QFormLayout(override)
+        override_form.setContentsMargins(0, 0, 0, 0)
+        override_form.addRow("Kategorie práce pro toto období:", self.primary_kategorie)
+        override_form.addRow("Profesní riziko pro toto období:", self.primary_riziko)
+
+        self.primary_pokracovani = QLabel()
+        self.primary_pokracovani.setWordWrap(True)
+        self.primary_pokracovani.setObjectName("MutedText")
+        self.primary_pokracovani.hide()
+        self.primary_historie = QLabel()
+        self.primary_historie.setWordWrap(True)
+        self.primary_historie.setObjectName("MutedText")
+        self.primary_historie.hide()
+        self.primary_duvod = QLabel()
+        self.primary_duvod.setWordWrap(True)
+        self.primary_duvod.setObjectName("MutedText")
+        self.primary_duvod.hide()
+
+        self.blok_prvotni = RozbalovaciBlok(
+            oznaceni="Období DPN",
+            stav="—",
+            druh="neutral",
+            rozbaleny=True,
+        )
+        for widget in (
+            self.primary_pokracovani,
+            self.primary_historie,
+            self.primary_duvod,
+            self._return_date_widget,
+            self._exam_followup_widget,
+            self._return_mode_widget,
+            override,
+        ):
+            self.blok_prvotni.pridej(widget)
+
+        self._dalsi_obdobi = QWidget()
+        self._dalsi_layout = QVBoxLayout(self._dalsi_obdobi)
+        self._dalsi_layout.setContentsMargins(0, 0, 0, 0)
+        self._dalsi_layout.setSpacing(10)
+
         layout.addWidget(exam_group)
-        layout.addWidget(self._return_date_widget)
-        layout.addWidget(self._exam_followup_widget)
-        layout.addWidget(self._return_mode_widget)
+        layout.addWidget(self.blok_prvotni)
+        layout.addWidget(self._dalsi_obdobi)
 
         self.return_mode.currentIndexChanged.connect(self._refresh_care_relevance)
         self.return_date.dateChanged.connect(self._refresh_care_relevance)
+        self.work_category.currentIndexChanged.connect(self._sync_volbu_z_kategorie)
+        self.professional_risk.currentIndexChanged.connect(self._sync_volbu_z_kategorie)
+        self.category_1_no_risk_ano.toggled.connect(self._sync_kategorii_z_volby)
+        self.category_1_no_risk_ne.toggled.connect(self._sync_kategorii_z_volby)
+        for widget in (
+            self.primary_kategorie,
+            self.primary_riziko,
+            self.exam_result,
+        ):
+            widget.currentIndexChanged.connect(self._refresh_care_relevance)
+        self.exam_date.dateChanged.connect(self._refresh_care_relevance)
         return group
 
     def _build_percent_spin(self) -> NoWheelSpinBox:
@@ -487,17 +596,20 @@ class TabPoUkonceniDpn(QWidget):
 
     def _combo_value(self, combo: QComboBox) -> str:
         data = combo.currentData()
-        if isinstance(data, str) and data:
+        if isinstance(data, str):
             return data
         return (combo.currentText() or "").strip()
 
     def _set_combo_value(self, combo: QComboBox, value: str) -> None:
         text = (value or "").strip()
+        combo.blockSignals(True)
         for index in range(combo.count()):
             if combo.itemData(index) == text or combo.itemText(index) == text:
                 combo.setCurrentIndex(index)
+                combo.blockSignals(False)
                 return
         combo.setCurrentIndex(0)
+        combo.blockSignals(False)
 
     def _raw_dpn_care_return(self) -> dict:
         return {
@@ -549,6 +661,7 @@ class TabPoUkonceniDpn(QWidget):
 
         self._exam_form.setRowVisible(self.category_1_row, over_8_weeks)
         self._return_form.setRowVisible(self.return_date, show_return_date)
+        self._obnov_zahlavi_bloku()
 
     def _update_exam_deadline_notice(self, state: dict) -> None:
         deadline = parse_saved_date(state.get(CARE_EXAM_DEADLINE))
@@ -616,7 +729,338 @@ class TabPoUkonceniDpn(QWidget):
         self._set_combo_value(self.return_mode, data[CARE_RETURN_MODE])
         self.return_mode.blockSignals(False)
         self.return_date.blockSignals(False)
+        self._sync_kategorii_z_volby()
         self._refresh_care_relevance()
+
+    def nacti_ulozenou_evidenci(self, accident_id: int | None) -> None:
+        """Tabulka má přednost před JSON, jen když řádek opravdu existuje."""
+        if accident_id is None:
+            return
+        evidence = nacist_evidenci_pece(accident_id)
+        if evidence.ma_sdilene:
+            if evidence.sdilene.kategorie_prace:
+                self._set_combo_value(self.work_category, evidence.sdilene.kategorie_prace)
+            if evidence.sdilene.profesni_riziko:
+                self._set_combo_value(self.professional_risk, evidence.sdilene.profesni_riziko)
+            if evidence.sdilene.tezke_nasledky:
+                self._set_ano_ne_value(
+                    self.severe_consequences_ano,
+                    self.severe_consequences_ne,
+                    evidence.sdilene.tezke_nasledky,
+                )
+            if evidence.sdilene.bezvedomi_nebo_tezka_ujma:
+                self._set_ano_ne_value(
+                    self.unconsciousness_ano,
+                    self.unconsciousness_ne,
+                    evidence.sdilene.bezvedomi_nebo_tezka_ujma,
+                )
+            if evidence.sdilene.predpoklad_zmeny_zpusobilosti:
+                self._set_ano_ne_value(
+                    self.fitness_change_ano,
+                    self.fitness_change_ne,
+                    evidence.sdilene.predpoklad_zmeny_zpusobilosti,
+                )
+            self._sync_volbu_z_kategorie()
+        prvotni = next((navrat for navrat in evidence.navraty if navrat.prvotni), None)
+        if prvotni is not None:
+            self._duvod_prvotni = prvotni.duvod_prohlidky
+            self._set_combo_value(self.primary_kategorie, prvotni.kategorie_prace)
+            self._set_combo_value(self.primary_riziko, prvotni.profesni_riziko)
+            self.return_mode.blockSignals(True)
+            self.return_date.blockSignals(True)
+            self._set_combo_value(self.return_mode, prvotni.zpusob_navratu)
+            self.return_date.set_date_value(prvotni.datum_navratu)
+            self.exam_date.set_date_value(prvotni.datum_prohlidky)
+            self._set_combo_value(self.exam_result, prvotni.vysledek_prohlidky)
+            self.return_mode.blockSignals(False)
+            self.return_date.blockSignals(False)
+        self._koncepty = {
+            ("obdobi", navrat.period_id, navrat.zahajeni): self._navrat_na_slovnik(navrat)
+            for navrat in evidence.navraty
+            if not navrat.prvotni
+        }
+        self._refresh_care_relevance()
+
+    def obnov_z_editoru(
+        self,
+        *,
+        accident_id: int | None,
+        accident_date,
+        dpn_od,
+        dpn_do,
+        opakovane: list,
+        rozhodny_den: date,
+    ) -> None:
+        """Sestaví bloky podle aktuálního návrhu období. Do databáze nezapisuje."""
+        self._rozhodny_den = rozhodny_den
+        self._sejmout_dalsi_bloky()
+        self._prehled = accident_episode_service.prehled_navrhu_dpn(
+            accident_id=accident_id,
+            accident_date=accident_date,
+            dpn_od=dpn_od,
+            dpn_do=dpn_do,
+            opakovane=opakovane,
+            rozhodny_den=rozhodny_den,
+        )
+        self._sestav_dalsi_bloky()
+        self.set_from_dpn_range(dpn_od, dpn_do)
+
+    def export_pece(self) -> dict:
+        navraty = [self._export_prvotni()]
+        navraty.extend(blok.export() for blok in self._dalsi_bloky)
+        return {"sdilene": self._export_sdilene(), "navraty": navraty}
+
+    def _export_sdilene(self) -> dict:
+        return {
+            "kategorie_prace": self._combo_value(self.work_category),
+            "profesni_riziko": self._combo_value(self.professional_risk),
+            "tezke_nasledky": self._ano_ne_value(
+                self.severe_consequences_ano, self.severe_consequences_ne
+            ),
+            "bezvedomi_nebo_tezka_ujma": self._ano_ne_value(
+                self.unconsciousness_ano, self.unconsciousness_ne
+            ),
+            "predpoklad_zmeny_zpusobilosti": self._ano_ne_value(
+                self.fitness_change_ano, self.fitness_change_ne
+            ),
+        }
+
+    def _export_prvotni(self) -> dict:
+        return {
+            "prvotni": True,
+            "period_id": None,
+            "zahajeni": self._dpn_od,
+            "datum_navratu": self.return_date.get_date(),
+            "zpusob_navratu": self._combo_value(self.return_mode),
+            "datum_prohlidky": self.exam_date.get_date(),
+            "vysledek_prohlidky": self._combo_value(self.exam_result),
+            "duvod_prohlidky": self._duvod_prvotni or self._legacy_exam_reason,
+            "kategorie_prace": self._combo_value(self.primary_kategorie),
+            "profesni_riziko": self._combo_value(self.primary_riziko),
+        }
+
+    def _sync_kategorii_z_volby(self, *_args) -> None:
+        if self._synchronizuji:
+            return
+        self._synchronizuji = True
+        if self.category_1_no_risk_ano.isChecked():
+            self._set_combo_value(self.work_category, "1")
+            self._set_combo_value(self.professional_risk, RIZIKO_NENI)
+        elif self.category_1_no_risk_ne.isChecked() and self._je_vyjimka_kategorie():
+            self._set_combo_value(self.work_category, "")
+            self._set_combo_value(self.professional_risk, "")
+        self._synchronizuji = False
+
+    def _sync_volbu_z_kategorie(self, *_args) -> None:
+        if self._synchronizuji:
+            return
+        self._synchronizuji = True
+        if self._je_vyjimka_kategorie():
+            self.category_1_no_risk_ano.setChecked(True)
+        elif self._combo_value(self.work_category) or self._combo_value(self.professional_risk):
+            self.category_1_no_risk_ne.setChecked(True)
+        elif self.category_1_no_risk_ano.isChecked():
+            self.category_1_no_risk_ano.setChecked(False)
+        self._synchronizuji = False
+        self._refresh_care_relevance()
+
+    def _je_vyjimka_kategorie(self) -> bool:
+        return (
+            self._combo_value(self.work_category) == "1"
+            and self._combo_value(self.professional_risk) == RIZIKO_NENI
+        )
+
+    def _sejmout_dalsi_bloky(self) -> None:
+        for blok in self._dalsi_bloky:
+            self._koncepty[blok.klic] = blok.export()
+
+    def _sestav_dalsi_bloky(self) -> None:
+        while self._dalsi_layout.count():
+            item = self._dalsi_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.setParent(None)
+                widget.deleteLater()
+        self._dalsi_bloky = []
+        if self._prehled is None:
+            return
+        for obdobi in self._prehled.obdobi:
+            if obdobi.zdroj == ZDROJ_PRVOTNI:
+                continue
+            blok = BlokPeceObdobi(prvotni=False)
+            blok.nastav_klic(period_id=obdobi.period_id, zahajeni=obdobi.zahajeni)
+            data = self._koncepty.get(blok.klic)
+            if data is None:
+                data = self._koncepty.get(("obdobi", obdobi.period_id, None), {})
+            blok.nacti(data or {})
+            blok.zmena.connect(self._refresh_care_relevance)
+            self._dalsi_bloky.append(blok)
+            self._dalsi_layout.addWidget(blok)
+
+    def _navraty_z_formulare(self) -> tuple[NavratObdobiPece, ...]:
+        prvotni = self._export_prvotni()
+        polozky = [prvotni, *(blok.export() for blok in self._dalsi_bloky)]
+        return tuple(self._slovnik_na_navrat(polozka) for polozka in polozky)
+
+    def _slovnik_na_navrat(self, data: dict) -> NavratObdobiPece:
+        return NavratObdobiPece(
+            prvotni=bool(data.get("prvotni")),
+            period_id=data.get("period_id"),
+            zahajeni=data.get("zahajeni"),
+            datum_navratu=data.get("datum_navratu"),
+            zpusob_navratu=data.get("zpusob_navratu") or "",
+            datum_prohlidky=data.get("datum_prohlidky"),
+            vysledek_prohlidky=data.get("vysledek_prohlidky") or "",
+            duvod_prohlidky=data.get("duvod_prohlidky") or "",
+            kategorie_prace=data.get("kategorie_prace") or "",
+            profesni_riziko=data.get("profesni_riziko") or "",
+        )
+
+    def _navrat_na_slovnik(self, navrat: NavratObdobiPece) -> dict:
+        return {
+            "prvotni": navrat.prvotni,
+            "period_id": navrat.period_id,
+            "zahajeni": navrat.zahajeni,
+            "datum_navratu": navrat.datum_navratu,
+            "zpusob_navratu": navrat.zpusob_navratu,
+            "datum_prohlidky": navrat.datum_prohlidky,
+            "vysledek_prohlidky": navrat.vysledek_prohlidky,
+            "duvod_prohlidky": navrat.duvod_prohlidky,
+            "kategorie_prace": navrat.kategorie_prace,
+            "profesni_riziko": navrat.profesni_riziko,
+        }
+
+    def _sdilene_z_formulare(self) -> SpolecneUdajePece:
+        data = self._export_sdilene()
+        return SpolecneUdajePece(
+            kategorie_prace=data["kategorie_prace"],
+            profesni_riziko=data["profesni_riziko"],
+            tezke_nasledky=data["tezke_nasledky"],
+            bezvedomi_nebo_tezka_ujma=data["bezvedomi_nebo_tezka_ujma"],
+            predpoklad_zmeny_zpusobilosti=data["predpoklad_zmeny_zpusobilosti"],
+        )
+
+    def _obnov_zahlavi_bloku(self) -> None:
+        if self._prehled is None:
+            return
+        stavy = stavy_rezu_pece(
+            self._prehled,
+            sdilene=self._sdilene_z_formulare(),
+            navraty=self._navraty_z_formulare(),
+        )
+        if not stavy:
+            return
+        prvotni_je_prvni = bool(
+            self._prehled.obdobi and self._prehled.obdobi[0].zdroj == ZDROJ_PRVOTNI
+        )
+        if prvotni_je_prvni:
+            self._nastav_zahlavi_prvotni(stavy[0], not stavy[0].posledni_v_bloku)
+            extra_stavy = stavy[1:]
+        else:
+            extra_stavy = stavy
+        for blok, stav in zip(self._dalsi_bloky, extra_stavy):
+            self._nastav_zahlavi_bloku(blok, stav)
+
+    def _nastav_zahlavi_prvotni(self, stav, navazuje_dalsi: bool) -> None:
+        oznaceni, podrobnosti, odznak, druh = self._text_zahlavi(stav)
+        self.blok_prvotni._oznaceni = oznaceni
+        self.blok_prvotni._nadpis.setText(
+            f"{oznaceni} · {podrobnosti}" if podrobnosti else oznaceni
+        )
+        self.blok_prvotni.odznak.setText(odznak)
+        from moduly.kniha_urazu.zobrazeni_aktualizaci_zaznamu import STYL_STAVU
+
+        self.blok_prvotni.odznak.setStyleSheet(STYL_STAVU[druh])
+        pokracovani = ""
+        if navazuje_dalsi and stav.blok_delka is not None:
+            pokracovani = (
+                f"{TEXT_NAVZUJE_DALSI} "
+                f"od {ceske_datum(stav.blok_zahajeni)} "
+                f"v délce {stav.blok_delka} kalendářních dnů."
+            )
+        self._nastav_poznamku(self.primary_pokracovani, pokracovani)
+        self._nastav_poznamku(
+            self.primary_historie,
+            self._text_historie(stav),
+        )
+        self._nastav_poznamku(self.primary_duvod, self._text_duvodu(stav))
+
+    def _nastav_zahlavi_bloku(self, blok: BlokPeceObdobi, stav) -> None:
+        oznaceni, podrobnosti, odznak, druh = self._text_zahlavi(stav)
+        blok.nastav_zahlavi(oznaceni, podrobnosti, odznak, druh)
+        pokracovani = ""
+        if stav.pokracovani:
+            pokracovani = TEXT_POKRACOVANI.format(zacatek=ceske_datum(stav.blok_zahajeni))
+            if stav.blok_delka is not None:
+                pokracovani += f" Celé přerušení trvá {stav.blok_delka} kalendářních dnů."
+        lhuta = ""
+        styl = BANNER_STYLE_DEADLINE_WAIT
+        if stav.povinnost is not None and stav.povinnost.vyzadovana:
+            if stav.povinnost.lhuta is None:
+                lhuta = EXAM_DEADLINE_NEED_RETURN
+            else:
+                lhuta = (
+                    f"{EXAM_DEADLINE_UNTIL_LABEL}\n{ceske_datum(stav.povinnost.lhuta)}"
+                )
+                styl = BANNER_STYLE_DEADLINE
+        blok.nastav_texty(
+            pokracovani=pokracovani,
+            historie=self._text_historie(stav),
+            duvod=self._text_duvodu(stav),
+            lhuta=lhuta,
+            styl_lhuty=styl,
+        )
+
+    def _text_zahlavi(self, stav) -> tuple[str, str, str, str]:
+        konec = "dosud" if stav.ukonceni is None else ceske_datum(stav.ukonceni)
+        oznaceni = f"DPN {ceske_datum(stav.zahajeni)} – {konec}"
+        delka = stav.delka_rezu or 0
+        podrobnosti = f"{delka} kalendářních dnů"
+        if not stav.lze_vypocitat:
+            return oznaceni, podrobnosti, "Nelze určit", "neutral"
+        if stav.probiha:
+            return oznaceni, podrobnosti, "Probíhá", "neutral"
+        if not stav.posledni_v_bloku:
+            return oznaceni, podrobnosti, "Součást přerušení", "neutral"
+        povinnost = stav.povinnost
+        if povinnost is None or not povinnost.vyzadovana:
+            return oznaceni, podrobnosti, "Není povinná", "done"
+        if povinnost.splnena:
+            return oznaceni, podrobnosti, "Splněno", "done"
+        if (
+            povinnost.lhuta is not None
+            and self._rozhodny_den is not None
+            and povinnost.lhuta < self._rozhodny_den
+        ):
+            return oznaceni, podrobnosti, "Po termínu", "overdue"
+        return oznaceni, podrobnosti, "Povinná", "pending"
+
+    def _text_duvodu(self, stav) -> str:
+        if not stav.lze_vypocitat:
+            return TEXT_NELZE
+        if stav.probiha:
+            return TEXT_PROBIHA
+        if not stav.posledni_v_bloku:
+            return TEXT_SOUCAST
+        if stav.povinnost is None:
+            return ""
+        return "\n".join(texty_duvodu_prohlidky(stav.povinnost, self._sdilene_z_formulare()))
+
+    def _text_historie(self, stav) -> str:
+        if stav.historicka_prohlidka_rezu is not None:
+            return TEXT_HISTORIE.format(datum=ceske_datum(stav.historicka_prohlidka_rezu))
+        if (
+            stav.povinnost is not None
+            and stav.povinnost.historicka_prohlidka is not None
+        ):
+            return TEXT_HISTORIE.format(
+                datum=ceske_datum(stav.povinnost.historicka_prohlidka)
+            )
+        return ""
+
+    def _nastav_poznamku(self, label: QLabel, text: str) -> None:
+        label.setText(text)
+        label.setVisible(bool(text))
 
     def get_dpn_employer_responsibility(self) -> dict:
         return normalize_dpn_employer_responsibility(

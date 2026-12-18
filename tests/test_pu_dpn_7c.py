@@ -115,10 +115,15 @@ class PuDpn7cTestCase(unittest.TestCase):
         tab.return_mode.setCurrentIndex(tab.return_mode.findData(RETURN_MODE_SAME))
         tab.return_date.set_date_value(RETURN_MONDAY)
         self.assertEqual(tab.visible_care_sequence(), REQUIRED_SEQUENCE)
-        care_layout = tab.section_groups[1].layout()
-        self.assertIs(care_layout.itemAt(1).widget(), tab._return_date_widget)
-        self.assertIs(care_layout.itemAt(2).widget(), tab._exam_followup_widget)
-        self.assertIs(care_layout.itemAt(3).widget(), tab._return_mode_widget)
+        care_layout = tab.blok_prvotni.obsah.layout()
+        self.assertLess(
+            care_layout.indexOf(tab._return_date_widget),
+            care_layout.indexOf(tab._exam_followup_widget),
+        )
+        self.assertLess(
+            care_layout.indexOf(tab._exam_followup_widget),
+            care_layout.indexOf(tab._return_mode_widget),
+        )
         self.assertFalse(tab._exam_followup_widget.isHidden())
         dialog.close()
 
@@ -130,9 +135,11 @@ class PuDpn7cTestCase(unittest.TestCase):
         tab.return_date.set_date_value(RETURN_MONDAY)
         self.assertEqual(tab.visible_care_sequence(), NOT_REQUIRED_SEQUENCE)
         self.assertTrue(tab._exam_followup_widget.isHidden())
-        care_layout = tab.section_groups[1].layout()
-        self.assertIs(care_layout.itemAt(1).widget(), tab._return_date_widget)
-        self.assertIs(care_layout.itemAt(3).widget(), tab._return_mode_widget)
+        care_layout = tab.blok_prvotni.obsah.layout()
+        self.assertLess(
+            care_layout.indexOf(tab._return_date_widget),
+            care_layout.indexOf(tab._return_mode_widget),
+        )
         dialog.close()
 
     def test_saved_care_data_unchanged_after_reorder(self) -> None:

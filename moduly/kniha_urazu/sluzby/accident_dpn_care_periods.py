@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import select, text
@@ -576,8 +576,352 @@ def _volba(value: str | None, allowed: tuple[str, ...]) -> str | None:
 
 
 def _datum(value: date | None) -> date | None:
-    if value is None:
+    if value is None or value == "":
         return None
     if isinstance(value, datetime) or not isinstance(value, date):
         raise PeceNavratChyba(_CHYBA_DATUM)
     return value
+
+
+@dataclass(frozen=True)
+class SpolecneUdajePece:
+    kategorie_prace: str = ""
+    profesni_riziko: str = ""
+    tezke_nasledky: str = ""
+    bezvedomi_nebo_tezka_ujma: str = ""
+    predpoklad_zmeny_zpusobilosti: str = ""
+
+
+@dataclass(frozen=True)
+class NavratObdobiPece:
+    prvotni: bool
+    period_id: int | None
+    zahajeni: date | None
+    datum_navratu: date | None
+    zpusob_navratu: str
+    datum_prohlidky: date | None
+    vysledek_prohlidky: str
+    duvod_prohlidky: str
+    kategorie_prace: str
+    profesni_riziko: str
+
+
+@dataclass(frozen=True)
+class EvidencePece:
+    """Načtená evidence. Prázdné příznaky znamenají, že řádek v databázi není."""
+
+    ma_sdilene: bool
+    sdilene: SpolecneUdajePece
+    navraty: tuple[NavratObdobiPece, ...]
+
+
+@dataclass(frozen=True)
+class StavRezuPece:
+    """Zobrazení jednoho období v editoru. Výpočet nic neukládá."""
+
+    zahajeni: date
+    ukonceni: date | None
+    delka_rezu: int | None
+    pokracovani: bool
+    prvni_v_bloku: bool
+    posledni_v_bloku: bool
+    blok_zahajeni: date
+    blok_ukonceni: date | None
+    blok_delka: int | None
+    probiha: bool
+    lze_vypocitat: bool
+    povinnost: PovinnostMimoradneProhlidky | None
+    historicka_prohlidka_rezu: date | None
+
+
+def nacist_evidenci_pece(accident_id: int) -> EvidencePece:
+    """Vrátí uloženou péči. Do databáze nezapisuje."""
+    from core.database.session import transaction
+
+    with transaction() as session:
+        shared = session.get(AccidentDpnCareShared, accident_id)
+        radky = session.scalars(
+            select(AccidentDpnCareReturn).where(
+                AccidentDpnCareReturn.accident_id == accident_id,
+                AccidentDpnCareReturn.poradi == PORADI_AKTUALNIHO_NAVRATU,
+            )
+        ).all()
+        sdilene = _sdilene_z_radku(shared) if shared is not None else SpolecneUdajePece()
+        navraty = tuple(_navrat_z_radku(row) for row in radky)
+        return EvidencePece(
+            ma_sdilene=shared is not None,
+            sdilene=sdilene,
+            navraty=navraty,
+        )
+
+
+def ulozit_evidenci_pece(session: Session, accident_id: int, evidence: dict) -> None:
+    """Zapíše společné údaje a návraty v transakci volajícího.
+
+    Nové období bez identifikátoru se spáruje podle data zahájení. Neznámé
+    nebo nejednoznačné období se nezapíše a celý zápis se vrátí zpět.
+    """
+    _vyzadovat_uraz(session, accident_id)
+    session.flush()
+    sdilene = evidence.get("sdilene") or {}
+    kategorie = _kategorie(sdilene.get("kategorie_prace"))
+    riziko = _riziko(sdilene.get("profesni_riziko"))
+    tezke = _ano_ne(sdilene.get("tezke_nasledky"))
+    bezvedomi = _ano_ne(sdilene.get("bezvedomi_nebo_tezka_ujma"))
+    zpusobilost = _ano_ne(sdilene.get("predpoklad_zmeny_zpusobilosti"))
+    navraty = [
+        _overit_navrat_evidence(polozka) for polozka in evidence.get("navraty") or []
+    ]
+    obdobi = session.scalars(
+        select(AccidentDpnPeriod).where(AccidentDpnPeriod.accident_id == accident_id)
+    ).all()
+    podle_id = {row.id: row for row in obdobi}
+    podle_zahajeni: dict[date, list[AccidentDpnPeriod]] = {}
+    for row in obdobi:
+        if row.zahajeni is not None:
+            podle_zahajeni.setdefault(row.zahajeni, []).append(row)
+    ulozene: list[tuple[int | None, dict]] = []
+    for polozka in navraty:
+        ulozene.append(
+            (_period_id_navratu(polozka, podle_id, podle_zahajeni), polozka)
+        )
+    shared = session.get(AccidentDpnCareShared, accident_id)
+    if shared is None:
+        shared = AccidentDpnCareShared(accident_id=accident_id)
+        session.add(shared)
+    shared.work_category = kategorie
+    shared.professional_risk = riziko
+    shared.severe_consequences = tezke
+    shared.unconsciousness_or_severe_harm = bezvedomi
+    shared.fitness_change_presumed = zpusobilost
+    ponechat = {period_id for period_id, _polozka in ulozene}
+    existujici = session.scalars(
+        select(AccidentDpnCareReturn).where(
+            AccidentDpnCareReturn.accident_id == accident_id,
+            AccidentDpnCareReturn.poradi == PORADI_AKTUALNIHO_NAVRATU,
+        )
+    ).all()
+    for row in existujici:
+        if row.period_id not in ponechat:
+            session.delete(row)
+    for period_id, polozka in ulozene:
+        row = _radek_navratu(session, accident_id, period_id)
+        if row is None:
+            row = AccidentDpnCareReturn(
+                accident_id=accident_id,
+                period_id=period_id,
+                poradi=PORADI_AKTUALNIHO_NAVRATU,
+            )
+            session.add(row)
+        row.return_date = polozka["datum_navratu"]
+        row.return_mode = polozka["zpusob_navratu"]
+        row.exam_date = polozka["datum_prohlidky"]
+        row.exam_result = polozka["vysledek_prohlidky"]
+        row.exam_reason = polozka["duvod_prohlidky"]
+        row.work_category = polozka["kategorie_prace"]
+        row.professional_risk = polozka["profesni_riziko"]
+
+
+def stavy_rezu_pece(
+    prehled,
+    *,
+    sdilene: SpolecneUdajePece,
+    navraty: tuple[NavratObdobiPece, ...],
+) -> tuple[StavRezuPece, ...]:
+    """Stav každého období v chronologickém pořadí. Oddělené úseky nesčítá."""
+    lze = not prehled.prekryv and not prehled.neplatna_obdobi
+    shared = _ns_sdilene(sdilene)
+    skupiny = _skupiny_rezu(prehled.obdobi)
+    stavy: list[StavRezuPece] = []
+    for skupina in skupiny:
+        posledni = skupina[-1]
+        blok_probiha = any(polozka.probihajici for polozka in skupina) or posledni.ukonceni is None
+        povinnost = None
+        if lze and not blok_probiha and posledni.ukonceni is not None and posledni.delka is not None:
+            navraty_bloku = [_ns_navrat(_navrat_rezu(polozka, navraty)) for polozka in skupina]
+            historicka = None
+            for navrat in navraty_bloku[:-1]:
+                if navrat is not None and navrat.exam_date is not None:
+                    historicka = navrat.exam_date
+            povinnost = _povinnost(
+                accident_id=prehled.accident_id,
+                period_id=None if posledni.zdroj == ZDROJ_PRVOTNI else posledni.period_id,
+                zahajeni=skupina[0].zahajeni,
+                ukonceni=posledni.ukonceni,
+                delka=posledni.delka if len(skupina) == 1 else _delka_bloku(skupina[0].zahajeni, posledni.ukonceni),
+                navrat=navraty_bloku[-1],
+                shared=shared,
+                historicka=historicka,
+            )
+        for poradi, polozka in enumerate(skupina):
+            navrat = _navrat_rezu(polozka, navraty)
+            vlastni_prohlidka = None if navrat is None else navrat.datum_prohlidky
+            historicka_rezu = None
+            if vlastni_prohlidka is not None and not (poradi == len(skupina) - 1 and not blok_probiha):
+                historicka_rezu = vlastni_prohlidka
+            stavy.append(
+                StavRezuPece(
+                    zahajeni=polozka.zahajeni,
+                    ukonceni=polozka.ukonceni,
+                    delka_rezu=polozka.delka if polozka.ukonceni is not None else polozka.delka_k_rozhodnemu_dni,
+                    pokracovani=poradi > 0,
+                    prvni_v_bloku=poradi == 0,
+                    posledni_v_bloku=poradi == len(skupina) - 1,
+                    blok_zahajeni=skupina[0].zahajeni,
+                    blok_ukonceni=posledni.ukonceni,
+                    blok_delka=None if blok_probiha else _delka_bloku(skupina[0].zahajeni, posledni.ukonceni),
+                    probiha=blok_probiha,
+                    lze_vypocitat=lze,
+                    povinnost=povinnost if poradi == len(skupina) - 1 else None,
+                    historicka_prohlidka_rezu=historicka_rezu,
+                )
+            )
+    return tuple(stavy)
+
+
+def texty_duvodu_prohlidky(
+    povinnost: PovinnostMimoradneProhlidky,
+    sdilene: SpolecneUdajePece,
+) -> tuple[str, ...]:
+    """Věty do záhlaví. Druh úrazu nemění."""
+    texty: list[str] = []
+    if povinnost.duvod_delky:
+        texty.append(
+            f"Nepřetržité přerušení práce trvá {povinnost.delka_dnu} "
+            "kalendářních dnů a přesahuje 8 týdnů."
+        )
+    if povinnost.vyjimka_kategorie_1_bez_rizika:
+        texty.append(
+            "Práce kategorie 1 bez profesního rizika. "
+            "Délka sama o sobě prohlídku nevyžaduje."
+        )
+    if sdilene.tezke_nasledky == EXAM_REQUIRED_YES:
+        texty.append("Úraz měl těžké následky.")
+    if sdilene.bezvedomi_nebo_tezka_ujma == EXAM_REQUIRED_YES:
+        texty.append(
+            "V souvislosti s úrazem došlo k bezvědomí nebo jiné těžké újmě na zdraví."
+        )
+    if sdilene.predpoklad_zmeny_zpusobilosti == EXAM_REQUIRED_YES:
+        texty.append(
+            "Existuje důvodný předpoklad změny nebo ztráty zdravotní způsobilosti."
+        )
+    if not texty and not povinnost.vyzadovana:
+        texty.append("Podle zadaných údajů mimořádná prohlídka není povinná.")
+    return tuple(texty)
+
+
+def _delka_bloku(zahajeni: date, ukonceni: date | None) -> int | None:
+    if ukonceni is None:
+        return None
+    return (ukonceni - zahajeni).days + 1
+
+
+def _skupiny_rezu(obdobi) -> list[list]:
+    if not obdobi:
+        return []
+    skupiny = [[obdobi[0]]]
+    for polozka in obdobi[1:]:
+        predchozi = skupiny[-1][-1]
+        navazuje = (
+            predchozi.ukonceni is not None
+            and polozka.zahajeni == predchozi.ukonceni + timedelta(days=1)
+        )
+        if navazuje:
+            skupiny[-1].append(polozka)
+        else:
+            skupiny.append([polozka])
+    return skupiny
+
+
+def _navrat_rezu(obdobi, navraty: tuple[NavratObdobiPece, ...]) -> NavratObdobiPece | None:
+    for navrat in navraty:
+        if obdobi.zdroj == ZDROJ_PRVOTNI and navrat.prvotni:
+            return navrat
+        if obdobi.zdroj == ZDROJ_PRVOTNI or navrat.prvotni:
+            continue
+        if navrat.period_id is not None and navrat.period_id == obdobi.period_id:
+            return navrat
+        if navrat.period_id is None and navrat.zahajeni == obdobi.zahajeni:
+            return navrat
+    return None
+
+
+def _ns_sdilene(sdilene: SpolecneUdajePece):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        work_category=sdilene.kategorie_prace or None,
+        professional_risk=sdilene.profesni_riziko or None,
+        severe_consequences=sdilene.tezke_nasledky or None,
+        unconsciousness_or_severe_harm=sdilene.bezvedomi_nebo_tezka_ujma or None,
+        fitness_change_presumed=sdilene.predpoklad_zmeny_zpusobilosti or None,
+    )
+
+
+def _ns_navrat(navrat: NavratObdobiPece | None):
+    from types import SimpleNamespace
+
+    if navrat is None:
+        return None
+    return SimpleNamespace(
+        return_date=navrat.datum_navratu,
+        return_mode=navrat.zpusob_navratu or None,
+        exam_date=navrat.datum_prohlidky,
+        work_category=navrat.kategorie_prace or None,
+        professional_risk=navrat.profesni_riziko or None,
+    )
+
+
+def _sdilene_z_radku(shared: AccidentDpnCareShared) -> SpolecneUdajePece:
+    return SpolecneUdajePece(
+        kategorie_prace=shared.work_category or "",
+        profesni_riziko=shared.professional_risk or "",
+        tezke_nasledky=shared.severe_consequences or "",
+        bezvedomi_nebo_tezka_ujma=shared.unconsciousness_or_severe_harm or "",
+        predpoklad_zmeny_zpusobilosti=shared.fitness_change_presumed or "",
+    )
+
+
+def _navrat_z_radku(row: AccidentDpnCareReturn) -> NavratObdobiPece:
+    return NavratObdobiPece(
+        prvotni=row.period_id is None,
+        period_id=row.period_id,
+        zahajeni=None,
+        datum_navratu=row.return_date,
+        zpusob_navratu=row.return_mode or "",
+        datum_prohlidky=row.exam_date,
+        vysledek_prohlidky=row.exam_result or "",
+        duvod_prohlidky=row.exam_reason or "",
+        kategorie_prace=row.work_category or "",
+        profesni_riziko=row.professional_risk or "",
+    )
+
+
+def _overit_navrat_evidence(polozka: dict) -> dict:
+    return {
+        "prvotni": bool(polozka.get("prvotni")),
+        "period_id": polozka.get("period_id"),
+        "zahajeni": _datum(polozka.get("zahajeni")),
+        "datum_navratu": _datum(polozka.get("datum_navratu")),
+        "zpusob_navratu": _volba(polozka.get("zpusob_navratu"), RETURN_MODES),
+        "datum_prohlidky": _datum(polozka.get("datum_prohlidky")),
+        "vysledek_prohlidky": _volba(polozka.get("vysledek_prohlidky"), EXAM_RESULTS),
+        "duvod_prohlidky": str(polozka.get("duvod_prohlidky") or "").strip() or None,
+        "kategorie_prace": _kategorie(polozka.get("kategorie_prace")),
+        "profesni_riziko": _riziko(polozka.get("profesni_riziko")),
+    }
+
+
+def _period_id_navratu(polozka: dict, podle_id: dict, podle_zahajeni: dict) -> int | None:
+    if polozka["prvotni"]:
+        return None
+    period_id = polozka.get("period_id")
+    if period_id is not None:
+        if period_id not in podle_id:
+            raise PeceNavratChyba(_CHYBA_OBDOBI)
+        return period_id
+    zahajeni = polozka.get("zahajeni")
+    shody = podle_zahajeni.get(zahajeni) or []
+    if len(shody) != 1:
+        raise PeceNavratChyba(_CHYBA_OBDOBI)
+    return shody[0].id
