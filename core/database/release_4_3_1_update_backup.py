@@ -58,6 +58,8 @@ _HISTORICAL_USER_TABLES = (
     "hazard_identifications",
     "supplier_risk_companies",
     "test_employees",
+    "nemoci_souvisejici_s_praci",
+    "nemoc_dpn_obdobi",
 )
 
 _CREATE_FAILED = (

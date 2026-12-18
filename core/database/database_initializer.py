@@ -301,6 +301,10 @@ def initialize_database() -> None:
     )
     from core.ai_oponentni.modely.ai_unassigned_proposal import AiUnassignedProposal  # noqa: F401
     from core.ai_oponentni.modely.ai_proposal_package import AiProposalPackageRecord  # noqa: F401
+    from moduly.statistiky.modely.nemoc_souvisejici import (  # noqa: F401
+        NemocDpnObdobi,
+        NemocSouvisejiciSPraci,
+    )
 
     create_database()
     _ensure_thp_worker_title_columns()
@@ -315,6 +319,7 @@ def initialize_database() -> None:
     _ensure_employer_columns()
     _ensure_task_columns()
     _ensure_accident_columns()
+    _ensure_nemoci_souvisejici_s_praci()
     _ensure_investigation_columns()
     _ensure_control_columns()
     _ensure_person_columns()
@@ -1146,6 +1151,215 @@ def _ensure_accident_consequence_guards(allowed_states: tuple[str, ...]) -> None
     with _db_engine().connect() as connection:
         for statement in statements:
             connection.execute(text(statement))
+        connection.commit()
+
+
+def _ensure_nemoci_souvisejici_s_praci() -> None:
+    """Doplní anonymní evidenci nemocí. Datum se nevyplňuje a stav Ano se neodvozuje.
+
+    Chybějící stav dostane jen Nezjištěno. Opakované spuštění uložené
+    hodnoty nemění a na Knihu úrazů nesahá.
+    """
+    from moduly.statistiky.jadro.nemoci import STAV_NEZJISTENO, STAVY_NASLEDKU
+    from moduly.statistiky.modely.nemoc_souvisejici import (
+        NemocDpnObdobi,
+        NemocSouvisejiciSPraci,
+    )
+
+    if not _table_exists(NemocSouvisejiciSPraci.__tablename__):
+        return
+    columns = _table_columns(NemocSouvisejiciSPraci.__tablename__)
+    for name in ("zsu_stav", "umrti_stav", "dpn_stav"):
+        if name not in columns:
+            _add_column(
+                NemocSouvisejiciSPraci.__tablename__,
+                f"{name} VARCHAR(20) NOT NULL DEFAULT '{STAV_NEZJISTENO}'",
+            )
+    columns = _table_columns(NemocSouvisejiciSPraci.__tablename__)
+    for name in ("zsu_datum", "umrti_datum"):
+        if name not in columns:
+            _add_column(NemocSouvisejiciSPraci.__tablename__, f"{name} DATE")
+    if "datum_uznani" not in columns:
+        _add_column(
+            NemocSouvisejiciSPraci.__tablename__,
+            "datum_uznani DATE",
+        )
+    _ensure_mapped_columns(NemocSouvisejiciSPraci)
+    if _table_exists(NemocDpnObdobi.__tablename__):
+        _ensure_mapped_columns(NemocDpnObdobi)
+    with _db_engine().connect() as connection:
+        connection.execute(
+            text(
+                "UPDATE nemoci_souvisejici_s_praci SET "
+                "zsu_stav = :default_status "
+                "WHERE zsu_stav IS NULL OR zsu_stav = ''"
+            ),
+            {"default_status": STAV_NEZJISTENO},
+        )
+        connection.execute(
+            text(
+                "UPDATE nemoci_souvisejici_s_praci SET "
+                "umrti_stav = :default_status "
+                "WHERE umrti_stav IS NULL OR umrti_stav = ''"
+            ),
+            {"default_status": STAV_NEZJISTENO},
+        )
+        connection.execute(
+            text(
+                "UPDATE nemoci_souvisejici_s_praci SET "
+                "dpn_stav = :default_status "
+                "WHERE dpn_stav IS NULL OR dpn_stav = ''"
+            ),
+            {"default_status": STAV_NEZJISTENO},
+        )
+        connection.commit()
+    _ensure_nemoci_guards(STAVY_NASLEDKU)
+
+
+def _ensure_nemoci_guards(allowed_states: tuple[str, ...]) -> None:
+    """Stav jen ze tří hodnot. Datum patří jen k Ano. Období míří na existující případ."""
+    if not _table_exists("nemoci_souvisejici_s_praci"):
+        return
+    allowed = ", ".join(f"'{value}'" for value in allowed_states)
+    statements = [
+        f"""
+        CREATE TRIGGER IF NOT EXISTS nemoci_souvisejici_s_praci_delete_dpn
+        BEFORE DELETE ON nemoci_souvisejici_s_praci
+        FOR EACH ROW
+        BEGIN
+            DELETE FROM nemoc_dpn_obdobi WHERE nemoc_id = OLD.id;
+        END
+        """
+    ]
+    for column, label, date_column, date_label in (
+        (
+            "zsu_stav",
+            "ztížení společenského uplatnění",
+            "zsu_datum",
+            "Datum prokázání",
+        ),
+        (
+            "umrti_stav",
+            "úmrtí v důsledku nemoci",
+            "umrti_datum",
+            "Datum úmrtí",
+        ),
+    ):
+        statements.append(
+            _episode_guard_trigger(
+                f"nemoci_{column}_insert",
+                "INSERT",
+                "nemoci_souvisejici_s_praci",
+                f"NEW.{column} IS NULL OR NEW.{column} NOT IN ({allowed})",
+                f"Neplatný stav {label}.",
+            )
+        )
+        statements.append(
+            _episode_guard_trigger(
+                f"nemoci_{column}_update",
+                "UPDATE",
+                "nemoci_souvisejici_s_praci",
+                f"NEW.{column} IS NULL OR NEW.{column} NOT IN ({allowed})",
+                f"Neplatný stav {label}.",
+            )
+        )
+        statements.append(
+            _episode_guard_trigger(
+                f"nemoci_{date_column}_bez_ano_insert",
+                "INSERT",
+                "nemoci_souvisejici_s_praci",
+                f"NEW.{column} <> 'Ano' AND NEW.{date_column} IS NOT NULL",
+                f"{date_label} lze uložit jen při stavu Ano.",
+            )
+        )
+        statements.append(
+            _episode_guard_trigger(
+                f"nemoci_{date_column}_bez_ano_update",
+                "UPDATE",
+                "nemoci_souvisejici_s_praci",
+                f"NEW.{column} <> 'Ano' AND NEW.{date_column} IS NOT NULL",
+                f"{date_label} lze uložit jen při stavu Ano.",
+            )
+        )
+    statements.append(
+        _episode_guard_trigger(
+            "nemoci_dpn_stav_insert",
+            "INSERT",
+            "nemoci_souvisejici_s_praci",
+            f"NEW.dpn_stav IS NULL OR NEW.dpn_stav NOT IN ({allowed})",
+            "Neplatný stav pracovní neschopnosti.",
+        )
+    )
+    statements.append(
+        _episode_guard_trigger(
+            "nemoci_dpn_stav_update",
+            "UPDATE",
+            "nemoci_souvisejici_s_praci",
+            f"NEW.dpn_stav IS NULL OR NEW.dpn_stav NOT IN ({allowed})",
+            "Neplatný stav pracovní neschopnosti.",
+        )
+    )
+    if _table_exists("nemoc_dpn_obdobi"):
+        statements.extend(
+            [
+                _episode_guard_trigger(
+                    "nemoc_dpn_obdobi_nemoc_insert",
+                    "INSERT",
+                    "nemoc_dpn_obdobi",
+                    "NOT EXISTS (SELECT 1 FROM nemoci_souvisejici_s_praci "
+                    "WHERE id = NEW.nemoc_id)",
+                    "Období DPN nelze přiřadit k neexistující nemoci.",
+                ),
+                _episode_guard_trigger(
+                    "nemoc_dpn_obdobi_nemoc_update",
+                    "UPDATE",
+                    "nemoc_dpn_obdobi",
+                    "NOT EXISTS (SELECT 1 FROM nemoci_souvisejici_s_praci "
+                    "WHERE id = NEW.nemoc_id)",
+                    "Období DPN nelze přiřadit k neexistující nemoci.",
+                ),
+                _episode_guard_trigger(
+                    "nemoc_dpn_obdobi_zahajeni_insert",
+                    "INSERT",
+                    "nemoc_dpn_obdobi",
+                    "NEW.zahajeni IS NULL",
+                    "Období DPN musí mít datum zahájení.",
+                ),
+                _episode_guard_trigger(
+                    "nemoc_dpn_obdobi_zahajeni_update",
+                    "UPDATE",
+                    "nemoc_dpn_obdobi",
+                    "NEW.zahajeni IS NULL",
+                    "Období DPN musí mít datum zahájení.",
+                ),
+                _episode_guard_trigger(
+                    "nemoc_dpn_obdobi_ukonceni_insert",
+                    "INSERT",
+                    "nemoc_dpn_obdobi",
+                    "NEW.ukonceni IS NOT NULL AND NEW.zahajeni IS NOT NULL "
+                    "AND NEW.ukonceni < NEW.zahajeni",
+                    "Ukončení DPN nesmí předcházet jeho zahájení.",
+                ),
+                _episode_guard_trigger(
+                    "nemoc_dpn_obdobi_ukonceni_update",
+                    "UPDATE",
+                    "nemoc_dpn_obdobi",
+                    "NEW.ukonceni IS NOT NULL AND NEW.zahajeni IS NOT NULL "
+                    "AND NEW.ukonceni < NEW.zahajeni",
+                    "Ukončení DPN nesmí předcházet jeho zahájení.",
+                ),
+            ]
+        )
+    with _db_engine().connect() as connection:
+        for statement in statements:
+            connection.execute(text(statement))
+        if _table_exists("nemoc_dpn_obdobi"):
+            connection.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_nemoc_dpn_obdobi_poradi "
+                    "ON nemoc_dpn_obdobi(nemoc_id, poradi)"
+                )
+            )
         connection.commit()
 
 
