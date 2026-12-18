@@ -35,6 +35,7 @@ _HISTORICAL_USER_TABLES = (
     "accident_dpn_record_updates",
     "accident_dpn_care_returns",
     "accident_dpn_care_shared",
+    "accident_dpn_sickness_sends",
     "accident_record_versions",
     "accident_record_version_reasons",
     "accident_record_obligations",

@@ -33,6 +33,7 @@ _EPISODE_TABLES = (
     "accident_hospitalizations",
     "accident_dpn_record_updates",
     "accident_dpn_care_returns",
+    "accident_dpn_sickness_sends",
 )
 _TRIGGERS = (
     "accidents_stav_hospitalizace_insert",
@@ -55,6 +56,12 @@ _TRIGGERS = (
     "accident_dpn_care_returns_missing_period_update",
     "accident_dpn_care_returns_foreign_period_insert",
     "accident_dpn_care_returns_foreign_period_update",
+    "accident_dpn_sickness_sends_accident_insert",
+    "accident_dpn_sickness_sends_accident_update",
+    "accident_dpn_sickness_sends_missing_period_insert",
+    "accident_dpn_sickness_sends_missing_period_update",
+    "accident_dpn_sickness_sends_foreign_period_insert",
+    "accident_dpn_sickness_sends_foreign_period_update",
     "accident_dpn_periods_foreign_evidence_update",
 )
 _MISSING_ACCIDENT = {
@@ -64,6 +71,9 @@ _MISSING_ACCIDENT = {
         "Aktualizaci záznamu nelze přiřadit k neexistujícímu úrazu."
     ),
     "accident_dpn_care_returns": "Evidenci péče nelze přiřadit k neexistujícímu úrazu.",
+    "accident_dpn_sickness_sends": (
+        "Podklady k nemocenskému nelze přiřadit k neexistujícímu úrazu."
+    ),
 }
 _STORED_LENGTH_COLUMNS = ("delka", "delka_dnu", "pocet_dnu")
 

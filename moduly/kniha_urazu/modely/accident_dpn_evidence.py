@@ -11,7 +11,17 @@ from __future__ import annotations
 
 from datetime import date
 
-from sqlalchemy import CheckConstraint, Date, ForeignKey, Index, Integer, String, Text, text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Date,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from core.database.base import Base
@@ -129,3 +139,65 @@ class AccidentDpnCareReturn(Base):
     exam_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     work_category: Mapped[str | None] = mapped_column(String(20), nullable=True)
     professional_risk: Mapped[str | None] = mapped_column(String(10), nullable=True)
+
+
+class AccidentDpnSicknessSend(Base):
+    """Odeslání podkladů k nemocenskému pro jeden souvislý úsek.
+
+    ``period_id`` prázdné u přiřazení k úseku znamená úsek začínající
+    prvotní DPN. Vyplněné ``period_id`` je první období úseku, který
+    prvotní DPN nezačíná. Historická evidence z původního JSON nemá
+    období a sama žádný úsek nesplní. Vlastní lhůta odeslání se neukládá.
+    """
+
+    __tablename__ = "accident_dpn_sickness_sends"
+    __table_args__ = (
+        CheckConstraint(
+            "prirazeni IN ('usek', 'historicka')",
+            name="ck_accident_dpn_sickness_send_prirazeni",
+        ),
+        CheckConstraint(
+            "prirazeni <> 'historicka' OR period_id IS NULL",
+            name="ck_accident_dpn_sickness_send_historicka",
+        ),
+        Index(
+            "uq_accident_dpn_sickness_send_primary",
+            "accident_id",
+            unique=True,
+            sqlite_where=text("prirazeni = 'usek' AND period_id IS NULL"),
+        ),
+        Index(
+            "uq_accident_dpn_sickness_send_period",
+            "period_id",
+            unique=True,
+            sqlite_where=text("prirazeni = 'usek' AND period_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_accident_dpn_sickness_send_historical",
+            "accident_id",
+            unique=True,
+            sqlite_where=text("prirazeni = 'historicka'"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    accident_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("accidents.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    period_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("accident_dpn_periods.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    prirazeni: Mapped[str] = mapped_column(String(20), nullable=False)
+    predano: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    kompletni: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    datum: Mapped[date | None] = mapped_column(Date, nullable=True)
+    datum_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cas: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    zpusob: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    upresneni: Mapped[str | None] = mapped_column(Text, nullable=True)

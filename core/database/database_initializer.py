@@ -105,6 +105,7 @@ def initialize_database() -> None:
         AccidentDpnCareReturn,
         AccidentDpnCareShared,
         AccidentDpnRecordUpdate,
+        AccidentDpnSicknessSend,
     )
     from moduly.kniha_urazu.modely.accident_dpn_period import AccidentDpnPeriod  # noqa: F401
     from moduly.kniha_urazu.modely.accident_hospitalization import (  # noqa: F401
@@ -963,10 +964,13 @@ def _ensure_accident_columns() -> None:
     from moduly.kniha_urazu.modely.accident_dpn_evidence import (
         AccidentDpnCareReturn,
         AccidentDpnCareShared,
+        AccidentDpnSicknessSend,
     )
 
     AccidentDpnCareShared.__table__.create(bind=_db_engine(), checkfirst=True)
+    AccidentDpnSicknessSend.__table__.create(bind=_db_engine(), checkfirst=True)
     _ensure_mapped_columns(AccidentDpnCareReturn)
+    _ensure_mapped_columns(AccidentDpnSicknessSend)
     _ensure_accident_dpn_care_shared_guards()
     _ensure_accident_episode_guards()
     _ensure_accident_record_version_shape()
@@ -1046,6 +1050,8 @@ def _episode_integrity_triggers() -> tuple[str, ...]:
         "EXISTS (SELECT 1 FROM accident_dpn_record_updates "
         "WHERE period_id = OLD.id AND accident_id <> NEW.accident_id) "
         "OR EXISTS (SELECT 1 FROM accident_dpn_care_returns "
+        "WHERE period_id = OLD.id AND accident_id <> NEW.accident_id) "
+        "OR EXISTS (SELECT 1 FROM accident_dpn_sickness_sends "
         "WHERE period_id = OLD.id AND accident_id <> NEW.accident_id)"
     )
     accident_rules = (
@@ -1065,6 +1071,10 @@ def _episode_integrity_triggers() -> tuple[str, ...]:
             "accident_dpn_care_returns",
             "Evidenci péče nelze přiřadit k neexistujícímu úrazu.",
         ),
+        (
+            "accident_dpn_sickness_sends",
+            "Podklady k nemocenskému nelze přiřadit k neexistujícímu úrazu.",
+        ),
     )
     evidence_rules = (
         (
@@ -1074,6 +1084,10 @@ def _episode_integrity_triggers() -> tuple[str, ...]:
         (
             "accident_dpn_care_returns",
             "Evidenci péče",
+        ),
+        (
+            "accident_dpn_sickness_sends",
+            "Podklady k nemocenskému",
         ),
     )
     statements: list[str] = []
@@ -1108,6 +1122,7 @@ def _episode_integrity_triggers() -> tuple[str, ...]:
                     f"{label} nelze přiřadit k období DPN jiného úrazu.",
                 )
             )
+    statements.append("DROP TRIGGER IF EXISTS accident_dpn_periods_foreign_evidence_update")
     statements.append(
         _episode_guard_trigger(
             "accident_dpn_periods_foreign_evidence_update",
@@ -1187,23 +1202,31 @@ def _ensure_accident_episode_guards() -> None:
         {guard}
         """,
         """
-        CREATE TRIGGER IF NOT EXISTS accidents_delete_episodes
+        DROP TRIGGER IF EXISTS accidents_delete_episodes
+        """,
+        """
+        CREATE TRIGGER accidents_delete_episodes
         BEFORE DELETE ON accidents
         FOR EACH ROW
         BEGIN
             DELETE FROM accident_dpn_record_updates WHERE accident_id = OLD.id;
             DELETE FROM accident_dpn_care_returns WHERE accident_id = OLD.id;
+            DELETE FROM accident_dpn_sickness_sends WHERE accident_id = OLD.id;
             DELETE FROM accident_dpn_periods WHERE accident_id = OLD.id;
             DELETE FROM accident_hospitalizations WHERE accident_id = OLD.id;
         END
         """,
         """
-        CREATE TRIGGER IF NOT EXISTS accident_dpn_periods_delete_evidence
+        DROP TRIGGER IF EXISTS accident_dpn_periods_delete_evidence
+        """,
+        """
+        CREATE TRIGGER accident_dpn_periods_delete_evidence
         BEFORE DELETE ON accident_dpn_periods
         FOR EACH ROW
         BEGIN
             DELETE FROM accident_dpn_record_updates WHERE period_id = OLD.id;
             DELETE FROM accident_dpn_care_returns WHERE period_id = OLD.id;
+            DELETE FROM accident_dpn_sickness_sends WHERE period_id = OLD.id;
         END
         """,
         *_episode_integrity_triggers(),
@@ -3932,6 +3955,7 @@ def run_kniha_urazu_release_4_3_1_updates() -> None:
     _synchronizovat_ukoly_overeni_druhu_pri_startu()
     _aktivovat_evidenci_aktualizaci_zaznamu()
     _aktivovat_migraci_pece_a_navratu()
+    _aktivovat_migraci_nemocenskeho()
 
 
 def _aktivovat_evidenci_aktualizaci_zaznamu() -> None:
@@ -3966,6 +3990,24 @@ def _aktivovat_migraci_pece_a_navratu() -> None:
     except MigracePeceChyba:
         logging.getLogger(__name__).exception(
             "Migrace péče a návratu po DPN se nezdařila. "
+            "Původní JSON zůstává beze změny."
+        )
+
+
+def _aktivovat_migraci_nemocenskeho() -> None:
+    """Přenese jednoznačné podklady k nemocenskému. JSON nemění."""
+    import logging
+
+    from moduly.kniha_urazu.sluzby.accident_dpn_nemocenske_evidence import (
+        MigraceNemocenskehoChyba,
+        migrovat_odeslani_nemocenskeho,
+    )
+
+    try:
+        migrovat_odeslani_nemocenskeho()
+    except MigraceNemocenskehoChyba:
+        logging.getLogger(__name__).exception(
+            "Migrace podkladů k nemocenskému se nezdařila. "
             "Původní JSON zůstává beze změny."
         )
 
