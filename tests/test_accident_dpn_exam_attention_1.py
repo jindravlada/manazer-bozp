@@ -190,6 +190,40 @@ class AccidentDpnExamAttentionTests(unittest.TestCase):
         self.assertEqual(agenda[druhy.identity_key].due_date, druhy.date)
         self.assertEqual(agenda[druhy.identity_key].title, druhy.title)
 
+    def test_later_exam_clears_earlier_warnings_until_the_date_changes(self) -> None:
+        accident = self._create()
+        self._tezke(accident.id)
+        self._navrat(accident.id, None, date(2026, 1, 12))
+        period_id = self._pridej(accident.id, date(2026, 1, 20), date(2026, 1, 28))
+        self._navrat(accident.id, period_id, date(2026, 1, 30), prohlidka=date(2026, 2, 2))
+
+        self.assertEqual(self._pro_uraz(accident.id), [])
+        agenda = [
+            item
+            for item in get_agenda_items(today=ROZHODNY)
+            if item.item_type == ITEM_TYPE_ACCIDENT_EXTRAORDINARY_EXAM
+            and item.source_id == accident.id
+        ]
+        self.assertEqual(agenda, [])
+
+        self._navrat(accident.id, period_id, date(2026, 1, 30), prohlidka=date(2026, 1, 5))
+        zbyva = self._pro_uraz(accident.id)
+        self.assertEqual(len(zbyva), 1)
+        self.assertTrue(zbyva[0].identity_key.endswith(":prvotni"))
+
+        self._navrat(accident.id, period_id, date(2026, 1, 30), prohlidka=None)
+        self.assertEqual(len(self._pro_uraz(accident.id)), 2)
+
+        self._navrat(accident.id, period_id, date(2026, 1, 30), prohlidka=date(2026, 2, 2))
+        pozdejsi = self._pridej(accident.id, date(2026, 4, 1), date(2026, 4, 10))
+        self._navrat(accident.id, pozdejsi, date(2026, 4, 13))
+        po_prohlidce = self._pro_uraz(accident.id)
+        self.assertEqual(len(po_prohlidce), 1)
+        self.assertEqual(
+            po_prohlidce[0].identity_key,
+            f"accident-extraordinary-exam:{accident.id}:obdobi:{pozdejsi}",
+        )
+
     def test_consecutive_periods_make_one_warning(self) -> None:
         accident = self._create(dpn_do=date(2026, 1, 28))
         period_id = self._pridej(accident.id, date(2026, 1, 29), date(2026, 2, 26))

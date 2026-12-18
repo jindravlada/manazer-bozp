@@ -14,7 +14,7 @@ převod znovu nezapíše. Samotné založení schématu převod nespouští.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -117,6 +117,9 @@ class PovinnostMimoradneProhlidky:
     splnena: bool
     datum_prohlidky: date | None
     historicka_prohlidka: date | None
+    # Vyplní jen výpočet. Vlastní datum prohlídky se do staršího bloku nekopíruje.
+    splnena_naslednou: bool = False
+    nasledna_prohlidka: date | None = None
 
 
 @dataclass(frozen=True)
@@ -276,7 +279,7 @@ def vypocitat_povinnosti_prohlidek(
             )
     return VysledekPovinnostiProhlidek(
         lze_vypocitat=True,
-        povinnosti=tuple(povinnosti),
+        povinnosti=_vyporadat_naslednymi_prohlidky(tuple(povinnosti)),
     )
 
 
@@ -326,6 +329,43 @@ def _povinnost(
         datum_prohlidky=datum_prohlidky,
         historicka_prohlidka=historicka,
     )
+
+
+def _vyporadat_naslednymi_prohlidky(
+    povinnosti: tuple[PovinnostMimoradneProhlidky, ...],
+) -> tuple[PovinnostMimoradneProhlidky, ...]:
+    """Pozdější prohlídka uzavře starší nesplněné povinnosti téhož úrazu.
+
+    Vlastní už uložená prohlídka se nemění. Povinnost, která vznikla až po
+    datu prohlídky, zůstane otevřená. Do staršího záznamu se datum nekopíruje.
+    """
+    zdroje = [
+        (poradi, polozka.datum_prohlidky)
+        for poradi, polozka in enumerate(povinnosti)
+        if polozka.datum_prohlidky is not None
+    ]
+    vysledek: list[PovinnostMimoradneProhlidky] = []
+    for poradi, polozka in enumerate(povinnosti):
+        if not polozka.vyzadovana or polozka.datum_prohlidky is not None:
+            vysledek.append(polozka)
+            continue
+        kandidati = [
+            den
+            for zdroj, den in zdroje
+            if zdroj != poradi and den >= polozka.ukonceni
+        ]
+        if not kandidati:
+            vysledek.append(polozka)
+            continue
+        vysledek.append(
+            replace(
+                polozka,
+                splnena=True,
+                splnena_naslednou=True,
+                nasledna_prohlidka=min(kandidati),
+            )
+        )
+    return tuple(vysledek)
 
 
 def _historicka_prohlidka(odkazy, podle_obdobi: dict) -> date | None:
@@ -791,7 +831,25 @@ def stavy_rezu_pece(
                     historicka_prohlidka_rezu=historicka_rezu,
                 )
             )
-    return tuple(stavy)
+    return _doplnit_nasledne_vyporadani(tuple(stavy))
+
+
+def _doplnit_nasledne_vyporadani(
+    stavy: tuple[StavRezuPece, ...],
+) -> tuple[StavRezuPece, ...]:
+    povinnosti = tuple(stav.povinnost for stav in stavy if stav.povinnost is not None)
+    if not povinnosti:
+        return stavy
+    nove = _vyporadat_naslednymi_prohlidky(povinnosti)
+    poradi = 0
+    vysledek: list[StavRezuPece] = []
+    for stav in stavy:
+        if stav.povinnost is None:
+            vysledek.append(stav)
+            continue
+        vysledek.append(replace(stav, povinnost=nove[poradi]))
+        poradi += 1
+    return tuple(vysledek)
 
 
 def texty_duvodu_prohlidky(

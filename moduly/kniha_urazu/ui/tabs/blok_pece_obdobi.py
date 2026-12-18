@@ -55,6 +55,7 @@ class BlokPeceObdobi(RozbalovaciBlok):
         self.pokracovani = self._poznamka()
         self.historie = self._poznamka()
         self.duvod = self._poznamka()
+        self.zadost = self._poznamka()
         self.lhuta = self._poznamka()
         self.lhuta.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lhuta.setMinimumHeight(36)
@@ -80,6 +81,7 @@ class BlokPeceObdobi(RozbalovaciBlok):
         self.pridej(self.pokracovani)
         self.pridej(self.historie)
         self.pridej(self.duvod)
+        self.pridej(self.zadost)
         self.pridej(form)
 
         for widget in (
@@ -137,12 +139,14 @@ class BlokPeceObdobi(RozbalovaciBlok):
         pokracovani: str,
         historie: str,
         duvod: str,
+        zadost: str,
         lhuta: str,
         styl_lhuty: str,
     ) -> None:
         self._nastav_label(self.pokracovani, pokracovani)
         self._nastav_label(self.historie, historie)
         self._nastav_label(self.duvod, duvod)
+        self._nastav_label(self.zadost, zadost)
         self._nastav_label(self.lhuta, lhuta)
         if lhuta:
             self.lhuta.setStyleSheet(styl_lhuty)

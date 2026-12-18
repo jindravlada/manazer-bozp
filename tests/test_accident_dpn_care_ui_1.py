@@ -50,9 +50,11 @@ with patch.object(Path, "home", return_value=_TMP):
         EXAM_DEADLINE_UNTIL_LABEL,
         SOUHRN_VSE_SPLNENO,
         TEXT_PROHLIDKA_PROVEDENA,
+        TEXT_SPLNENO_NASLEDNOU,
         TEXT_SPLNENO_PO_TERMINU,
         TEXT_SPLNENO_V_TERMINU,
         TEXT_SPOLECNE_UDAJE,
+        TEXT_ZADOST_NASLEDNE,
     )
 
 
@@ -253,6 +255,55 @@ class AccidentDpnCareUiTests(unittest.TestCase):
         self.assertIn(druhy_termin.strftime("%d.%m.%Y"), druhy.lhuta.text())
         self.assertIn("#d9f0dd", druhy.lhuta.styleSheet())
         self.assertEqual(tab.get_dpn_care_return()[CARE_EXAM_DEADLINE], "2026-04-27")
+        dialog.close()
+
+    def test_later_exam_settles_earlier_block_before_save(self) -> None:
+        accident = self._create(
+            dpn_od=date(2026, 1, 1),
+            dpn_do=date(2026, 2, 26),
+        )
+        dialog = AccidentDialog(accident=accident)
+        self._pridej(dialog, date(2026, 4, 1), date(2026, 5, 31))
+        tab = dialog.tab_po_ukonceni_dpn_widget
+        navrat = date(2026, 3, 2)
+        tab.return_mode.setCurrentIndex(tab.return_mode.findData(RETURN_MODE_SAME))
+        tab.return_date.set_date_value(navrat)
+        termin = date.fromisoformat(exam_deadline_from_return_date(navrat))
+        druhy = tab._dalsi_bloky[0]
+        druhy.return_mode.setCurrentIndex(druhy.return_mode.findData(RETURN_MODE_SAME))
+        druhy.return_date.set_date_value(date(2026, 6, 1))
+        self.assertEqual(druhy.zadost.text(), TEXT_ZADOST_NASLEDNE)
+        self.assertEqual(tab.primary_zadost.text(), "")
+
+        prohlidka = date(2026, 6, 2)
+        druhy.exam_date.set_date_value(prohlidka)
+        self.assertIsNone(tab.exam_date.get_date())
+        self.assertEqual(tab.blok_prvotni.odznak.text(), "Splněno následnou prohlídkou")
+        self.assertIn("#d9f0dd", tab.blok_prvotni.odznak.styleSheet())
+        self.assertEqual(tab.exam_deadline_label.text(), "\n".join((
+            TEXT_SPLNENO_NASLEDNOU,
+            f"Termín: {termin.strftime('%d.%m.%Y')} | Následná prohlídka: 02.06.2026",
+            TEXT_SPLNENO_PO_TERMINU,
+        )))
+        self.assertIn("#d9f0dd", tab.exam_deadline_label.styleSheet())
+        self.assertEqual(druhy.odznak.text(), "Splněno")
+        self.assertEqual(tab.exam_summary_banner.text(), SOUHRN_VSE_SPLNENO)
+
+        druhy.exam_date.set_date_value(termin)
+        self.assertIn(TEXT_SPLNENO_V_TERMINU, tab.exam_deadline_label.text())
+        self.assertIn(termin.strftime("%d.%m.%Y"), tab.exam_deadline_label.text())
+        self.assertIn("#d9f0dd", tab.exam_deadline_label.styleSheet())
+
+        tab.exam_date.set_date_value(date(2026, 3, 4))
+        druhy.exam_date.clear_date()
+        self.assertEqual(tab.blok_prvotni.odznak.text(), "Splněno")
+        self.assertNotIn("následnou", tab.exam_deadline_label.text())
+        self.assertIn(TEXT_PROHLIDKA_PROVEDENA, tab.exam_deadline_label.text())
+
+        tab.exam_date.clear_date()
+        self.assertEqual(tab.blok_prvotni.odznak.text(), "Po termínu")
+        self.assertIn("#f8d7da", tab.exam_deadline_label.styleSheet())
+        self.assertIn(EXAM_DEADLINE_UNTIL_LABEL, tab.exam_deadline_label.text())
         dialog.close()
 
     def test_consecutive_periods_show_one_interruption_and_history(self) -> None:

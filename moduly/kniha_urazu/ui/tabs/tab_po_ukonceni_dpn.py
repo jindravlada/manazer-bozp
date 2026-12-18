@@ -205,8 +205,12 @@ EXAM_DEADLINE_NEED_RETURN = (
     "Pro stanovení termínu zadejte datum skutečného návratu do práce."
 )
 TEXT_PROHLIDKA_PROVEDENA = "Mimořádná pracovnělékařská prohlídka provedena."
+TEXT_SPLNENO_NASLEDNOU = "Splněno následnou prohlídkou."
 TEXT_SPLNENO_V_TERMINU = "Splněno v termínu."
 TEXT_SPLNENO_PO_TERMINU = "Splněno po termínu."
+TEXT_ZADOST_NASLEDNE = (
+    "Žádost o následnou prohlídku musí zahrnovat všechny dosud nevypořádané důvody."
+)
 
 
 def signalizace_terminu_prohlidky(
@@ -214,20 +218,54 @@ def signalizace_terminu_prohlidky(
     lhuta: date | None,
     provedeno: date | None,
     rozhodny_den: date | None,
+    nasledna: date | None = None,
 ) -> tuple[str, str]:
     """Barva a text termínu uvnitř bloku. Výpočet lhůty nemění.
 
     Oranžová je nesplněná prohlídka před termínem i v den termínu.
-    Červená je nesplněná prohlídka po termínu. Zelená je provedená prohlídka.
+    Červená je nesplněná prohlídka po termínu. Zelená je provedená
+    nebo následnou prohlídkou vypořádaná povinnost.
     """
     if provedeno is not None:
         return _text_provedene_prohlidky(lhuta, provedeno), _styl_souhrnu("done")
+    if nasledna is not None:
+        return _text_nasledne_prohlidky(lhuta, nasledna), _styl_souhrnu("done")
     if lhuta is None:
         return EXAM_DEADLINE_NEED_RETURN, BANNER_STYLE_DEADLINE_WAIT
     text = f"{EXAM_DEADLINE_UNTIL_LABEL}\n{ceske_datum(lhuta)}"
     if rozhodny_den is not None and lhuta < rozhodny_den:
         return text, _styl_souhrnu("overdue")
     return text, _styl_souhrnu("pending")
+
+
+def _text_nasledne_prohlidky(lhuta: date | None, nasledna: date) -> str:
+    radky = [TEXT_SPLNENO_NASLEDNOU]
+    if lhuta is None:
+        radky.append(f"Následná prohlídka: {ceske_datum(nasledna)}")
+        return "\n".join(radky)
+    radky.append(f"Termín: {ceske_datum(lhuta)} | Následná prohlídka: {ceske_datum(nasledna)}")
+    if nasledna > lhuta:
+        radky.append(TEXT_SPLNENO_PO_TERMINU)
+    else:
+        radky.append(TEXT_SPLNENO_V_TERMINU)
+    return "\n".join(radky)
+
+
+def _text_zadosti_nasledne(stav, stavy) -> str:
+    """Text jen u pozdějšího bloku, který může uzavřít starší povinnost."""
+    if stav.povinnost is None:
+        return ""
+    for jiny in stavy:
+        if jiny is stav or jiny.povinnost is None:
+            continue
+        if (jiny.blok_zahajeni, jiny.blok_ukonceni or date.min) >= (
+            stav.blok_zahajeni,
+            stav.blok_ukonceni or date.min,
+        ):
+            continue
+        if jiny.povinnost.vyzadovana and jiny.povinnost.datum_prohlidky is None:
+            return TEXT_ZADOST_NASLEDNE
+    return ""
 
 
 def _text_provedene_prohlidky(lhuta: date | None, provedeno: date) -> str:
@@ -514,6 +552,10 @@ class TabPoUkonceniDpn(QWidget):
         self.primary_duvod.setWordWrap(True)
         self.primary_duvod.setObjectName("MutedText")
         self.primary_duvod.hide()
+        self.primary_zadost = QLabel()
+        self.primary_zadost.setWordWrap(True)
+        self.primary_zadost.setObjectName("MutedText")
+        self.primary_zadost.hide()
 
         self.blok_prvotni = RozbalovaciBlok(
             oznaceni="Období DPN",
@@ -525,6 +567,7 @@ class TabPoUkonceniDpn(QWidget):
             self.primary_pokracovani,
             self.primary_historie,
             self.primary_duvod,
+            self.primary_zadost,
             self._return_date_widget,
             self._exam_followup_widget,
             self._return_mode_widget,
@@ -1104,14 +1147,14 @@ class TabPoUkonceniDpn(QWidget):
             self._prehled.obdobi and self._prehled.obdobi[0].zdroj == ZDROJ_PRVOTNI
         )
         if prvotni_je_prvni:
-            self._nastav_zahlavi_prvotni(stavy[0], not stavy[0].posledni_v_bloku)
+            self._nastav_zahlavi_prvotni(stavy[0], not stavy[0].posledni_v_bloku, stavy)
             extra_stavy = stavy[1:]
         else:
             extra_stavy = stavy
         for blok, stav in zip(self._dalsi_bloky, extra_stavy):
-            self._nastav_zahlavi_bloku(blok, stav)
+            self._nastav_zahlavi_bloku(blok, stav, stavy)
 
-    def _nastav_zahlavi_prvotni(self, stav, navazuje_dalsi: bool) -> None:
+    def _nastav_zahlavi_prvotni(self, stav, navazuje_dalsi: bool, stavy) -> None:
         oznaceni, podrobnosti, odznak, druh = self._text_zahlavi(stav)
         self.blok_prvotni._oznaceni = oznaceni
         self.blok_prvotni._nadpis.setText(
@@ -1134,8 +1177,18 @@ class TabPoUkonceniDpn(QWidget):
             self._text_historie(stav),
         )
         self._nastav_poznamku(self.primary_duvod, self._text_duvodu(stav))
+        self._nastav_poznamku(self.primary_zadost, _text_zadosti_nasledne(stav, stavy))
+        if stav.posledni_v_bloku and stav.povinnost is not None and stav.povinnost.vyzadovana:
+            text, styl = signalizace_terminu_prohlidky(
+                lhuta=stav.povinnost.lhuta,
+                provedeno=stav.povinnost.datum_prohlidky,
+                rozhodny_den=self._rozhodny_den,
+                nasledna=stav.povinnost.nasledna_prohlidka,
+            )
+            self.exam_deadline_label.setText(text)
+            self.exam_deadline_label.setStyleSheet(styl)
 
-    def _nastav_zahlavi_bloku(self, blok: BlokPeceObdobi, stav) -> None:
+    def _nastav_zahlavi_bloku(self, blok: BlokPeceObdobi, stav, stavy) -> None:
         oznaceni, podrobnosti, odznak, druh = self._text_zahlavi(stav)
         blok.nastav_zahlavi(oznaceni, podrobnosti, odznak, druh)
         pokracovani = ""
@@ -1150,11 +1203,13 @@ class TabPoUkonceniDpn(QWidget):
                 lhuta=stav.povinnost.lhuta,
                 provedeno=stav.povinnost.datum_prohlidky,
                 rozhodny_den=self._rozhodny_den,
+                nasledna=stav.povinnost.nasledna_prohlidka,
             )
         blok.nastav_texty(
             pokracovani=pokracovani,
             historie=self._text_historie(stav),
             duvod=self._text_duvodu(stav),
+            zadost=_text_zadosti_nasledne(stav, stavy),
             lhuta=lhuta,
             styl_lhuty=styl,
         )
@@ -1173,6 +1228,8 @@ class TabPoUkonceniDpn(QWidget):
         povinnost = stav.povinnost
         if povinnost is None or not povinnost.vyzadovana:
             return oznaceni, podrobnosti, "Není povinná", "done"
+        if povinnost.splnena_naslednou:
+            return oznaceni, podrobnosti, "Splněno následnou prohlídkou", "done"
         if povinnost.splnena:
             return oznaceni, podrobnosti, "Splněno", "done"
         if (

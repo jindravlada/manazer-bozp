@@ -394,6 +394,69 @@ class AccidentDpnCarePeriodTests(unittest.TestCase):
                 profesni_riziko=None,
             )
 
+    def test_nasledna_prohlidka_vyporada_jen_starsí_povinnosti(self) -> None:
+        accident_id = self._accident(date(2026, 1, 1), date(2026, 1, 10))
+        ulozit_spolecne_udaje(
+            accident_id,
+            kategorie_prace=None,
+            profesni_riziko=None,
+            tezke_nasledky=EXAM_REQUIRED_YES,
+            bezvedomi_nebo_tezka_ujma=None,
+            predpoklad_zmeny_zpusobilosti=None,
+        )
+        self._zapis_navrat(accident_id, None, date(2026, 1, 12))
+        druhe = self._period(accident_id, date(2026, 1, 20), date(2026, 1, 28))
+        self._zapis_navrat(accident_id, druhe, date(2026, 1, 30), date(2026, 2, 2))
+
+        prvni, druha = vypocitat_povinnosti_prohlidek(
+            accident_id, rozhodny_den=ROZHODNY
+        ).povinnosti
+        self.assertTrue(prvni.splnena)
+        self.assertTrue(prvni.splnena_naslednou)
+        self.assertIsNone(prvni.datum_prohlidky)
+        self.assertEqual(prvni.nasledna_prohlidka, date(2026, 2, 2))
+        self.assertIsNotNone(prvni.lhuta)
+        self.assertTrue(druha.splnena)
+        self.assertFalse(druha.splnena_naslednou)
+        self.assertEqual(druha.datum_prohlidky, date(2026, 2, 2))
+        self.assertIsNone(self._navrat(accident_id, None)["exam_date"])
+
+        self._zapis_navrat(accident_id, druhe, date(2026, 1, 30), date(2026, 1, 5))
+        brzy = vypocitat_povinnosti_prohlidek(accident_id, rozhodny_den=ROZHODNY)
+        self.assertFalse(brzy.povinnosti[0].splnena)
+        self.assertTrue(brzy.povinnosti[1].splnena)
+        self.assertFalse(brzy.povinnosti[1].splnena_naslednou)
+
+        self._zapis_navrat(accident_id, druhe, date(2026, 1, 30), None)
+        bez = vypocitat_povinnosti_prohlidek(accident_id, rozhodny_den=ROZHODNY)
+        self.assertFalse(bez.povinnosti[0].splnena)
+        self.assertFalse(bez.povinnosti[1].splnena)
+
+        self._zapis_navrat(accident_id, None, date(2026, 1, 12), date(2026, 1, 15))
+        self._zapis_navrat(accident_id, druhe, date(2026, 1, 30), date(2026, 3, 1))
+        vlastni = vypocitat_povinnosti_prohlidek(accident_id, rozhodny_den=ROZHODNY)
+        self.assertEqual(vlastni.povinnosti[0].datum_prohlidky, date(2026, 1, 15))
+        self.assertFalse(vlastni.povinnosti[0].splnena_naslednou)
+        self.assertIsNone(vlastni.povinnosti[0].nasledna_prohlidka)
+
+        self._zapis_navrat(accident_id, None, date(2026, 1, 12), None)
+        self._zapis_navrat(accident_id, druhe, date(2026, 1, 30), date(2026, 2, 2))
+        treti = self._period(accident_id, date(2026, 4, 1), date(2026, 4, 10))
+        self._zapis_navrat(accident_id, treti, date(2026, 4, 13), None)
+        po_vzniku = vypocitat_povinnosti_prohlidek(accident_id, rozhodny_den=ROZHODNY)
+        self.assertTrue(po_vzniku.povinnosti[0].splnena_naslednou)
+        self.assertEqual(po_vzniku.povinnosti[0].nasledna_prohlidka, date(2026, 2, 2))
+        self.assertFalse(po_vzniku.povinnosti[2].splnena)
+
+        ctvrte = self._period(accident_id, date(2026, 5, 1), date(2026, 5, 10))
+        self._zapis_navrat(accident_id, ctvrte, date(2026, 5, 11), date(2026, 5, 20))
+        nejblizsi = vypocitat_povinnosti_prohlidek(accident_id, rozhodny_den=ROZHODNY)
+        self.assertEqual(nejblizsi.povinnosti[0].nasledna_prohlidka, date(2026, 2, 2))
+        self.assertTrue(nejblizsi.povinnosti[2].splnena_naslednou)
+        self.assertEqual(nejblizsi.povinnosti[2].nasledna_prohlidka, date(2026, 5, 20))
+        self.assertIsNone(self._navrat(accident_id, treti)["exam_date"])
+        self.assertFalse(nejblizsi.povinnosti[1].splnena_naslednou)
+
     def test_prekryv_povinnost_nevypocte(self) -> None:
         accident_id = self._accident(date(2026, 1, 1), date(2026, 1, 20))
         connection = sqlite3.connect(str(self.database))
@@ -457,6 +520,25 @@ class AccidentDpnCarePeriodTests(unittest.TestCase):
                     zajisteni_dukazu_json=raw,
                 )
             )
+
+    def _zapis_navrat(
+        self,
+        accident_id: int,
+        period_id: int | None,
+        navrat: date,
+        prohlidka: date | None = None,
+    ) -> None:
+        ulozit_navrat(
+            accident_id,
+            period_id,
+            datum_navratu=navrat,
+            zpusob_navratu=RETURN_MODE_SAME,
+            datum_prohlidky=prohlidka,
+            vysledek_prohlidky=None,
+            duvod_prohlidky=None,
+            kategorie_prace=None,
+            profesni_riziko=None,
+        )
 
     def _period(self, accident_id: int, zahajeni: date, ukonceni: date | None) -> int:
         prehled = accident_episode_service.pridat_opakovane_dpn(
