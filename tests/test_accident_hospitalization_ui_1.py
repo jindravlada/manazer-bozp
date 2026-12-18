@@ -7,6 +7,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -33,12 +34,17 @@ with patch.object(Path, "home", return_value=_TMP):
     initialize_database()
 
     from moduly.kniha_urazu.sluzby.accident_episode_service import (
+        CHYBA_DPN_HOSPITALIZACE,
         CHYBA_HOSPITALIZACE_MIMO_DPN,
         CHYBA_HOSPITALIZACE_PREKRYV,
         CHYBA_HOSPITALIZACE_STAV,
     )
     from moduly.kniha_urazu.sluzby.accident_service import accident_service
-    from moduly.kniha_urazu.ui.accident_dialog import AccidentDialog
+    from moduly.kniha_urazu.ui.accident_dialog import (
+        KIND_MISMATCH_BACK_LABEL,
+        KIND_MISMATCH_SAVE_LABEL,
+        AccidentDialog,
+    )
     from moduly.kniha_urazu.ui.kniha_urazu_page import KnihaUrazuPage
     from moduly.kniha_urazu.ui.tabs.tab_hospitalizace import TAB_HOSPITALIZACE
     from moduly.kniha_urazu.ui.tabs.tab_opakovane_dpn import TAB_OPAKOVANE_DPN
@@ -281,9 +287,14 @@ class HospitalizaceUiTest(unittest.TestCase):
         try:
             self._bypass(dialog)
             dialog.tab_uraz_widget.dpn_do.set_date_value(date(2026, 1, 16))
-            with patch(_SAVE_WARNING) as warning:
+            with (
+                self._answer_kind_mismatch(save=True) as boxes,
+                patch(_SAVE_WARNING) as warning,
+            ):
                 dialog._editor.save_button.click()
+            self.assertEqual(len(boxes), 1)
             self.assertTrue(warning.called)
+            self.assertIn(CHYBA_DPN_HOSPITALIZACE, warning.call_args.args[2])
             self.assertEqual(dialog.tab_hospitalizace.table.rowCount(), 1)
             self.assertEqual(self._konec_dpn(accident_id), "2026-01-25")
             self.assertEqual(self._pocet_hospitalizaci(accident_id), 1)
@@ -367,11 +378,36 @@ class HospitalizaceUiTest(unittest.TestCase):
             if hasattr(tab, "validate"):
                 tab.validate = MagicMock(return_value=[])
 
+    @contextmanager
+    def _answer_kind_mismatch(self, *, save: bool):
+        """Odpoví na potvrzení druhu. Ostatní dialogy neobsluhuje."""
+        boxes: list[QMessageBox] = []
+
+        def fake_exec(box: QMessageBox) -> int:
+            if KIND_MISMATCH_SAVE_LABEL not in {button.text() for button in box.buttons()}:
+                return 0
+            boxes.append(box)
+            label = KIND_MISMATCH_SAVE_LABEL if save else KIND_MISMATCH_BACK_LABEL
+            for button in box.buttons():
+                if button.text() == label:
+                    box._test_clicked = button
+                    break
+            return 0
+
+        def fake_clicked(box: QMessageBox):
+            return getattr(box, "_test_clicked", None)
+
+        with (
+            patch.object(QMessageBox, "exec", fake_exec),
+            patch.object(QMessageBox, "clickedButton", fake_clicked),
+        ):
+            yield boxes
+
     def _save(self, dialog: AccidentDialog) -> None:
         def _exec(box: QMessageBox) -> int:
             return int(QMessageBox.StandardButton.Ok)
 
-        with patch(_INFO, side_effect=_exec):
+        with self._answer_kind_mismatch(save=True), patch(_INFO, side_effect=_exec):
             dialog._editor.save_button.click()
         self.app.processEvents()
 
