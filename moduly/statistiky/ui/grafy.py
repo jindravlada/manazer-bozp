@@ -17,7 +17,7 @@ from PySide6.QtCharts import (
 )
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QCursor, QMouseEvent, QPainter, QPen
-from PySide6.QtWidgets import QSizePolicy, QWidget
+from PySide6.QtWidgets import QGraphicsLineItem, QSizePolicy, QWidget
 
 from core.widgets.info_tooltip import wrap_tooltip_text
 from core.widgets.persistent_tooltips import (
@@ -40,6 +40,16 @@ _STAV_TEXT = {
 }
 _SIRKA_POPISKU = 72
 _TLUSTKA_CARY = 3
+_BARVY_RAD = (
+    "#1d4ed8",
+    "#b45309",
+    "#047857",
+    "#7c3aed",
+    "#be123c",
+    "#0f766e",
+    "#a16207",
+    "#4338ca",
+)
 
 
 def _tmavy(widget: QWidget) -> bool:
@@ -72,6 +82,43 @@ def viditelne_popisky(pocet: int, sirka: int) -> tuple[int, ...]:
     return tuple(indexy)
 
 
+def _popisek_kategorie(popisek: str, index: int, viditelne: set[int]) -> str:
+    """Vrátí popisek kategorie. Skrytý popisek musí zůstat jedinečný.
+
+    QCategoryAxis slučuje stejné popisky, takže opakovaná mezera by z osy
+    odstranila kalendářní období a posunula další body.
+    """
+    if index in viditelne:
+        return popisek
+    return "\u200b" * (index + 1)
+
+
+def _nastavit_rozsah_kategorii(osa: QCategoryAxis, pocet: int) -> None:
+    """Udrží osu přes všechna období. Prázdná řada nesmí rozsah zúžit."""
+    if pocet <= 0:
+        return
+    osa.setMin(-0.5)
+    osa.setMax(float(pocet) - 0.5)
+
+
+def _useky_dostupnych_bodu(
+    body: tuple[BodGrafu, ...],
+) -> tuple[tuple[tuple[int, BodGrafu], ...], ...]:
+    """Rozdělí řadu v místech bez hodnoty. Chybějící bod čáru nepřeklene."""
+    useky: list[tuple[tuple[int, BodGrafu], ...]] = []
+    aktualni: list[tuple[int, BodGrafu]] = []
+    for index, bod in enumerate(body):
+        if bod.hodnota is None:
+            if aktualni:
+                useky.append(tuple(aktualni))
+                aktualni = []
+            continue
+        aktualni.append((index, bod))
+    if aktualni:
+        useky.append(tuple(aktualni))
+    return tuple(useky)
+
+
 def _text_hodnoty(hodnota: object, cele: bool) -> str:
     if hodnota is None:
         return "údaj není dostupný"
@@ -93,12 +140,16 @@ class GrafPrehledu(QChartView):
         self._cele = False
         self._skupiny: tuple[tuple[str, int], ...] = ()
         self._skupiny_uplne = True
+        self._rady: tuple[tuple[str, tuple[BodGrafu, ...], str], ...] = ()
+        self._popisky_osy: tuple[str, ...] = ()
         self._rezim = "prazdny"
         self._zacatek: date | None = None
         self._konec: date | None = None
         self._rozhodny_den: date | None = None
         self._profil = ""
         self._otevirat_okno = True
+        self._zkracovat_popisky = True
+        self._mrizka_cary: list[QGraphicsLineItem] = []
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
         self.setMinimumHeight(240)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -127,12 +178,22 @@ class GrafPrehledu(QChartView):
         kopie._konec = self._konec
         kopie._rozhodny_den = self._rozhodny_den
         kopie._profil = self._profil
-        if self._body:
+        kopie._zkracovat_popisky = self._zkracovat_popisky
+        if self._rezim == "rady" and self._rady:
+            kopie.nastavit_rady(
+                self._rady,
+                popisky_osy=self._popisky_osy,
+                cil=self._cil,
+                cele=self._cele,
+            )
+        elif self._body:
             kopie.nastavit_caru(
                 self._body,
                 nazev=self._nazev_rady,
                 cil=self._cil,
                 cele=self._cele,
+                popisky_osy=self._popisky_osy or None,
+                zkracovat_popisky=self._zkracovat_popisky,
             )
         elif self._skupiny:
             kopie.nastavit_sloupce(self._skupiny, uplne=self._skupiny_uplne)
@@ -155,8 +216,50 @@ class GrafPrehledu(QChartView):
         super().resizeEvent(event)
         if self._rezim == "cara":
             self._vykreslit_caru()
+        elif self._rezim == "rady":
+            self._vykreslit_rady()
         elif self._rezim == "sloupce":
             self._vykreslit_sloupce()
+
+    def _pripojit_svislou_mrizku(self) -> None:
+        """Svislá mřížka má procházet datovými body, ne hranicemi kategorií."""
+        chart = self.chart()
+        self._mrizka_cary = []
+        if chart is None or self._rezim not in {"cara", "rady"}:
+            return
+        osy = chart.axes(Qt.Orientation.Horizontal)
+        if osy and isinstance(osy[0], QCategoryAxis):
+            osy[0].setGridLineVisible(False)
+        chart.plotAreaChanged.connect(self._obnovit_svislou_mrizku)
+        self._obnovit_svislou_mrizku()
+
+    def _obnovit_svislou_mrizku(self, *_args) -> None:
+        chart = self.chart()
+        if chart is None or self._rezim not in {"cara", "rady"}:
+            return
+        for cara in self._mrizka_cary:
+            if cara.scene() is not None:
+                cara.scene().removeItem(cara)
+        self._mrizka_cary = []
+        pocet = len(self._popisky_osy) if self._rezim == "rady" else len(self._body)
+        if pocet <= 0:
+            return
+        osy_x = chart.axes(Qt.Orientation.Horizontal)
+        osy_y = chart.axes(Qt.Orientation.Vertical)
+        if not osy_x or not osy_y or not isinstance(osy_x[0], QCategoryAxis):
+            return
+        osa = osy_x[0]
+        plot = chart.plotArea()
+        if plot.width() <= 0 or plot.height() <= 0 or osa.max() == osa.min():
+            return
+        pero = QPen(osy_y[0].gridLinePen())
+        pero.setWidth(1)
+        for index in range(pocet):
+            x = plot.left() + (float(index) - osa.min()) / (osa.max() - osa.min()) * plot.width()
+            cara = QGraphicsLineItem(x, plot.top(), x, plot.bottom(), chart)
+            cara.setPen(pero)
+            cara.setZValue(0)
+            self._mrizka_cary.append(cara)
 
     def _pripravit(self) -> QChart:
         graf = QChart()
@@ -172,6 +275,7 @@ class GrafPrehledu(QChartView):
 
     def _prazdny(self) -> None:
         self._rezim = "prazdny"
+        self._mrizka_cary = []
         graf = self._pripravit()
         graf.setTitle(f"{self._nadpis} — údaje nejsou dostupné")
         self.setChart(graf)
@@ -183,12 +287,34 @@ class GrafPrehledu(QChartView):
         nazev: str,
         cil: float | None = None,
         cele: bool = False,
+        popisky_osy: tuple[str, ...] | None = None,
+        zkracovat_popisky: bool | None = None,
     ) -> None:
         self._body = body
         self._nazev_rady = nazev
         self._cil = cil
         self._cele = cele
+        self._rady = ()
+        self._popisky_osy = popisky_osy or ()
+        if zkracovat_popisky is not None:
+            self._zkracovat_popisky = zkracovat_popisky
         self._vykreslit_caru()
+
+    def nastavit_rady(
+        self,
+        rady: tuple[tuple[str, tuple[BodGrafu, ...], str], ...],
+        *,
+        popisky_osy: tuple[str, ...],
+        cil: float | None = None,
+        cele: bool = False,
+    ) -> None:
+        self._rady = rady
+        self._popisky_osy = popisky_osy
+        self._cil = cil
+        self._cele = cele
+        self._body = rady[0][1] if rady else ()
+        self._nazev_rady = rady[0][0] if rady else ""
+        self._vykreslit_rady()
 
     def nastavit_sloupce(self, skupiny: tuple[tuple[str, int], ...], *, uplne: bool) -> None:
         self._skupiny = skupiny
@@ -202,30 +328,41 @@ class GrafPrehledu(QChartView):
             return
         self._rezim = "cara"
         graf = self._pripravit()
-        rada = QLineSeries()
-        rada.setName(self._nazev_rady)
-        rada.setPointsVisible(True)
         osa_x = QCategoryAxis()
         maximum = 0.0
         stavy = {bod.stav for bod in body if bod.hodnota is not None}
         viditelne = set(viditelne_popisky(len(body), max(self.width(), 1)))
         osa_x.setStartValue(-0.5)
+        osa_x.setTruncateLabels(self._zkracovat_popisky)
         for index, bod in enumerate(body):
-            osa_x.append(bod.popisek if index in viditelne else " ", float(index) + 0.5)
-            if bod.hodnota is None:
-                continue
-            hodnota = float(bod.hodnota)
-            rada.append(float(index), hodnota)
-            maximum = max(maximum, hodnota)
+            popisek = (
+                self._popisky_osy[index]
+                if index < len(self._popisky_osy)
+                else bod.popisek
+            )
+            osa_x.append(
+                _popisek_kategorie(popisek, index, viditelne),
+                float(index) + 0.5,
+            )
         pero = QPen(_barva_stavu(next(iter(stavy), STAV_NEDOSTUPNY_ZOBRAZENI), _tmavy(self)))
         pero.setWidth(_TLUSTKA_CARY)
         if STAV_NEUPLNY_ZOBRAZENI in stavy:
             pero.setStyle(Qt.PenStyle.DashLine)
         elif STAV_PRUBEZNY_ZOBRAZENI in stavy:
             pero.setStyle(Qt.PenStyle.DotLine)
-        rada.setPen(pero)
-        rada.hovered.connect(self._tooltip_bodu)
-        graf.addSeries(rada)
+        rady = []
+        for poradi, usek in enumerate(_useky_dostupnych_bodu(body)):
+            rada = QLineSeries()
+            rada.setName(self._nazev_rady if poradi == 0 else "")
+            rada.setPointsVisible(True)
+            for index, bod in usek:
+                hodnota = float(bod.hodnota)
+                rada.append(float(index), hodnota)
+                maximum = max(maximum, hodnota)
+            rada.setPen(pero)
+            rada.hovered.connect(self._tooltip_bodu)
+            graf.addSeries(rada)
+            rady.append(rada)
         cilova = None
         if self._cil is not None:
             cilova = QLineSeries()
@@ -248,12 +385,109 @@ class GrafPrehledu(QChartView):
             osa_y.setMax(maximum * 1.15 if maximum > 0 else 1)
         graf.addAxis(osa_x, Qt.AlignmentFlag.AlignBottom)
         graf.addAxis(osa_y, Qt.AlignmentFlag.AlignLeft)
-        rada.attachAxis(osa_x)
-        rada.attachAxis(osa_y)
+        for rada in rady:
+            rada.attachAxis(osa_x)
+            rada.attachAxis(osa_y)
+            if rada.name() == "":
+                for marker in graf.legend().markers(rada):
+                    marker.setVisible(False)
         if cilova is not None:
             cilova.attachAxis(osa_x)
             cilova.attachAxis(osa_y)
         self.setChart(graf)
+        _nastavit_rozsah_kategorii(osa_x, len(body))
+        self._pripojit_svislou_mrizku()
+
+    def _vykreslit_rady(self) -> None:
+        rady = self._rady
+        popisky = self._popisky_osy
+        if not rady or not popisky or all(
+            bod.hodnota is None for _nazev, body, _barva in rady for bod in body
+        ):
+            self._prazdny()
+            return
+        self._rezim = "rady"
+        graf = self._pripravit()
+        osa_x = QCategoryAxis()
+        osa_x.setStartValue(-0.5)
+        osa_x.setTruncateLabels(self._zkracovat_popisky)
+        viditelne = set(viditelne_popisky(len(popisky), max(self.width(), 1)))
+        for index, popisek in enumerate(popisky):
+            osa_x.append(
+                _popisek_kategorie(popisek, index, viditelne),
+                float(index) + 0.5,
+            )
+        maximum = 0.0
+        pripojene = []
+        for poradi, (nazev, body, barva) in enumerate(rady):
+            pero = QPen(QColor(barva or _BARVY_RAD[poradi % len(_BARVY_RAD)]))
+            pero.setWidth(_TLUSTKA_CARY)
+            for usek_poradi, usek in enumerate(_useky_dostupnych_bodu(body)):
+                rada = QLineSeries()
+                rada.setName(nazev if usek_poradi == 0 else "")
+                rada.setPointsVisible(True)
+                for index, bod in usek:
+                    hodnota = float(bod.hodnota)
+                    rada.append(float(index), hodnota)
+                    maximum = max(maximum, hodnota)
+                rada.setPen(pero)
+                rada.hovered.connect(self._tooltip_rady(nazev, body))
+                graf.addSeries(rada)
+                pripojene.append(rada)
+        cilova = None
+        if self._cil is not None:
+            cilova = QLineSeries()
+            cilova.setName("Stanovený cíl")
+            cilova.append(0, self._cil)
+            cilova.append(max(len(popisky) - 1, 0), self._cil)
+            cilova.setPen(QPen(QColor("#16a34a"), _TLUSTKA_CARY, Qt.PenStyle.DashLine))
+            cilova.hovered.connect(self._tooltip_cile)
+            graf.addSeries(cilova)
+            pripojene.append(cilova)
+            maximum = max(maximum, self._cil)
+        osa_y = QValueAxis()
+        osa_y.setMin(0)
+        if self._cele:
+            horni = max(1, math.ceil(maximum * 1.15) if maximum > 0 else 1)
+            osa_y.setMax(horni)
+            osa_y.setLabelFormat("%d")
+            osa_y.setTickCount(min(horni + 1, 6))
+        else:
+            osa_y.setMax(maximum * 1.15 if maximum > 0 else 1)
+        graf.addAxis(osa_x, Qt.AlignmentFlag.AlignBottom)
+        graf.addAxis(osa_y, Qt.AlignmentFlag.AlignLeft)
+        for rada in pripojene:
+            rada.attachAxis(osa_x)
+            rada.attachAxis(osa_y)
+            if rada.name() == "":
+                for marker in graf.legend().markers(rada):
+                    marker.setVisible(False)
+        self.setChart(graf)
+        _nastavit_rozsah_kategorii(osa_x, len(popisky))
+        self._pripojit_svislou_mrizku()
+
+    def _tooltip_rady(self, nazev: str, body: tuple[BodGrafu, ...]):
+        def ukazat(bod: QPointF, stav: bool) -> None:
+            if not stav:
+                hide_persistent_tooltip()
+                return
+            index = int(round(bod.x()))
+            if index < 0 or index >= len(body):
+                hide_persistent_tooltip()
+                return
+            polozka = body[index]
+            text = (
+                f"{polozka.popisek}\n"
+                f"{nazev}: {_text_hodnoty(polozka.hodnota, self._cele)}\n"
+                f"Stav: {_STAV_TEXT.get(polozka.stav, polozka.stav)}"
+            )
+            if polozka.hodnota is None:
+                text += "\nChybějící údaj není nula."
+            if polozka.doplnek:
+                text += "\n" + polozka.doplnek
+            show_persistent_tooltip(QCursor.pos(), wrap_tooltip_text(text), self)
+
+        return ukazat
 
     def _vykreslit_sloupce(self) -> None:
         skupiny = self._skupiny
@@ -310,6 +544,8 @@ class GrafPrehledu(QChartView):
         )
         if polozka.hodnota is None:
             text += "\nChybějící údaj není nula."
+        if polozka.doplnek:
+            text += "\n" + polozka.doplnek
         show_persistent_tooltip(QCursor.pos(), wrap_tooltip_text(text), self)
 
     def _tooltip_cile(self, bod: QPointF, stav: bool) -> None:

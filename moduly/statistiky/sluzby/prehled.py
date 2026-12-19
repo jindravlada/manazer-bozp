@@ -89,6 +89,7 @@ class BodGrafu:
     popisek: str
     hodnota: Decimal | int | None
     stav: str
+    doplnek: str = ""
 
 
 @dataclass(frozen=True, slots=True)
