@@ -29,6 +29,7 @@ from moduly.statistiky.jadro.export_model import (
     zakazana_pole_snimku,
 )
 from moduly.statistiky.jadro.profil import NEOMEZENA_DELKA_DPN
+from moduly.statistiky.sluzby.export_popisky import popisek_stavu
 
 _NEPLATNE_LISTY = re.compile(r'[:\\/?*\[\]]')
 _VZORCE = ("=", "+", "-", "@", "\t", "\r")
@@ -125,7 +126,7 @@ def _zapsat_metadata(list_: Worksheet, snimek: SnimekExportuStatistik) -> None:
     )
     for prehled in snimek.prehledy:
         radky.append((f"Přehled {prehled.nazev}", prehled.nazev_zobrazeni))
-        radky.append((f"Stav {prehled.nazev}", prehled.stav))
+        radky.append((f"Stav {prehled.nazev}", popisek_stavu(prehled.stav)))
         radky.append((f"Informace {prehled.nazev}", prehled.informace))
         if prehled.volby.ukazatel:
             radky.append((f"Ukazatel {prehled.nazev}", prehled.volby.ukazatel))
@@ -185,7 +186,7 @@ def _zapsat_tabulku(
     meta = [
         ("Přehled", prehled.nazev),
         ("Zobrazení", prehled.nazev_zobrazeni),
-        ("Stav přehledu", prehled.stav),
+        ("Stav přehledu", popisek_stavu(prehled.stav)),
         ("Tabulka", tabulka.nazev),
         ("Období od", _datum(snimek.filtry.zacatek)),
         ("Období do", _datum(snimek.filtry.konec)),
@@ -216,12 +217,12 @@ def _zapsat_tabulku(
             stav = next((bunka.stav for bunka in radek if bunka.stav), "") or ""
             duvod = next((bunka.duvod for bunka in radek if bunka.duvod), "") or ""
             if doplnit_stav:
-                hodnoty.append(textova_bunka(stav))
+                hodnoty.append(textova_bunka(popisek_stavu(stav)))
             if doplnit_duvod:
                 hodnoty.append(textova_bunka(duvod))
         for sloupec, bunka in enumerate(hodnoty, start=1):
             cil = list_.cell(zahlavi_radek + offset, sloupec)
-            _zapsat_bunku(cil, bunka)
+            _zapsat_bunku(cil, bunka, sloupce[sloupec - 1] if sloupec <= len(sloupce) else None)
             cil.font = _TEXT_FONT
             cil.alignment = _ZALOMENI
             cil.border = _OKRAJ
@@ -262,7 +263,7 @@ def _tabulka_karet(prehled: PrehledExportu) -> TabulkaExportu:
                     duvod=karta.hodnota.duvod,
                 ),
                 textova_bunka(karta.hodnota.jednotka),
-                textova_bunka(karta.hodnota.stav),
+                textova_bunka(popisek_stavu(karta.hodnota.stav)),
                 textova_bunka(karta.hodnota.duvod or ""),
             )
             for karta in prehled.karty
@@ -280,7 +281,7 @@ def _tabulka_grafu(graf: GrafExportu) -> TabulkaExportu:
                     textova_bunka(bod.popisek),
                     ciselna_bunka(bod.hodnota, stav=bod.stav, duvod=bod.doplnek or None),
                     textova_bunka(graf.jednotka),
-                    textova_bunka(bod.stav),
+                    textova_bunka(popisek_stavu(bod.stav)),
                     ciselna_bunka(bod.cil),
                     textova_bunka(bod.doplnek),
                 )
@@ -315,11 +316,14 @@ def _tabulka_grafu(graf: GrafExportu) -> TabulkaExportu:
     )
 
 
-def _zapsat_bunku(cil, bunka: BunkaExportu) -> None:
+def _zapsat_bunku(cil, bunka: BunkaExportu, sloupec: SloupecExportu | None = None) -> None:
     if bunka.ciselna:
         _zapsat_hodnotu(cil, bunka.hodnota)
         return
-    _zapsat_hodnotu(cil, bunka.text or "")
+    text = bunka.text or ""
+    if sloupec is not None and sloupec.nazev == "Stav":
+        text = popisek_stavu(text)
+    _zapsat_hodnotu(cil, text)
 
 
 def _zapsat_hodnotu(cil, hodnota) -> None:
@@ -335,11 +339,11 @@ def _zapsat_hodnotu(cil, hodnota) -> None:
         return
     if type(hodnota) is Decimal:
         cil.value = hodnota
-        cil.number_format = "0.00"
+        cil.number_format = _format_cisla(hodnota)
         return
     if type(hodnota) is float:
         cil.value = hodnota
-        cil.number_format = "0.00"
+        cil.number_format = _format_cisla(hodnota)
         return
     text = str(hodnota)
     cil.value = text
@@ -389,6 +393,13 @@ def _nazev_listu(text: str, pouzite: set[str]) -> str:
         poradi += 1
     pouzite.add(nazev)
     return nazev
+
+
+def _format_cisla(hodnota: Decimal | float) -> str:
+    cislo = hodnota if type(hodnota) is Decimal else Decimal(str(hodnota))
+    if cislo == cislo.to_integral_value():
+        return "0"
+    return "0.00"
 
 
 def _datum(den: date) -> str:

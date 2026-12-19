@@ -401,3 +401,9 @@ class StatistikyExport131Test(unittest.TestCase):
         snimek = self._snimek(vyber=(VyberPrehleduExportu(PREHLED_NEMOCI),))
         self.assertEqual(snimek.prehledy[0].zobrazeni, "prehled")
         self.assertNotIn("Evidence případů", snimek.prehledy[0].nazev_zobrazeni)
+        grafy = snimek.prehledy[0].grafy
+        self.assertEqual(len(grafy), 2)
+        self.assertEqual(grafy[0].jednotka, "počet")
+        self.assertEqual(grafy[1].jednotka, "dny")
+        self.assertTrue(all(bod.popisek != "Kalendářní dny DPN" for bod in grafy[0].rady[0].body))
+        self.assertTrue(all("DPN" in bod.popisek for bod in grafy[1].rady[0].body))

@@ -25,6 +25,7 @@ from moduly.statistiky.jadro.export_model import (
     zakazana_pole_snimku,
 )
 from moduly.statistiky.jadro.profil import NEOMEZENA_DELKA_DPN
+from moduly.statistiky.sluzby.export_popisky import popisek_stavu
 
 _NEBEZPECNE_ZNAKY = re.compile(r"[^A-Za-z0-9._-]+")
 _CISLO = re.compile(r"^-?\d+(?:,\d+)?$")
@@ -130,7 +131,7 @@ def _zapsat_metadata(snimek: SnimekExportuStatistik, adresar: Path) -> Path:
     )
     for prehled in snimek.prehledy:
         radky.append((f"Přehled {prehled.nazev}", prehled.nazev_zobrazeni))
-        radky.append((f"Stav {prehled.nazev}", prehled.stav))
+        radky.append((f"Stav {prehled.nazev}", popisek_stavu(prehled.stav)))
         radky.append((f"Informace {prehled.nazev}", prehled.informace))
         if prehled.den_vyhodnoceni is not None:
             radky.append(
@@ -167,7 +168,7 @@ def _zapsat_tabulku(
         ("Položka", "Hodnota"),
         ("Přehled", prehled.nazev),
         ("Zobrazení", prehled.nazev_zobrazeni),
-        ("Stav přehledu", prehled.stav),
+        ("Stav přehledu", popisek_stavu(prehled.stav)),
         ("Období od", _datum(snimek.filtry.zacatek)),
         ("Období do", _datum(snimek.filtry.konec)),
         ("Rozhodné datum", _datum(snimek.filtry.rozhodny_den)),
@@ -196,11 +197,14 @@ def _zapsat_tabulku(
         zahlavi.extend(("Stav", "Důvod"))
     radky.append(tuple(zahlavi))
     for radek in tabulka.radky:
-        hodnoty = [_bunka(bunka) for bunka in radek]
+        hodnoty = [
+            _bunka(bunka, sloupec)
+            for bunka, sloupec in zip(radek, tabulka.sloupce, strict=False)
+        ]
         if _ma_stav_nebo_duvod(tabulka):
             stav = next((bunka.stav for bunka in radek if bunka.stav), "") or ""
             duvod = next((bunka.duvod for bunka in radek if bunka.duvod), "") or ""
-            hodnoty.extend((stav, duvod))
+            hodnoty.extend((popisek_stavu(stav), duvod))
         radky.append(tuple(hodnoty))
     _zapsat_radky(cesta, radky)
     return cesta
@@ -225,7 +229,7 @@ def _tabulka_karet(prehled: PrehledExportu) -> TabulkaExportu:
                     duvod=karta.hodnota.duvod,
                 ),
                 textova_bunka(karta.hodnota.jednotka),
-                textova_bunka(karta.hodnota.stav),
+                textova_bunka(popisek_stavu(karta.hodnota.stav)),
                 textova_bunka(karta.hodnota.duvod or ""),
             )
             for karta in prehled.karty
@@ -243,7 +247,7 @@ def _tabulka_grafu(graf: GrafExportu) -> TabulkaExportu:
                     textova_bunka(bod.popisek),
                     ciselna_bunka(bod.hodnota, stav=bod.stav, duvod=bod.doplnek or None),
                     textova_bunka(graf.jednotka),
-                    textova_bunka(bod.stav),
+                    textova_bunka(popisek_stavu(bod.stav)),
                     ciselna_bunka(bod.cil),
                     textova_bunka(bod.doplnek),
                 )
@@ -280,10 +284,13 @@ def _ma_stav_nebo_duvod(tabulka: TabulkaExportu) -> bool:
     return any(bunka.stav or bunka.duvod for radek in tabulka.radky for bunka in radek)
 
 
-def _bunka(bunka: BunkaExportu) -> str:
+def _bunka(bunka: BunkaExportu, sloupec: SloupecExportu | None = None) -> str:
     if bunka.ciselna:
         return _cislo(bunka.hodnota)
-    return _text(bunka.text or "")
+    text = bunka.text or ""
+    if sloupec is not None and sloupec.nazev == "Stav":
+        text = popisek_stavu(text)
+    return _text(text)
 
 
 def _cislo(hodnota: int | Decimal | float | None) -> str:

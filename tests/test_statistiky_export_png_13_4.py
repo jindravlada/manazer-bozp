@@ -12,11 +12,14 @@ import shutil
 import tempfile
 import unittest
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCharts import QCategoryAxis, QLineSeries, QValueAxis
+from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication
 
@@ -24,6 +27,7 @@ from core.version import APP_VERSION
 from moduly.statistiky.jadro.druhy import DRUH_S_DPN_DELSI_NEZ_3
 from moduly.statistiky.jadro.export_model import (
     PREHLED_ANALYZY,
+    PREHLED_CASOVE,
     PREHLED_SOUHRN,
     PREHLED_STRUKTURA,
     ROZSAH_VSECHNA,
@@ -69,15 +73,18 @@ class StatistikyExportPng134Test(unittest.TestCase):
         import moduly.nastaveni.sluzby.settings_service as settings_module
         import moduly.statistiky.sluzby.export_png as png_module
         import moduly.statistiky.sluzby.export_statistik as export
+        import moduly.statistiky.sluzby.statisticke_zazemi as zazemi
         import moduly.statistiky.ui.vykresleni_grafu_exportu as vykresleni
 
         importlib.reload(accident_module)
         importlib.reload(settings_module)
+        importlib.reload(zazemi)
         importlib.reload(export)
         importlib.reload(vykresleni)
         importlib.reload(png_module)
         self.accident_service = accident_module.accident_service
         self.settings = settings_module.settings_service
+        self.zazemi = zazemi
         self.export = export
         self.png = png_module
         self.vykresleni = vykresleni
@@ -210,7 +217,147 @@ class StatistikyExportPng134Test(unittest.TestCase):
             snimek,
         )
         self.assertIn("Souhrnný přehled", kontext)
+        self.assertNotIn("Souhrnný přehled · Souhrnný přehled", kontext)
         self.assertIn("Standardní statistika", kontext)
         self.assertIn("Jednotka:", kontext)
         self.assertNotIn(JMENO, kontext)
         self.assertNotIn(OSOBNI_CISLO, kontext)
+
+    def test_osy_jednotka_cetnosti_a_oddeleny_nazev(self) -> None:
+        self._create()
+        for mesic in range(1, 13):
+            self.zazemi.ulozit_mesicni_vstup(
+                2026,
+                mesic,
+                prumerny_pocet_zamestnancu=Decimal("12"),
+                odpracovane_hodiny=1600,
+            )
+        snimek = self._snimek(
+            vyber=(
+                VyberPrehleduExportu(PREHLED_SOUHRN),
+                VyberPrehleduExportu(PREHLED_CASOVE),
+            )
+        )
+        prehled = snimek.prehledy[0]
+        graf_cetnosti = next(
+            graf for graf in prehled.grafy if graf.jednotka == "četnost"
+        )
+        kontext = self.vykresleni._text_kontextu(graf_cetnosti, prehled, snimek)
+        self.assertIn("četnost na 100 zaměstnanců", kontext)
+        self.assertEqual(kontext.splitlines()[0], "Souhrnný přehled")
+        widget = self.vykresleni._sestavit_widget(
+            graf_cetnosti,
+            prehled,
+            snimek,
+            1600,
+            900,
+        )
+        try:
+            chart = widget.chart()
+            self.assertEqual(chart.title(), "")
+            self.assertTrue(chart.locale().name().startswith("cs"))
+            osy = [
+                osa
+                for osa in chart.axes(Qt.Orientation.Vertical)
+                if isinstance(osa, QValueAxis)
+            ]
+            self.assertTrue(osy)
+            osa = osy[0]
+            self.assertGreater(osa.tickInterval(), 0)
+            self.assertEqual(osa.min(), 0)
+            self.assertIn(osa.labelFormat(), {"%d", "%.1f", "%.2f"})
+            self.assertIn("četnost na 100 zaměstnanců", osa.titleText())
+        finally:
+            widget.close()
+            widget.deleteLater()
+        graf_vyvoje = next(graf for graf in prehled.grafy if graf.klic == "vyvoj_urazu")
+        widget_vyvoje = self.vykresleni._sestavit_widget(
+            graf_vyvoje,
+            prehled,
+            snimek,
+            1600,
+            900,
+        )
+        try:
+            osy_x = [
+                osa
+                for osa in widget_vyvoje.chart().axes(Qt.Orientation.Horizontal)
+                if isinstance(osa, QCategoryAxis)
+            ]
+            self.assertTrue(osy_x)
+            popisky = list(osy_x[0].categoriesLabels())
+            self.assertEqual(popisky[0], "01/2026")
+            self.assertEqual(popisky[-1], "12/2026")
+            self.assertTrue(all(popisek and not all(znak == "\u200b" for znak in popisek) for popisek in popisky))
+            self.assertLessEqual(osy_x[0].min(), -1.0)
+            self.assertGreaterEqual(osy_x[0].max(), 12.0)
+            osa_y = next(
+                osa
+                for osa in widget_vyvoje.chart().axes(Qt.Orientation.Vertical)
+                if isinstance(osa, QValueAxis)
+            )
+            self.assertEqual(osa_y.titleText(), "počet")
+            self.assertGreaterEqual(widget_vyvoje.chart().margins().left(), 40)
+            self.assertGreaterEqual(widget_vyvoje.chart().plotArea().height(), 520)
+            self._overit_mrizku_bodu(widget_vyvoje)
+        finally:
+            widget_vyvoje.close()
+            widget_vyvoje.deleteLater()
+        for prehled_exportu in snimek.prehledy:
+            for graf in prehled_exportu.grafy:
+                if graf.typ not in {"cara", "rady"}:
+                    continue
+                widget = self.vykresleni._sestavit_widget(
+                    graf,
+                    prehled_exportu,
+                    snimek,
+                    1600,
+                    900,
+                )
+                try:
+                    self._overit_mrizku_bodu(widget)
+                finally:
+                    widget.close()
+                    widget.deleteLater()
+
+    def _overit_mrizku_bodu(self, graf) -> None:
+        osa = graf.chart().axes(Qt.Orientation.Horizontal)[0]
+        self.assertIsInstance(osa, QCategoryAxis)
+        self.assertFalse(osa.isGridLineVisible())
+        rada = next(
+            series
+            for series in graf.chart().series()
+            if isinstance(series, QLineSeries) and series.pointsVisible() and series.points()
+        )
+        obraz = graf.grab().toImage()
+        plot = graf.chart().plotArea()
+        horni = int(plot.top()) + 2
+        dolni = int(plot.bottom()) - 2
+        self.assertGreater(dolni, horni)
+
+        def seda(barva) -> bool:
+            return (
+                200 <= barva.red() <= 245
+                and abs(barva.red() - barva.green()) <= 12
+                and abs(barva.green() - barva.blue()) <= 12
+            )
+
+        def sloupec_ma_mrizku(x: float) -> bool:
+            xi = int(round(x))
+            nalezeno = 0
+            for y in range(horni, dolni):
+                if any(seda(obraz.pixelColor(xi + dx, y)) for dx in (-1, 0, 1)):
+                    nalezeno += 1
+            return nalezeno >= max(4, (dolni - horni) // 3)
+
+        xs = []
+        for index in range(osa.count()):
+            bod = graf.chart().mapToPosition(QPointF(float(index), 0.0), rada)
+            pohled = graf.mapFromScene(graf.chart().mapToScene(bod))
+            xs.append(pohled.x())
+            self.assertTrue(sloupec_ma_mrizku(pohled.x()), f"mřížka chybí u bodu {index}")
+        for levy, pravy in zip(xs, xs[1:]):
+            self.assertFalse(
+                sloupec_ma_mrizku((levy + pravy) / 2),
+                "mřížka nesmí ležet mezi datovými body",
+            )

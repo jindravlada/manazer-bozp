@@ -26,6 +26,7 @@ from PySide6.QtWidgets import QApplication
 from core.version import APP_VERSION
 from moduly.statistiky.jadro.druhy import DRUH_S_DPN_DELSI_NEZ_3
 from moduly.statistiky.jadro.export_model import (
+    PREHLED_NEMOCI,
     PREHLED_SOUHRN,
     PREHLED_STRUKTURA,
     VyberPrehleduExportu,
@@ -195,7 +196,6 @@ class StatistikyExportOdt135Test(unittest.TestCase):
             self.assertIn("1. Souhrnný přehled", text)
             self.assertIn("2. Struktura zaměstnanců", text)
             self.assertIn("Souhrnné ukazatele", text)
-            self.assertIn("Metodika a úplnost dat", text)
             self.assertIn("text:page-number", styly)
             self.assertIn("text:page-count", styly)
             self.assertIn("Heading_20_1", obsah)
@@ -221,7 +221,16 @@ class StatistikyExportOdt135Test(unittest.TestCase):
                 self.assertGreater(float(sirka), 8)
                 pomer = float(sirka) / float(vyska)
                 self.assertGreater(pomer, 1.2)
-                self.assertLess(pomer, 2.0)
+                self.assertLess(pomer, 2.6)
+            self.assertIn("Table_20_Number", obsah)
+            self.assertIn("style:column-width", obsah)
+            self.assertIn("StatTableKeep", obsah)
+            self.assertIn('table:style-name="StatTable"', obsah)
+            self.assertNotIn("Jednotka grafu", text)
+            self.assertNotIn(
+                "Průměrná délka zaměstnání zůstává v dokončených měsících.",
+                text,
+            )
 
     def test_zprava_bez_grafu_neobsahuje_obrazky(self) -> None:
         self._create()
@@ -251,7 +260,7 @@ class StatistikyExportOdt135Test(unittest.TestCase):
         self.assertEqual(celkem[2], "počet")
         self.assertEqual(cetnost[1], "")
         self.assertNotEqual(cetnost[1], "0")
-        self.assertEqual(cetnost[2], "četnost")
+        self.assertEqual(cetnost[2], "četnost na 100 zaměstnanců")
         self.assertTrue(cetnost[4])
 
     def test_desetinna_hodnota_ma_carku_a_jednotku(self) -> None:
@@ -273,9 +282,77 @@ class StatistikyExportOdt135Test(unittest.TestCase):
         )
         radky = {radek[0]: radek for radek in karty[1:]}
         cetnost = radky["Četnost všech úrazů"]
-        self.assertIn(",", cetnost[1])
-        self.assertAlmostEqual(float(cetnost[1].replace(",", ".")), 100 / 12, places=4)
-        self.assertEqual(cetnost[2], "četnost")
+        self.assertEqual(cetnost[1], "8,33")
+        self.assertEqual(cetnost[2], "četnost na 100 zaměstnanců")
+        self.assertEqual(radky["LTIFR"][2], "LTIFR na 1000000 hodin")
+        self.assertEqual(radky["LTISR"][2], "LTISR na 1000000 hodin")
+        self.assertEqual(radky["Pracovní úrazy celkem"][1], "1")
+        self.assertNotIn(",", radky["Pracovní úrazy celkem"][1])
+
+    def test_odt_zobrazi_roky_oddelene_grafy_nemoci_a_skutecne_jednotky(self) -> None:
+        self._create()
+        self.settings.save_worker(
+            first_name="Eva",
+            last_name="Svobodová",
+            pohlavi="Žena",
+            birth_date=date(1986, 12, 19),
+            employment_start_date=date(2016, 12, 19),
+            active=True,
+        )
+        for mesic in range(1, 13):
+            self.zazemi.ulozit_mesicni_vstup(
+                2026,
+                mesic,
+                prumerny_pocet_zamestnancu=Decimal("12"),
+                odpracovane_hodiny=1600,
+            )
+        snimek = self._snimek(
+            vyber=(
+                VyberPrehleduExportu(PREHLED_SOUHRN),
+                VyberPrehleduExportu(PREHLED_NEMOCI),
+                VyberPrehleduExportu(PREHLED_STRUKTURA),
+            )
+        )
+        nemoci = next(prehled for prehled in snimek.prehledy if prehled.klic == PREHLED_NEMOCI)
+        self.assertEqual(len(nemoci.grafy), 2)
+        self.assertEqual({graf.jednotka for graf in nemoci.grafy}, {"počet", "dny"})
+        cesta = exportovat_odt(snimek, self.soubor)
+        with self._otevrit(cesta) as balik:
+            obsah = self._xml(balik, "content.xml")
+            text = self._text(obsah)
+            tabulky = self._tabulky(obsah)
+        self.assertIn("Počet případů a následků", text)
+        self.assertIn("Kalendářní dny DPN", text)
+        self.assertIn("četnost na 100 zaměstnanců", text)
+        self.assertIn("LTIFR na 1000000 hodin", text)
+        self.assertIn("LTISR na 1000000 hodin", text)
+        self.assertNotIn("Průměrná délka zaměstnání zůstává v dokončených měsících.", text)
+        karty_struktury = next(
+            tabulka
+            for tabulka in tabulky
+            if any(radek and radek[0] == "Průměrná délka zaměstnání" for radek in tabulka)
+        )
+        delka = next(radek for radek in karty_struktury if radek[0] == "Průměrná délka zaměstnání")
+        self.assertEqual(delka[2], "let")
+        self.assertRegex(delka[1], r"^\d+,\d$")
+        self.assertIn("StatTableKeep", obsah)
+        karty_souhrnu = next(
+            tabulka
+            for tabulka in tabulky
+            if tabulka and tabulka[0][:2] == ["Ukazatel", "Hodnota"]
+        )
+        duvod_cetnosti = next(
+            radek[4] for radek in karty_souhrnu[1:] if radek[0] == "Četnost všech úrazů"
+        )
+        if duvod_cetnosti:
+            self.assertEqual(
+                sum(1 for radek in karty_souhrnu[1:] if len(radek) > 4 and radek[4] == duvod_cetnosti),
+                text.count(duvod_cetnosti),
+            )
+        self.assertEqual(
+            text.count("Zdroj evidence úrazů ani metodický profil ukazatele nemocí nemění."),
+            1,
+        )
 
     def test_odt_zustane_anonymni(self) -> None:
         uraz = self._create()

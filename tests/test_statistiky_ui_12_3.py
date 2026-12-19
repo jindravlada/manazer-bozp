@@ -592,7 +592,9 @@ class StatistikyUi123Test(unittest.TestCase):
             self.assertEqual(page.nadpis.height(), vyska_title)
             self.assertLessEqual(
                 self._umisteni(page.tabs.tabBar(), page).y(),
-                page.nadpis.height() + 16,
+                self._umisteni(page.nadpis, page).y()
+                + max(page.nadpis.height(), page.export_btn.height())
+                + 12,
             )
             scroll.resize(1280, 800)
             QApplication.processEvents()

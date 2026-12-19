@@ -6,10 +6,12 @@ nezávislou na okně aplikace a je připravený i pro pozdější export do ODT.
 
 from __future__ import annotations
 
+import math
 from datetime import date
 from decimal import Decimal
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QMargins, QRect, QRectF, Qt
+from PySide6.QtCharts import QBarCategoryAxis, QCategoryAxis, QValueAxis
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QLocale, QMargins, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPalette
 from PySide6.QtWidgets import QApplication
 
@@ -29,25 +31,29 @@ from moduly.statistiky.jadro.export_model import (
     PrehledExportu,
     SnimekExportuStatistik,
 )
+from moduly.statistiky.sluzby.export_popisky import jednotka_grafu, popisek_stavu
 from moduly.statistiky.jadro.struktura_zamestnancu import (
     NEZJISTENO,
     POHLAVI_MUZ,
     POHLAVI_ZENA,
 )
 from moduly.statistiky.sluzby.prehled import (
-    STAV_NEDOSTUPNY_ZOBRAZENI,
-    STAV_NEUPLNY_ZOBRAZENI,
-    STAV_PRUBEZNY_ZOBRAZENI,
     STAV_UPLNY_ZOBRAZENI,
     BodGrafu,
 )
-from moduly.statistiky.ui.grafy import _BARVA_NEZJISTENO, _BARVY_RAD, GrafPrehledu
+from moduly.statistiky.ui.grafy import (
+    _BARVA_NEZJISTENO,
+    _BARVY_RAD,
+    _krok_poctu,
+    GrafPrehledu,
+)
 
 _SIRKA = 1600
-_VYSKA = 900
+_VYSKA = 1100
 _MERITKO = 2
 _OKRAJ = 28
-_HLAVICKA = 132
+_HLAVICKA = 148
+_CESKA_LOKALIZACE = QLocale(QLocale.Language.Czech, QLocale.Country.CzechRepublic)
 _BARVA_MUZ = "#1d4ed8"
 _BARVA_ZENA = "#DB2777"
 _BARVY_POHLAVI = {
@@ -74,12 +80,6 @@ _REZIMY = {
     "ziva": "Pouze živá evidence",
     "historicka": "Pouze historická evidence",
 }
-_STAVY = {
-    STAV_UPLNY_ZOBRAZENI: "Úplný",
-    STAV_NEUPLNY_ZOBRAZENI: "Neúplný",
-    STAV_PRUBEZNY_ZOBRAZENI: "Průběžný",
-    STAV_NEDOSTUPNY_ZOBRAZENI: "Nedostupný",
-}
 _STRUKTURA_SESTUPNE = frozenset({"profese", "organizace", "vek_profese"})
 _POHLAVI_ZOBRAZENI = frozenset({"pohlavi", "vek_pohlavi"})
 
@@ -88,11 +88,13 @@ def vykreslit_graf_exportu(
     graf: GrafExportu,
     prehled: PrehledExportu,
     snimek: SnimekExportuStatistik,
+    *,
+    pro_odt: bool = False,
 ) -> QImage:
-    """Vrátí obrázek grafu s názvem a kontextem. Vhodné pro PNG i ODT."""
+    """Vrátí obrázek grafu. PNG má jeden název a kontext, ODT jen samotný graf."""
     _zajistit_aplikaci()
     sirka, vyska = _rozmer_grafu(graf)
-    widget = _sestavit_widget(graf, prehled, snimek, sirka, vyska)
+    widget = _sestavit_widget(graf, prehled, snimek, sirka, vyska, pro_odt=pro_odt)
     try:
         graf_obrazek = QImage(
             sirka * _MERITKO,
@@ -113,6 +115,8 @@ def vykreslit_graf_exportu(
             QRectF(0, 0, sirka, vyska),
         )
         graf_painter.end()
+        if pro_odt:
+            return graf_obrazek
         obrazek = QImage(
             sirka * _MERITKO,
             (vyska + _HLAVICKA) * _MERITKO,
@@ -136,9 +140,11 @@ def png_bajty_grafu(
     graf: GrafExportu,
     prehled: PrehledExportu,
     snimek: SnimekExportuStatistik,
+    *,
+    pro_odt: bool = False,
 ) -> bytes:
     """Vrátí PNG bajty stejného vykreslení, jaké použije dávkový export."""
-    obrazek = vykreslit_graf_exportu(graf, prehled, snimek)
+    obrazek = vykreslit_graf_exportu(graf, prehled, snimek, pro_odt=pro_odt)
     data = QByteArray()
     buffer = QBuffer(data)
     buffer.open(QIODevice.OpenModeFlag.WriteOnly)
@@ -153,6 +159,8 @@ def _sestavit_widget(
     snimek: SnimekExportuStatistik,
     sirka: int,
     vyska: int,
+    *,
+    pro_odt: bool = False,
 ) -> GrafPrehledu:
     widget = GrafPrehledu(graf.nazev)
     widget.pripravit_pro_export()
@@ -184,8 +192,13 @@ def _sestavit_widget(
     _naplnit_graf(widget, graf, prehled)
     widget.resize(sirka, vyska)
     QApplication.processEvents()
-    _upravit_osy_pro_export(widget, graf)
+    _zajistit_popisky_casove_osy(widget, graf)
+    _upravit_osy_pro_export(widget, graf, snimek, prehled, pro_odt=pro_odt)
     widget.resize(sirka, vyska)
+    QApplication.processEvents()
+    _obnovit_rozsah_casove_osy(widget, graf)
+    QApplication.processEvents()
+    widget._obnovit_svislou_mrizku()
     QApplication.processEvents()
     if graf.typ == TYP_GRAFU_SLOUPCE:
         widget._obarvit_vodorovne_sloupce()
@@ -351,55 +364,217 @@ def _rozmer_grafu(graf: GrafExportu) -> tuple[int, int]:
     return sirka, _VYSKA
 
 
-def _upravit_osy_pro_export(widget: GrafPrehledu, graf: GrafExportu) -> None:
+def _zajistit_popisky_casove_osy(widget: GrafPrehledu, graf: GrafExportu) -> None:
+    chart = widget.chart()
+    if chart is None or not graf.rady:
+        return
+    popisky = tuple(bod.popisek for bod in graf.rady[0].body)
+    if not popisky:
+        return
+    for osa in chart.axes(Qt.Orientation.Horizontal):
+        if isinstance(osa, QBarCategoryAxis):
+            aktualni = list(osa.categories())
+            if aktualni and set(aktualni) == set(popisky) and aktualni != list(popisky):
+                continue
+            if aktualni != list(popisky) and len(aktualni) == len(popisky):
+                osa.clear()
+                osa.append(list(popisky))
+        elif isinstance(osa, QCategoryAxis):
+            aktualni = list(osa.categoriesLabels())
+            if len(aktualni) != len(popisky):
+                continue
+            for stary, novy in zip(aktualni, popisky, strict=True):
+                if stary != novy:
+                    osa.replaceLabel(stary, novy)
+            osa.setLabelsVisible(True)
+            osa.setTruncateLabels(False)
+    _obnovit_rozsah_casove_osy(widget, graf)
+
+
+def _obnovit_rozsah_casove_osy(widget: GrafPrehledu, graf: GrafExportu) -> None:
+    chart = widget.chart()
+    if chart is None or not graf.rady:
+        return
+    pocet = len(graf.rady[0].body)
+    if pocet <= 0:
+        return
+    for osa in chart.axes(Qt.Orientation.Horizontal):
+        if isinstance(osa, QCategoryAxis):
+            # Qt skryje krajní popisek, pokud leží na hraně kreslicí plochy.
+            osa.setMin(-1.2)
+            osa.setMax(float(pocet) + 0.2)
+
+
+def _upravit_osy_pro_export(
+    widget: GrafPrehledu,
+    graf: GrafExportu,
+    snimek: SnimekExportuStatistik,
+    prehled: PrehledExportu,
+    *,
+    pro_odt: bool = False,
+) -> None:
     chart = widget.chart()
     if chart is None:
         return
+    chart.setLocale(_CESKA_LOKALIZACE)
+    velikost_popisku = 28 if pro_odt else 13
+    velikost_nazvu = 30 if pro_odt else 15
     if widget._rezim == "prazdny":
-        chart.setTitle(f"{graf.nazev} — údaje nejsou dostupné")
+        chart.setTitle(
+            f"{graf.nazev} — údaje nejsou dostupné" if pro_odt else "Údaje nejsou dostupné"
+        )
     else:
-        chart.setTitle(graf.nazev)
-    chart.setTitleFont(QFont("Calibri", 14, QFont.Weight.Bold))
-    chart.legend().setFont(QFont("Calibri", 11))
-    leva = 16
-    dole = 16
+        chart.setTitle("")
+    chart.setTitleFont(QFont("Calibri", velikost_nazvu, QFont.Weight.Bold))
+    chart.legend().setFont(QFont("Calibri", velikost_popisku))
+    jednotka = jednotka_grafu(graf, snimek, ukazatel=prehled.volby.ukazatel or "")
+    leva = 36 if pro_odt else 24
+    dole = 36 if pro_odt else 24
+    vpravo = 48 if pro_odt else 32
+    sirka_svislych_popisku = 0
     for osa in chart.axes():
-        osa.setLabelsFont(QFont("Calibri", 11))
-        osa.setTitleFont(QFont("Calibri", 11))
+        osa.setLabelsFont(QFont("Calibri", velikost_popisku))
+        osa.setTitleFont(QFont("Calibri", velikost_popisku))
         if hasattr(osa, "setTruncateLabels"):
             osa.setTruncateLabels(False)
-        if hasattr(osa, "setTitleText") and graf.jednotka:
+        if hasattr(osa, "setLabelsVisible"):
+            osa.setLabelsVisible(True)
+        if isinstance(osa, QValueAxis):
+            _upravit_cislovou_osu(osa, cele=_osa_je_cela(osa, graf, widget))
+        if hasattr(osa, "setTitleText") and jednotka:
             orientace = osa.orientation()
             if graf.typ == TYP_GRAFU_SLOUPCE and orientace == Qt.Orientation.Horizontal:
-                osa.setTitleText(graf.jednotka)
+                osa.setTitleText(jednotka)
             elif (
                 graf.typ not in {TYP_GRAFU_SLOUPCE, TYP_GRAFU_PARETO, TYP_GRAFU_KOLAC}
                 and orientace == Qt.Orientation.Vertical
             ):
-                osa.setTitleText(graf.jednotka)
+                osa.setTitleText(jednotka)
         popisky = []
         if hasattr(osa, "categories"):
             popisky = list(osa.categories())
+        elif hasattr(osa, "categoriesLabels"):
+            popisky = [text for text in osa.categoriesLabels() if text and not _skryty_popisek(text)]
         metriky = QFontMetrics(osa.labelsFont())
         if popisky:
             sirka_popisku = max(metriky.horizontalAdvance(text) for text in popisky)
             if osa.orientation() == Qt.Orientation.Vertical:
-                leva = max(leva, sirka_popisku + 24)
+                sirka_svislych_popisku = max(sirka_svislych_popisku, sirka_popisku)
+                leva = max(leva, sirka_popisku + (40 if pro_odt else 28))
             else:
-                dole = max(dole, metriky.height() + 18)
-                if any(len(text) > 12 for text in popisky) or len(popisky) > 8:
+                dole = max(dole, metriky.height() + (30 if pro_odt else 22))
+                prah_poctu = 6 if pro_odt else 8
+                prah_delky = 8 if pro_odt else 12
+                if any(len(text) > prah_delky for text in popisky) or len(popisky) > prah_poctu:
                     if hasattr(osa, "setLabelsAngle"):
                         osa.setLabelsAngle(-45)
-                        dole = max(dole, min(160, 28 + sirka_popisku // 2))
+                        dole = max(dole, min(300 if pro_odt else 200, 56 + sirka_popisku // 2))
+                        leva = max(leva, sirka_popisku // 2 + 16)
+                        vpravo = max(vpravo, sirka_popisku // 2 + 16)
+        elif isinstance(osa, QValueAxis):
+            metriky_osy = QFontMetrics(osa.labelsFont())
+            ukazka = "00,00"
+            sirka_cisla = metriky_osy.horizontalAdvance(ukazka)
+            if osa.orientation() == Qt.Orientation.Vertical:
+                sirka_svislych_popisku = max(sirka_svislych_popisku, sirka_cisla)
+                leva = max(leva, sirka_cisla + (52 if pro_odt else 36))
+            else:
+                dole = max(dole, metriky_osy.height() + (30 if pro_odt else 22))
+        if osa.titleText():
+            metriky_nazvu = QFontMetrics(osa.titleFont())
+            if osa.orientation() == Qt.Orientation.Vertical:
+                leva = max(
+                    leva,
+                    sirka_svislych_popisku + metriky_nazvu.height() + (36 if pro_odt else 24),
+                )
+            else:
+                dole = max(dole, metriky_nazvu.height() + 20)
     if graf.typ == TYP_GRAFU_PARETO:
         osy_vpravo = chart.axes(Qt.Orientation.Vertical)
         for osa in osy_vpravo:
             if osa.alignment() == Qt.AlignmentFlag.AlignRight:
                 osa.setTitleText("%")
             elif osa.alignment() == Qt.AlignmentFlag.AlignLeft:
-                osa.setTitleText(graf.jednotka)
-    chart.setMargins(QMargins(leva, 12, 24 if graf.typ != TYP_GRAFU_PARETO else 48, dole))
+                osa.setTitleText(jednotka)
+        if jednotka:
+            metriky_nazvu = QFontMetrics(QFont("Calibri", velikost_popisku))
+            leva = max(
+                leva,
+                sirka_svislych_popisku + metriky_nazvu.height() + (36 if pro_odt else 24),
+            )
+    chart.setMargins(
+        QMargins(
+            leva,
+            20 if pro_odt else 16,
+            vpravo if graf.typ != TYP_GRAFU_PARETO else (72 if pro_odt else 56),
+            dole,
+        )
+    )
     chart.legend().setVisible(True)
+
+
+def _skryty_popisek(text: str) -> bool:
+    return bool(text) and all(znak == "\u200b" for znak in text)
+
+
+def _osa_je_cela(osa: QValueAxis, graf: GrafExportu, widget: GrafPrehledu) -> bool:
+    if osa.labelFormat() == "%d":
+        return True
+    if graf.typ == TYP_GRAFU_PARETO and osa.alignment() == Qt.AlignmentFlag.AlignRight:
+        return True
+    return _cele_hodnoty(graf) or bool(getattr(widget, "_cele", False))
+
+
+def _upravit_cislovou_osu(osa: QValueAxis, *, cele: bool) -> None:
+    maximum = float(osa.max())
+    if cele:
+        hodnota = max(0, int(math.ceil(maximum)))
+        krok = _krok_poctu(max(hodnota, 1))
+        if hodnota <= 0:
+            horni = 1
+        else:
+            horni = ((hodnota + krok - 1) // krok) * krok
+            if horni == hodnota:
+                horni += krok
+        osa.setMin(0)
+        osa.setMax(horni)
+        osa.setTickType(QValueAxis.TickType.TicksDynamic)
+        osa.setTickAnchor(0)
+        osa.setTickInterval(krok)
+        osa.setLabelFormat("%d")
+        osa.setMinorTickCount(0)
+        return
+    krok, horni = _krok_desetinny(maximum)
+    osa.setMin(0)
+    osa.setMax(horni)
+    osa.setTickType(QValueAxis.TickType.TicksDynamic)
+    osa.setTickAnchor(0)
+    osa.setTickInterval(krok)
+    osa.setMinorTickCount(0)
+    if krok >= 1 and abs(krok - round(krok)) < 1e-9:
+        osa.setLabelFormat("%d")
+    elif krok >= 0.1:
+        osa.setLabelFormat("%.1f")
+    else:
+        osa.setLabelFormat("%.2f")
+
+
+def _krok_desetinny(maximum: float) -> tuple[float, float]:
+    if maximum <= 0:
+        return 0.2, 1.0
+    raw = maximum / 5.0
+    exponent = math.floor(math.log10(raw)) if raw > 0 else 0
+    zaklad = 10 ** exponent
+    krok = zaklad * 10
+    for nasobek in (1.0, 2.0, 2.5, 5.0, 10.0):
+        kandidat = nasobek * zaklad
+        if kandidat + 1e-12 >= raw:
+            krok = kandidat
+            break
+    horni = math.ceil((maximum - 1e-12) / krok) * krok
+    if horni <= maximum:
+        horni += krok
+    return krok, horni
 
 
 def _nakreslit_hlavicku(
@@ -411,20 +586,20 @@ def _nakreslit_hlavicku(
 ) -> None:
     painter.fillRect(0, 0, sirka, _HLAVICKA * _MERITKO, QColor("#ffffff"))
     painter.setPen(QColor("#1F4E79"))
-    painter.setFont(QFont("Calibri", 16 * _MERITKO, QFont.Weight.Bold))
+    painter.setFont(QFont("Calibri", 18 * _MERITKO, QFont.Weight.Bold))
     painter.drawText(
-        QRect(_OKRAJ * _MERITKO, 12 * _MERITKO, sirka - 2 * _OKRAJ * _MERITKO, 32 * _MERITKO),
+        QRect(_OKRAJ * _MERITKO, 12 * _MERITKO, sirka - 2 * _OKRAJ * _MERITKO, 36 * _MERITKO),
         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
         graf.nazev,
     )
     painter.setPen(QColor("#334155"))
-    painter.setFont(QFont("Calibri", 11 * _MERITKO))
+    painter.setFont(QFont("Calibri", 13 * _MERITKO))
     painter.drawText(
         QRect(
             _OKRAJ * _MERITKO,
-            48 * _MERITKO,
+            52 * _MERITKO,
             sirka - 2 * _OKRAJ * _MERITKO,
-            76 * _MERITKO,
+            88 * _MERITKO,
         ),
         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap,
         _text_kontextu(graf, prehled, snimek),
@@ -436,16 +611,20 @@ def _text_kontextu(
     prehled: PrehledExportu,
     snimek: SnimekExportuStatistik,
 ) -> str:
+    if prehled.nazev_zobrazeni and prehled.nazev_zobrazeni != prehled.nazev:
+        nazev_prehledu = f"{prehled.nazev} · {prehled.nazev_zobrazeni}"
+    else:
+        nazev_prehledu = prehled.nazev
     radky = [
-        f"{prehled.nazev} · {prehled.nazev_zobrazeni}",
+        nazev_prehledu,
         _radek_obdobi(prehled, snimek),
         (
             f"Zdroj evidence: {_REZIMY.get(snimek.filtry.rezim, snimek.filtry.rezim)}. "
             f"Metodický profil: {snimek.filtry.metodika.nazev}."
         ),
         (
-            f"Jednotka: {graf.jednotka}. "
-            f"Stav: {_STAVY.get(prehled.stav, prehled.stav)}."
+            f"Jednotka: {jednotka_grafu(graf, snimek, ukazatel=prehled.volby.ukazatel or '')}. "
+            f"Stav: {popisek_stavu(prehled.stav)}."
         ),
     ]
     return "\n".join(radky)

@@ -39,8 +39,20 @@ from moduly.statistiky.sluzby.spolecne_vyhodnoceni import (
     REZIM_SPOLECNA,
     REZIM_ZIVA,
 )
+from moduly.statistiky.jadro.export_model import (
+    PREHLED_ANALYZY,
+    PREHLED_CASOVE,
+    PREHLED_KVALITA,
+    PREHLED_NEMOCI,
+    PREHLED_SOUHRN,
+    PREHLED_STRUKTURA,
+    PREHLED_VYSETROVANI,
+    MistniVolbyExportu,
+)
+from moduly.statistiky.sluzby.export_statistik import vychozi_volby
 from moduly.statistiky.ui.analyzy_urazovosti import AnalyzyUrazovostiPanel
 from moduly.statistiky.ui.casove_analyzy import CasoveAnalyzyPanel
+from moduly.statistiky.ui.export_dialog import ZALOZKA_NA_PREHLED, ExportStatistikDialog
 from moduly.statistiky.ui.kvalita_dat import KvalitaDatPanel
 from moduly.statistiky.ui.nemoci_souvisejici import NemociSouvisejiciPanel
 from moduly.statistiky.ui.vysetrovani_opatreni import VysetrovaniOpatreniPanel
@@ -81,7 +93,12 @@ class StatistikyPage(QWidget):
         self.nadpis = QLabel("Statistiky a přehledy")
         self.nadpis.setObjectName("PageTitle")
         self.nadpis.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
-        layout.addWidget(self.nadpis)
+        self.export_btn = QPushButton("Export")
+        zahlavi = QHBoxLayout()
+        zahlavi.addWidget(self.nadpis)
+        zahlavi.addStretch()
+        zahlavi.addWidget(self.export_btn)
+        layout.addLayout(zahlavi)
 
         self.ovladani = WrappingToolbar()
         self.od = QDateEdit()
@@ -155,6 +172,7 @@ class StatistikyPage(QWidget):
 
         self.predvolba.currentIndexChanged.connect(self._pouzit_predvolbu)
         self.prepocitat_btn.clicked.connect(self.refresh)
+        self.export_btn.clicked.connect(self.otevrit_export)
         self.tabs.currentChanged.connect(self._zmena_zalozky)
         self.nastaveni.tabs.currentChanged.connect(self._zmena_podzalozky_nastaveni)
         self._prijata_zalozka = self.tabs.currentIndex()
@@ -237,7 +255,7 @@ class StatistikyPage(QWidget):
             if self.tabs.maximumHeight() != 16777215:
                 self.tabs.setMaximumHeight(16777215)
             return
-        zahlavi = self.nadpis.height() + self.layout().contentsMargins().top()
+        zahlavi = max(self.nadpis.height(), self.export_btn.height()) + self.layout().contentsMargins().top()
         zahlavi += self.layout().contentsMargins().bottom() + self.layout().spacing()
         dostupna = max(1, self._vyska_viewportu() - zahlavi)
         panel = self.nastaveni.tabs.currentWidget()
@@ -253,6 +271,51 @@ class StatistikyPage(QWidget):
 
     def confirm_leave(self) -> bool:
         return self.nastaveni.confirm_leave() and self.nemoci.confirm_leave()
+
+    def otevrit_export(self) -> None:
+        self.refresh()
+        nazev = ZALOZKY[self.tabs.currentIndex()]
+        dialog = ExportStatistikDialog(
+            zacatek=_z_qdate(self.od.date()),
+            konec=_z_qdate(self.do.date()),
+            rozhodny_den=_z_qdate(self.rozhodny.date()),
+            rezim=self.zdroj.currentData(),
+            profil=self._vybrany_profil(),
+            den_struktury=self._dnes,
+            den_kvality_zamestnancu=self._dnes,
+            aktualni_prehled=ZALOZKA_NA_PREHLED.get(nazev, PREHLED_SOUHRN),
+            volby_prehledu=self._volby_exportu(),
+            parent=self,
+        )
+        dialog.exec()
+
+    def _volby_exportu(self) -> dict[str, MistniVolbyExportu]:
+        oblast = self.kvalita.oblast.currentData()
+        return {
+            PREHLED_SOUHRN: vychozi_volby(PREHLED_SOUHRN),
+            PREHLED_CASOVE: MistniVolbyExportu(
+                zobrazeni=self.casove.zobrazeni.currentData(),
+                ukazatel=self.casove.ukazatel.currentData(),
+                cleneni=self.casove.cleneni.currentData(),
+            ),
+            PREHLED_ANALYZY: MistniVolbyExportu(
+                zobrazeni=self.analyzy.zobrazeni.currentData(),
+                ukazatel=self.analyzy.ukazatel.currentData(),
+                cleneni=self.analyzy.cleneni.currentData(),
+                druhe_cleneni=self.analyzy.druhe_cleneni.currentData(),
+            ),
+            PREHLED_VYSETROVANI: MistniVolbyExportu(
+                zobrazeni=self.vysetrovani.zobrazeni.currentData(),
+            ),
+            PREHLED_NEMOCI: MistniVolbyExportu(
+                zobrazeni=self.nemoci.prehled.zobrazeni.currentData(),
+                ukazatel=self.nemoci.prehled.ukazatel.currentData(),
+            ),
+            PREHLED_STRUKTURA: MistniVolbyExportu(
+                zobrazeni=self.struktura.zobrazeni.currentData(),
+            ),
+            PREHLED_KVALITA: MistniVolbyExportu(oblast=oblast, zobrazeni=oblast),
+        }
 
     def refresh(self) -> None:
         self._naplnit_profily()

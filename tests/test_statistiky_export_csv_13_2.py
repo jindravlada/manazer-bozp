@@ -169,8 +169,17 @@ class StatistikyExportCsv132Test(unittest.TestCase):
         cetnost = next(radek for radek in radky if radek and radek[0] == "Četnost všech úrazů")
         self.assertIn(",", cetnost[1])
         self.assertNotIn(".", cetnost[1])
+        self.assertAlmostEqual(float(cetnost[1].replace(",", ".")), 100 / 12, places=4)
+        self.assertGreater(len(cetnost[1].split(",")[1]), 2)
         self.assertEqual(cetnost[2], "četnost")
-        self.assertTrue(cetnost[3])
+        self.assertIn(cetnost[3], {"Úplný", "Neúplný", "Průběžný", "Nedostupný"})
+        self.assertNotIn(cetnost[3], {"uplny", "neuplny", "prubezny", "nedostupny"})
+        metadata = {
+            radek[0]: radek[1]
+            for radek in self._precist(self.vystup / "00_metadata.csv")[1:]
+            if len(radek) >= 2
+        }
+        self.assertIn(metadata["Stav Souhrnný přehled"], {"Úplný", "Neúplný", "Průběžný", "Nedostupný"})
 
     def test_vice_tabulek_vytvori_samostatne_soubory(self) -> None:
         self._create()

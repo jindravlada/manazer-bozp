@@ -8,14 +8,16 @@ from __future__ import annotations
 
 import html
 import tempfile
+import zipfile
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from core.export.odt_engine import OdtExportEngine, OdtXmlFragment
 from core.services.storage_service import storage_service
 from moduly.nastaveni.sluzby.settings_service import settings_service
 from moduly.statistiky.jadro.export_model import (
+    PREHLED_STRUKTURA,
     BunkaExportu,
     GrafExportu,
     PrehledExportu,
@@ -26,11 +28,9 @@ from moduly.statistiky.jadro.export_model import (
     textova_bunka,
     zakazana_pole_snimku,
 )
-from moduly.statistiky.sluzby.prehled import (
-    STAV_NEDOSTUPNY_ZOBRAZENI,
-    STAV_NEUPLNY_ZOBRAZENI,
-    STAV_PRUBEZNY_ZOBRAZENI,
-    STAV_UPLNY_ZOBRAZENI,
+from moduly.statistiky.sluzby.export_popisky import (
+    jednotka_s_koeficientem,
+    popisek_stavu,
 )
 from moduly.statistiky.ui.vykresleni_grafu_exportu import png_bajty_grafu
 
@@ -41,15 +41,24 @@ _REZIMY = {
     "ziva": "Pouze živá evidence",
     "historicka": "Pouze historická evidence",
 }
-_STAVY = {
-    STAV_UPLNY_ZOBRAZENI: "Úplný",
-    STAV_NEUPLNY_ZOBRAZENI: "Neúplný",
-    STAV_PRUBEZNY_ZOBRAZENI: "Průběžný",
-    STAV_NEDOSTUPNY_ZOBRAZENI: "Nedostupný",
-}
 _MAX_SIRKA_GRAFU_CM = 16.0
 _MAX_VYSKA_GRAFU_CM = 10.4
 _MAX_VYSKA_PRAZDNEHO_GRAFU_CM = 6.6
+_SIRKA_TABULKY_CM = 17.4
+_MAX_RADKU_KRATKE_TABULKY = 8
+_POZNAMKA_DELKY_MESICE = "Průměrná délka zaměstnání zůstává v dokončených měsících."
+_STYL_CISLA = (
+    '<style:style style:name="Table_20_Number" style:display-name="Table Number" '
+    'style:family="paragraph" style:parent-style-name="Table_20_Contents">'
+    '<style:paragraph-properties fo:text-align="end"/>'
+    "</style:style>"
+)
+_STYL_KRATKE_TABULKY = (
+    '<style:style style:name="StatTableKeep" style:family="table">'
+    '<style:table-properties style:width="17.4cm" table:align="margins" '
+    'style:may-break-between-rows="false"/>'
+    "</style:style>"
+)
 
 
 def exportovat_odt(
@@ -67,14 +76,17 @@ def exportovat_odt(
     cil = Path(cesta)
     cil.parent.mkdir(parents=True, exist_ok=True)
     sablona = pripravit_sablonu()
+    styly_sloupcu: list[str] = []
     with tempfile.TemporaryDirectory(prefix="statistiky-odt-grafy-") as tmp:
         hodnoty = _hodnoty(
             snimek,
             Path(tmp),
+            styly_sloupcu,
             zahrnout_grafy=zahrnout_grafy,
             nazev_organizace=nazev_organizace,
         )
         OdtExportEngine().render(sablona, cil, hodnoty)
+    _doplnit_styly_odt(cil, styly_sloupcu)
     return cil
 
 
@@ -107,13 +119,20 @@ def pripravit_sablonu() -> Path:
 def _hodnoty(
     snimek: SnimekExportuStatistik,
     tmp: Path,
+    styly_sloupcu: list[str],
     *,
     zahrnout_grafy: bool,
     nazev_organizace: str | None,
 ) -> dict[str, object]:
     organizace = (nazev_organizace if nazev_organizace is not None else _nazev_organizace()).strip()
     obrazky: list[tuple[str, Path]] = []
-    xml = _obsah_zpravy(snimek, tmp, obrazky, zahrnout_grafy=zahrnout_grafy)
+    xml = _obsah_zpravy(
+        snimek,
+        tmp,
+        obrazky,
+        styly_sloupcu,
+        zahrnout_grafy=zahrnout_grafy,
+    )
     return {
         "nazev_organizace": organizace or "neuvedeno",
         "obdobi": f"{_datum(snimek.filtry.zacatek)} – {_datum(snimek.filtry.konec)}",
@@ -128,6 +147,7 @@ def _obsah_zpravy(
     snimek: SnimekExportuStatistik,
     tmp: Path,
     obrazky: list[tuple[str, Path]],
+    styly_sloupcu: list[str],
     *,
     zahrnout_grafy: bool,
 ) -> str:
@@ -139,7 +159,9 @@ def _obsah_zpravy(
         ),
     ]
     for index, prehled in enumerate(snimek.prehledy, start=1):
-        casti.append(_kapitola(index, prehled, snimek, tmp, obrazky, zahrnout_grafy))
+        casti.append(
+            _kapitola(index, prehled, snimek, tmp, obrazky, styly_sloupcu, zahrnout_grafy)
+        )
     return "".join(casti)
 
 
@@ -149,6 +171,7 @@ def _kapitola(
     snimek: SnimekExportuStatistik,
     tmp: Path,
     obrazky: list[tuple[str, Path]],
+    styly_sloupcu: list[str],
     zahrnout_grafy: bool,
 ) -> str:
     nazev = prehled.nazev
@@ -176,23 +199,29 @@ def _kapitola(
     casti.append(_odstavec(f"Stav přehledu: {_stav(prehled.stav)}.", styl="Note"))
     if prehled.karty:
         casti.append(_nadpis("Souhrnné ukazatele", uroven=2))
-        casti.append(_tabulka(_tabulka_karet(prehled), f"Karty{poradi}"))
+        casti.append(
+            _tabulka(
+                _tabulka_karet(prehled, snimek),
+                f"Karty{poradi}",
+                styly_sloupcu,
+                snimek,
+                prehled,
+            )
+        )
     for index, tabulka in enumerate(prehled.tabulky, start=1):
         if prehled.karty and tabulka.nazev.startswith("Ukazatele"):
             continue
         casti.append(_nadpis(tabulka.nazev, uroven=2))
-        casti.append(_tabulka(tabulka, f"Tabulka{poradi}_{index}"))
+        casti.append(
+            _tabulka(tabulka, f"Tabulka{poradi}_{index}", styly_sloupcu, snimek, prehled)
+        )
     if zahrnout_grafy:
         for index, graf in enumerate(prehled.grafy, start=1):
             cesta = tmp / f"graf_{poradi}_{index}.png"
-            cesta.write_bytes(png_bajty_grafu(graf, prehled, snimek))
+            cesta.write_bytes(png_bajty_grafu(graf, prehled, snimek, pro_odt=True))
             archive = f"Pictures/graf_{poradi}_{index}.png"
             obrazky.append((archive, cesta))
             casti.append(_nadpis(graf.nazev, uroven=2))
-            if graf.jednotka:
-                casti.append(
-                    _odstavec(f"Jednotka grafu: {graf.jednotka}.", styl="ChartKeep")
-                )
             casti.append(
                 _obrazek(
                     archive,
@@ -201,16 +230,53 @@ def _kapitola(
                     prazdny=_graf_bez_hodnot(graf),
                 )
             )
-    poznamky = [*prehled.duvody, *prehled.poznamky]
+    poznamky = _poznamky_kapitoly(prehled)
     if poznamky:
         casti.append(_nadpis("Metodika a úplnost dat", uroven=2))
         for poznamka in poznamky:
-            if poznamka:
-                casti.append(_odstavec(poznamka, styl="Note"))
+            casti.append(_odstavec(poznamka, styl="Note"))
     return "".join(casti)
 
 
-def _tabulka_karet(prehled: PrehledExportu) -> TabulkaExportu:
+def _poznamky_kapitoly(prehled: PrehledExportu) -> tuple[str, ...]:
+    duvody_karet = {
+        (karta.hodnota.duvod or "").strip()
+        for karta in prehled.karty
+        if karta.hodnota.duvod
+    }
+    informace = (prehled.informace or "").strip()
+    vysledek: list[str] = []
+    videne: set[str] = set()
+    for poznamka in (*prehled.duvody, *prehled.poznamky):
+        text = (poznamka or "").strip()
+        if not text or text in videne:
+            continue
+        if text in duvody_karet:
+            continue
+        if informace and (text == informace or text in informace):
+            continue
+        if text in _REZIMY.values():
+            continue
+        if text == _POZNAMKA_DELKY_MESICE:
+            continue
+        videne.add(text)
+        vysledek.append(text)
+    return tuple(vysledek)
+
+
+def _tabulka_karet(prehled: PrehledExportu, snimek: SnimekExportuStatistik) -> TabulkaExportu:
+    radky = []
+    for karta in prehled.karty:
+        hodnota, jednotka = _zobrazeni_karty(karta, prehled, snimek)
+        radky.append(
+            (
+                textova_bunka(karta.nazev),
+                ciselna_bunka(hodnota),
+                textova_bunka(jednotka),
+                textova_bunka(_stav(karta.hodnota.stav)),
+                textova_bunka(karta.hodnota.duvod or ""),
+            )
+        )
     return TabulkaExportu(
         f"Karty – {prehled.nazev}",
         (
@@ -220,32 +286,60 @@ def _tabulka_karet(prehled: PrehledExportu) -> TabulkaExportu:
             SloupecExportu("stav", "Stav"),
             SloupecExportu("duvod", "Důvod"),
         ),
-        tuple(
-            (
-                textova_bunka(karta.nazev),
-                ciselna_bunka(karta.hodnota.hodnota),
-                textova_bunka(karta.hodnota.jednotka),
-                textova_bunka(_stav(karta.hodnota.stav)),
-                textova_bunka(karta.hodnota.duvod or ""),
-            )
-            for karta in prehled.karty
-        ),
+        tuple(radky),
     )
 
 
-def _tabulka(tabulka: TabulkaExportu, nazev: str) -> str:
+def _zobrazeni_karty(karta, prehled: PrehledExportu, snimek: SnimekExportuStatistik):
+    hodnota = karta.hodnota.hodnota
+    if prehled.klic == PREHLED_STRUKTURA and karta.klic == "prumerna_delka":
+        if hodnota is None:
+            return None, "let"
+        leta = (hodnota if type(hodnota) is Decimal else Decimal(str(hodnota))) / Decimal(12)
+        return leta.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP), "let"
+    return hodnota, jednotka_s_koeficientem(
+        karta.hodnota.jednotka,
+        snimek,
+        nazev=karta.nazev,
+        klic=karta.klic,
+    )
+
+
+def _tabulka(
+    tabulka: TabulkaExportu,
+    nazev: str,
+    styly_sloupcu: list[str],
+    snimek: SnimekExportuStatistik,
+    prehled: PrehledExportu,
+) -> str:
     sloupce, doplnit_stav, doplnit_duvod = _sloupce_se_stavem(tabulka)
-    zahlavi = "".join(
-        _bunka_zahlavi(
-            sloupec.nazev if not sloupec.jednotka else f"{sloupec.nazev} [{sloupec.jednotka}]"
+    sloupce = [
+        SloupecExportu(
+            sloupec.klic,
+            sloupec.nazev,
+            None
+            if not sloupec.jednotka
+            else jednotka_s_koeficientem(
+                sloupec.jednotka,
+                snimek,
+                nazev=tabulka.nazev,
+                klic=sloupec.klic,
+                ukazatel=prehled.volby.ukazatel or "",
+            ),
         )
         for sloupec in sloupce
-    )
+    ]
+    zahlavi_texty = [
+        sloupec.nazev if not sloupec.jednotka else f"{sloupec.nazev} [{sloupec.jednotka}]"
+        for sloupec in sloupce
+    ]
+    zahlavi = "".join(_bunka_zahlavi(text) for text in zahlavi_texty)
     radky = [
         "<table:table-header-rows>"
         f'<table:table-row table:style-name="StatHeaderRow">{zahlavi}</table:table-row>'
         "</table:table-header-rows>"
     ]
+    texty_radku: list[list[str]] = []
     for index, radek in enumerate(tabulka.radky):
         hodnoty = list(radek)
         if doplnit_stav or doplnit_duvod:
@@ -256,21 +350,105 @@ def _tabulka(tabulka: TabulkaExportu, nazev: str) -> str:
             if doplnit_duvod:
                 hodnoty.append(textova_bunka(duvod))
         styl = "StatCellAlt" if index % 2 else "StatCell"
+        texty = [
+            _text_bunky(hodnota, sloupec, tabulka)
+            for hodnota, sloupec in zip(hodnoty, sloupce, strict=False)
+        ]
+        texty_radku.append(texty)
         bunky = "".join(
-            _bunka(hodnota, styl, sloupec)
+            _bunka(hodnota, styl, sloupec, tabulka)
             for hodnota, sloupec in zip(hodnoty, sloupce, strict=False)
         )
         radky.append(
             f'<table:table-row table:style-name="StatBodyRow">{bunky}</table:table-row>'
         )
-    sloupce_xml = "".join(
-        f'<table:table-column table:style-name="{_styl_sloupce(sloupec, index)}"/>'
-        for index, sloupec in enumerate(sloupce)
+    sirky = _sirky_sloupcu(zahlavi_texty, texty_radku, sloupce, tabulka.nazev)
+    sloupce_xml = []
+    for index, sirka in enumerate(sirky):
+        styl = f"StatW_{nazev}_{index}"
+        styly_sloupcu.append(
+            f'<style:style style:name="{html.escape(styl)}" style:family="table-column">'
+            f'<style:table-column-properties style:column-width="{sirka:.2f}cm"/>'
+            "</style:style>"
+        )
+        sloupce_xml.append(f'<table:table-column table:style-name="{html.escape(styl)}"/>')
+    styl_tabulky = (
+        "StatTableKeep" if len(tabulka.radky) <= _MAX_RADKU_KRATKE_TABULKY else "StatTable"
     )
     return (
-        f'<table:table table:name="{html.escape(nazev)}" table:style-name="StatTable">'
-        f"{sloupce_xml}{''.join(radky)}</table:table>"
+        f'<table:table table:name="{html.escape(nazev)}" table:style-name="{styl_tabulky}">'
+        f"{''.join(sloupce_xml)}{''.join(radky)}</table:table>"
     )
+
+
+def _sirky_sloupcu(
+    zahlavi: list[str],
+    radky: list[list[str]],
+    sloupce: list[SloupecExportu],
+    nazev_tabulky: str = "",
+) -> list[float]:
+    if nazev_tabulky.startswith("Karty") and [sloupec.nazev for sloupec in sloupce] == [
+        "Ukazatel",
+        "Hodnota",
+        "Jednotka",
+        "Stav",
+        "Důvod",
+    ]:
+        return _sirky_karet(radky)
+    potreba = []
+    for index, sloupec in enumerate(sloupce):
+        delka = len(zahlavi[index])
+        for radek in radky:
+            if index < len(radek):
+                delka = max(delka, min(len(radek[index]), 42))
+        sirka = min(8.2, max(2.1, 0.42 + 0.20 * delka))
+        if sloupec.nazev in {"Hodnota", "Počet"}:
+            sirka = max(sirka, 2.3)
+        elif sloupec.nazev == "Jednotka":
+            sirka = max(sirka, 2.4)
+        elif sloupec.nazev == "Stav":
+            sirka = max(sirka, 2.5)
+        potreba.append(sirka)
+    soucet = sum(potreba) or 1
+    if soucet <= _SIRKA_TABULKY_CM:
+        extra = _SIRKA_TABULKY_CM - soucet
+        textove = [
+            index
+            for index, sloupec in enumerate(sloupce)
+            if sloupec.nazev not in {"Hodnota", "Počet", "Stav", "Jednotka"}
+        ] or list(range(len(sloupce)))
+        for index in textove:
+            potreba[index] += extra / len(textove)
+        return potreba
+    minima = [min(sirka, 2.1) for sirka in potreba]
+    if sum(minima) >= _SIRKA_TABULKY_CM:
+        return [_SIRKA_TABULKY_CM * sirka / soucet for sirka in potreba]
+    zbytek = _SIRKA_TABULKY_CM - sum(minima)
+    volne = [max(0.0, sirka - minimum) for sirka, minimum in zip(potreba, minima, strict=True)]
+    soucet_volnych = sum(volne) or 1
+    return [
+        minimum + zbytek * volna / soucet_volnych
+        for minimum, volna in zip(minima, volne, strict=True)
+    ]
+
+
+def _sirky_karet(radky: list[list[str]]) -> list[float]:
+    delka_jednotky = max((len(radek[2]) for radek in radky if len(radek) > 2), default=8)
+    delka_ukazatele = max((len(radek[0]) for radek in radky if radek), default=8)
+    delka_stavu = max((len(radek[3]) for radek in radky if len(radek) > 3), default=5)
+    delka_duvodu = max((len(radek[4]) for radek in radky if len(radek) > 4), default=5)
+    sirka_hodnoty = 1.75
+    sirka_stavu = min(2.70, max(2.40, 0.50 + 0.19 * delka_stavu))
+    sirka_jednotky = min(5.10, max(2.15, 0.50 + 0.168 * delka_jednotky))
+    zbytek = _SIRKA_TABULKY_CM - sirka_hodnoty - sirka_stavu - sirka_jednotky
+    vaha_ukazatele = max(delka_ukazatele, 12)
+    vaha_duvodu = max(delka_duvodu, 8)
+    if delka_duvodu >= 28:
+        vaha_duvodu *= 1.2
+    sirka_ukazatele = zbytek * vaha_ukazatele / (vaha_ukazatele + vaha_duvodu)
+    sirka_ukazatele = min(max(sirka_ukazatele, 4.1), zbytek - 3.0)
+    sirka_duvodu = zbytek - sirka_ukazatele
+    return [sirka_ukazatele, sirka_hodnoty, sirka_jednotky, sirka_stavu, sirka_duvodu]
 
 
 def _sloupce_se_stavem(
@@ -296,21 +474,50 @@ def _bunka_zahlavi(text: str) -> str:
     )
 
 
-def _bunka(bunka: BunkaExportu, styl: str, sloupec: SloupecExportu) -> str:
+def _bunka(
+    bunka: BunkaExportu,
+    styl: str,
+    sloupec: SloupecExportu,
+    tabulka: TabulkaExportu,
+) -> str:
+    styl_textu = "Table_20_Number" if bunka.ciselna else "Table_20_Contents"
     return (
         f'<table:table-cell table:style-name="{styl}" office:value-type="string">'
-        f'<text:p text:style-name="Table_20_Contents">{_xml(_text_bunky(bunka, sloupec))}</text:p>'
+        f'<text:p text:style-name="{styl_textu}">{_xml(_text_bunky(bunka, sloupec, tabulka))}</text:p>'
         "</table:table-cell>"
     )
 
 
-def _text_bunky(bunka: BunkaExportu, sloupec: SloupecExportu) -> str:
+def _text_bunky(
+    bunka: BunkaExportu,
+    sloupec: SloupecExportu,
+    tabulka: TabulkaExportu,
+) -> str:
     if bunka.ciselna:
+        if (
+            tabulka.nazev.startswith("Karty")
+            and sloupec.nazev == "Hodnota"
+            and bunka.hodnota is not None
+            and _je_delka_zamestnani(tabulka, bunka)
+        ):
+            return _cislo_let(bunka.hodnota)
         return _cislo(bunka.hodnota)
     text = bunka.text or ""
     if sloupec.nazev == "Stav":
         return _stav(text)
     return text
+
+
+def _je_delka_zamestnani(tabulka: TabulkaExportu, bunka: BunkaExportu) -> bool:
+    for radek in tabulka.radky:
+        if len(radek) >= 2 and radek[1] is bunka:
+            return (radek[0].text or "") == "Průměrná délka zaměstnání"
+    return False
+
+
+def _cislo_let(hodnota: int | Decimal | float) -> str:
+    cislo = hodnota if type(hodnota) is Decimal else Decimal(str(hodnota))
+    return format(cislo.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP), "f").replace(".", ",")
 
 
 def _obrazek(archive: str, zdroj: Path, nazev: str, *, prazdny: bool = False) -> str:
@@ -328,7 +535,7 @@ def _obrazek(archive: str, zdroj: Path, nazev: str, *, prazdny: bool = False) ->
 
 
 def _rozmer_obrazku(cesta: Path, *, prazdny: bool = False) -> tuple[float, float]:
-    sirka_px, vyska_px = 1600, 1032
+    sirka_px, vyska_px = 1600, 900
     try:
         from PIL import Image
 
@@ -347,14 +554,6 @@ def _rozmer_obrazku(cesta: Path, *, prazdny: bool = False) -> tuple[float, float
         1.0,
     )
     return sirka_cm * meritko, vyska_cm * meritko
-
-
-def _styl_sloupce(sloupec: SloupecExportu, index: int) -> str:
-    if sloupec.nazev in {"Důvod", "Poznámka", "Ukazatel", "Skupina"} or index == 0:
-        return "StatColWide"
-    if sloupec.nazev in {"Hodnota", "Stav", "Jednotka", "Počet"}:
-        return "StatColNarrow"
-    return "StatColMid"
 
 
 def _graf_bez_hodnot(graf: GrafExportu) -> bool:
@@ -382,17 +581,17 @@ def _cislo(hodnota: int | Decimal | float | None) -> str:
         raise TypeError("Logická hodnota není číslo exportu.")
     if type(hodnota) is int:
         return str(hodnota)
-    if type(hodnota) is Decimal:
-        text = format(hodnota, "f")
-    else:
-        text = format(Decimal(str(hodnota)), "f")
-    if "." in text:
-        text = text.rstrip("0").rstrip(".")
-    return text.replace(".", ",")
+    cislo = hodnota if type(hodnota) is Decimal else Decimal(str(hodnota))
+    if cislo == cislo.to_integral_value():
+        return str(int(cislo))
+    zaokrouhlene = cislo.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if zaokrouhlene == zaokrouhlene.to_integral_value():
+        return str(int(zaokrouhlene))
+    return format(zaokrouhlene, "f").replace(".", ",")
 
 
 def _stav(stav: str) -> str:
-    return _STAVY.get(stav, stav)
+    return popisek_stavu(stav)
 
 
 def _datum(den: date) -> str:
@@ -404,3 +603,56 @@ def _nazev_organizace() -> str:
     if employer is None:
         return ""
     return (employer.name or "").strip()
+
+
+def _doplnit_styly_odt(cesta: Path, styly_sloupcu: list[str]) -> None:
+    with zipfile.ZipFile(cesta, "r") as vstup:
+        polozky = {info.filename: vstup.read(info.filename) for info in vstup.infolist()}
+        poradi = [info.filename for info in vstup.infolist()]
+    obsah = polozky["content.xml"].decode("utf-8")
+    styly = "".join(styly_sloupcu)
+    if styly:
+        if "</office:automatic-styles>" in obsah:
+            obsah = obsah.replace(
+                "</office:automatic-styles>",
+                styly + "</office:automatic-styles>",
+                1,
+            )
+        elif "<office:body>" in obsah:
+            obsah = obsah.replace(
+                "<office:body>",
+                f"<office:automatic-styles>{styly}</office:automatic-styles><office:body>",
+                1,
+            )
+    polozky["content.xml"] = obsah.encode("utf-8")
+    if "StatTableKeep" not in obsah:
+        if "</office:automatic-styles>" in obsah:
+            obsah = obsah.replace(
+                "</office:automatic-styles>",
+                _STYL_KRATKE_TABULKY + "</office:automatic-styles>",
+                1,
+            )
+        polozky["content.xml"] = obsah.encode("utf-8")
+    obsah = polozky["content.xml"].decode("utf-8")
+    obsah = obsah.replace('fo:padding="0.12cm"', 'fo:padding="0.08cm"')
+    obsah = obsah.replace('fo:padding="0.1cm"', 'fo:padding="0.06cm"')
+    polozky["content.xml"] = obsah.encode("utf-8")
+    styly_xml = polozky["styles.xml"].decode("utf-8")
+    if "Table_20_Number" not in styly_xml:
+        if "</office:styles>" in styly_xml:
+            styly_xml = styly_xml.replace("</office:styles>", _STYL_CISLA + "</office:styles>", 1)
+    styly_xml = styly_xml.replace(
+        'style:name="Table_20_Contents" style:display-name="Table Contents" style:family="paragraph" style:parent-style-name="Standard">'
+        '<style:paragraph-properties fo:margin-top="0.04cm" fo:margin-bottom="0.04cm"/>',
+        'style:name="Table_20_Contents" style:display-name="Table Contents" style:family="paragraph" style:parent-style-name="Standard">'
+        '<style:paragraph-properties fo:margin-top="0.02cm" fo:margin-bottom="0.02cm"/>',
+    )
+    polozky["styles.xml"] = styly_xml.encode("utf-8")
+    with zipfile.ZipFile(cesta, "w") as vystup:
+        for nazev in poradi:
+            if nazev == "mimetype":
+                info = zipfile.ZipInfo("mimetype")
+                info.compress_type = zipfile.ZIP_STORED
+                vystup.writestr(info, polozky[nazev])
+            else:
+                vystup.writestr(nazev, polozky[nazev])

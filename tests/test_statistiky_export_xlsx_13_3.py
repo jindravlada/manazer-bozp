@@ -225,6 +225,14 @@ class StatistikyExportXlsx133Test(unittest.TestCase):
         self.assertEqual(cetnost[2].value, "četnost")
         self.assertEqual(cetnost[1].data_type, "n")
         self.assertEqual(cetnost[1].number_format, "0.00")
+        self.assertAlmostEqual(float(cetnost[1].value), 100 / 12, places=6)
+        self.assertIn(cetnost[3].value, {"Úplný", "Neúplný", "Průběžný", "Nedostupný"})
+        self.assertNotIn(cetnost[3].value, {"uplny", "neuplny", "prubezny", "nedostupny"})
+        metadata = {
+            sesit["Metadata"].cell(radek, 1).value: sesit["Metadata"].cell(radek, 2).value
+            for radek in range(2, sesit["Metadata"].max_row + 1)
+        }
+        self.assertIn(metadata["Stav Souhrnný přehled"], {"Úplný", "Neúplný", "Průběžný", "Nedostupný"})
 
     def test_text_se_neulozi_jako_vzorec(self) -> None:
         sesit = Workbook()

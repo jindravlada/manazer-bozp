@@ -203,6 +203,7 @@ class GrafPrehledu(QChartView):
         self._profil = ""
         self._otevirat_okno = True
         self._zkracovat_popisky = True
+        self._vsechny_popisky = False
         self._mrizka_cary: list[QGraphicsLineItem] = []
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
         self.setMinimumHeight(240)
@@ -228,6 +229,7 @@ class GrafPrehledu(QChartView):
         """Připraví graf pro vykreslení mimo záložku. Vzhled záložek nemění."""
         self._otevirat_okno = False
         self._zkracovat_popisky = False
+        self._vsechny_popisky = True
         self.setCursor(Qt.CursorShape.ArrowCursor)
         self.setMinimumSize(0, 0)
         self.setMaximumSize(16777215, 16777215)
@@ -242,6 +244,7 @@ class GrafPrehledu(QChartView):
         kopie._rozhodny_den = self._rozhodny_den
         kopie._profil = self._profil
         kopie._zkracovat_popisky = self._zkracovat_popisky
+        kopie._vsechny_popisky = self._vsechny_popisky
         if self._rezim == "rady" and self._rady:
             kopie.nastavit_rady(
                 self._rady,
@@ -342,8 +345,19 @@ class GrafPrehledu(QChartView):
             return
         pero = QPen(osy_y[0].gridLinePen())
         pero.setWidth(1)
+        rada = next(
+            (
+                series
+                for series in chart.series()
+                if isinstance(series, QLineSeries)
+            ),
+            None,
+        )
         for index in range(pocet):
-            x = plot.left() + (float(index) - osa.min()) / (osa.max() - osa.min()) * plot.width()
+            if rada is not None:
+                x = chart.mapToPosition(QPointF(float(index), 0.0), rada).x()
+            else:
+                x = plot.left() + (float(index) - osa.min()) / (osa.max() - osa.min()) * plot.width()
             cara = QGraphicsLineItem(x, plot.top(), x, plot.bottom(), chart)
             cara.setPen(pero)
             cara.setZValue(0)
@@ -473,7 +487,11 @@ class GrafPrehledu(QChartView):
         osa_x = QCategoryAxis()
         maximum = 0.0
         stavy = {bod.stav for bod in body if bod.hodnota is not None}
-        viditelne = set(viditelne_popisky(len(body), max(self.width(), 1)))
+        viditelne = (
+            set(range(len(body)))
+            if self._vsechny_popisky
+            else set(viditelne_popisky(len(body), max(self.width(), 1)))
+        )
         osa_x.setStartValue(-0.5)
         osa_x.setTruncateLabels(self._zkracovat_popisky)
         for index, bod in enumerate(body):
@@ -553,7 +571,11 @@ class GrafPrehledu(QChartView):
         osa_x = QCategoryAxis()
         osa_x.setStartValue(-0.5)
         osa_x.setTruncateLabels(self._zkracovat_popisky)
-        viditelne = set(viditelne_popisky(len(popisky), max(self.width(), 1)))
+        viditelne = (
+            set(range(len(popisky)))
+            if self._vsechny_popisky
+            else set(viditelne_popisky(len(popisky), max(self.width(), 1)))
+        )
         for index, popisek in enumerate(popisky):
             osa_x.append(
                 _popisek_kategorie(popisek, index, viditelne),

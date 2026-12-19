@@ -85,6 +85,8 @@ from moduly.statistiky.sluzby.casove_analyzy import (
 from moduly.statistiky.sluzby.historicka_evidence import nacti_historicke_vstupy
 from moduly.statistiky.sluzby.kvalita_dat import sestavit_prehled_kvality_dat
 from moduly.statistiky.sluzby.nemoci_prehled import (
+    UKAZATEL_DNY,
+    UKAZATEL_DNY_PRIPADU,
     UKAZATEL_UZNANE,
     ZOBRAZENI as ZOBRAZENI_NEMOCI,
     ZOBRAZENI_MEZIROCNI as ZOBRAZENI_NEMOCI_MEZIROCNI,
@@ -952,47 +954,90 @@ def _nemoci(
             )
         )
         radky.append(tuple(bunky))
+    ukazatel_nemoci = volby.ukazatel or UKAZATEL_UZNANE
+    jednotka_casu = (
+        JEDNOTKA_DNY
+        if ukazatel_nemoci in {UKAZATEL_DNY, UKAZATEL_DNY_PRIPADU}
+        else JEDNOTKA_POCET
+    )
     sloupce = [SloupecExportu("popisek", prehled.sloupce[0])]
     if prehled.zobrazeni == ZOBRAZENI_NEMOCI_MEZIROCNI:
         sloupce.append(SloupecExportu("mesic", "Měsíc"))
     sloupce.extend(
         (
-            SloupecExportu("hodnota", "Hodnota", JEDNOTKA_POCET),
+            SloupecExportu(
+                "hodnota",
+                "Hodnota",
+                JEDNOTKA_POCET if prehled.zobrazeni == ZOBRAZENI_PREHLED else jednotka_casu,
+            ),
             SloupecExportu("stav", "Stav"),
             SloupecExportu("poznamka", "Poznámka"),
         )
     )
     if prehled.zobrazeni == ZOBRAZENI_NEMOCI_MEZIROCNI:
-        graf = GrafExportu(
-            "mezirocni",
-            prehled.nazev_grafu,
-            TYP_GRAFU_RADY,
-            JEDNOTKA_POCET,
-            tuple(
-                RadaGrafuExportu(
-                    nazev,
-                    tuple(
-                        BodGrafuExportu(bod.popisek, bod.hodnota, bod.stav, bod.doplnek)
-                        for bod in body
-                    ),
-                )
-                for nazev, body in prehled.rady
+        grafy = (
+            GrafExportu(
+                "mezirocni",
+                prehled.nazev_grafu,
+                TYP_GRAFU_RADY,
+                jednotka_casu,
+                tuple(
+                    RadaGrafuExportu(
+                        nazev,
+                        tuple(
+                            BodGrafuExportu(bod.popisek, bod.hodnota, bod.stav, bod.doplnek)
+                            for bod in body
+                        ),
+                    )
+                    for nazev, body in prehled.rady
+                ),
             ),
         )
     elif prehled.zobrazeni == ZOBRAZENI_NEMOCI_VYVOJ:
-        graf = _graf_bodu("vyvoj", prehled.nazev_grafu, TYP_GRAFU_CARA, JEDNOTKA_POCET, prehled.body)
+        grafy = (
+            _graf_bodu("vyvoj", prehled.nazev_grafu, TYP_GRAFU_CARA, jednotka_casu, prehled.body),
+        )
     else:
-        graf = GrafExportu(
-            "prehled",
-            prehled.nazev_grafu,
-            TYP_GRAFU_SLOUPCE,
-            JEDNOTKA_POCET,
-            (
-                RadaGrafuExportu(
-                    "Ukazatele",
-                    tuple(
-                        BodGrafuExportu(karta.nazev, int(karta.hodnota), karta.stav, karta.duvod or "")
-                        for karta in prehled.karty
+        karty_poctu = tuple(karta for karta in karty if karta.hodnota.jednotka == JEDNOTKA_POCET)
+        karty_dnu = tuple(karta for karta in karty if karta.hodnota.jednotka == JEDNOTKA_DNY)
+        grafy = (
+            GrafExportu(
+                "prehled_pocty",
+                "Počet případů a následků",
+                TYP_GRAFU_SLOUPCE,
+                JEDNOTKA_POCET,
+                (
+                    RadaGrafuExportu(
+                        "Počet",
+                        tuple(
+                            BodGrafuExportu(
+                                karta.nazev,
+                                karta.hodnota.hodnota,
+                                karta.hodnota.stav,
+                                karta.hodnota.duvod or "",
+                            )
+                            for karta in karty_poctu
+                        ),
+                    ),
+                ),
+            ),
+            GrafExportu(
+                "prehled_dny",
+                "Kalendářní dny DPN",
+                TYP_GRAFU_SLOUPCE,
+                JEDNOTKA_DNY,
+                (
+                    RadaGrafuExportu(
+                        "Dny",
+                        tuple(
+                            BodGrafuExportu(
+                                karta.nazev,
+                                karta.hodnota.hodnota,
+                                karta.hodnota.stav,
+                                karta.hodnota.duvod or "",
+                            )
+                            for karta in karty_dnu
+                        ),
                     ),
                 ),
             ),
@@ -1012,7 +1057,7 @@ def _nemoci(
         None,
         karty,
         (TabulkaExportu(prehled.nazev_grafu, tuple(sloupce), tuple(radky)),),
-        (graf,),
+        grafy,
         prehled.informace,
         prehled.stav,
         duvody,
