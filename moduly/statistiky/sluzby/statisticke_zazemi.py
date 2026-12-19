@@ -80,6 +80,30 @@ class KategorieRozsahu:
     horni: int | None = None
 
 
+DOPORUCENE_VEKOVE_KATEGORIE = (
+    KategorieRozsahu("méně než 20 let", 0, 19),
+    KategorieRozsahu("20–24 let", 20, 24),
+    KategorieRozsahu("25–29 let", 25, 29),
+    KategorieRozsahu("30–34 let", 30, 34),
+    KategorieRozsahu("35–39 let", 35, 39),
+    KategorieRozsahu("40–44 let", 40, 44),
+    KategorieRozsahu("45–49 let", 45, 49),
+    KategorieRozsahu("50–54 let", 50, 54),
+    KategorieRozsahu("55–59 let", 55, 59),
+    KategorieRozsahu("60–64 let", 60, 64),
+    KategorieRozsahu("65 let a více", 65, None),
+)
+DOPORUCENE_KATEGORIE_DELKY_ZAMESTNANI = (
+    KategorieRozsahu("méně než 3 měsíce", 0, 3),
+    KategorieRozsahu("3 až 6 měsíců", 3, 6),
+    KategorieRozsahu("6 až 12 měsíců", 6, 12),
+    KategorieRozsahu("1 až 3 roky", 12, 36),
+    KategorieRozsahu("3 až 5 let", 36, 60),
+    KategorieRozsahu("5 až 10 let", 60, 120),
+    KategorieRozsahu("10 let a více", 120, None),
+)
+
+
 @dataclass(frozen=True, slots=True)
 class RocniCilUrazovosti:
     """Volitelné cíle jednoho roku. None znamená, že cíl ukazatele není stanoven."""
@@ -393,6 +417,27 @@ def ulozit_kategorie_delky_zamestnani(
 
 def nacti_kategorie_delky_zamestnani() -> tuple[KategorieRozsahu, ...]:
     return _nacti_kategorie(UlozenaKategorieDelkyZamestnani)
+
+
+def obnovit_doporucene_kategorie() -> None:
+    """Obnoví doporučená věková pásma a pásma délky zaměstnání."""
+    ulozit_vekove_kategorie(DOPORUCENE_VEKOVE_KATEGORIE)
+    ulozit_kategorie_delky_zamestnani(DOPORUCENE_KATEGORIE_DELKY_ZAMESTNANI)
+
+
+def zajistit_doporucene_kategorie_pri_prvnim_pouziti() -> bool:
+    """Při prvním použití doplní jen chybějící doporučené kategorie.
+
+    Už uložené uživatelské nastavení nepřepisuje.
+    """
+    zmeneno = False
+    if not nacti_vekove_kategorie():
+        ulozit_vekove_kategorie(DOPORUCENE_VEKOVE_KATEGORIE)
+        zmeneno = True
+    if not nacti_kategorie_delky_zamestnani():
+        ulozit_kategorie_delky_zamestnani(DOPORUCENE_KATEGORIE_DELKY_ZAMESTNANI)
+        zmeneno = True
+    return zmeneno
 
 
 def ulozit_hranici_zive_evidence(den: date | None) -> None:

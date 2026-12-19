@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
@@ -102,6 +103,7 @@ class StatistickeVstupyPanel(QWidget):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._dnes = dnes
         self._po_ulozeni = po_ulozeni
         self._nacteny_rok = dnes.year
@@ -147,7 +149,11 @@ class StatistickeVstupyPanel(QWidget):
             self.tabulka.setItem(index, 2, QTableWidgetItem(""))
         self.tabulka.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         configure_table_columns(self.tabulka, "statistiky_vstupy")
-        layout.addWidget(self.tabulka)
+        self.tabulka.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Expanding,
+        )
+        layout.addWidget(self.tabulka, 1)
 
         self.stav = QLabel()
         self.stav.setObjectName("MutedText")

@@ -119,11 +119,14 @@ class SouhrnnyPrehledPanel(QWidget):
         self.graf_organizace = GrafPrehledu("Pracovní úrazy podle organizačního zařazení")
         layout.addLayout(self._grafy_mrizka)
         layout.addStretch()
+        self._sloupce_karet = 0
+        self._sloupce_grafu = 0
         self._rozmistnit()
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
-        self._rozmistnit()
+        if self.isVisible() and self.width() > 1:
+            self._rozmistnit()
 
     def refresh(
         self,
@@ -143,9 +146,16 @@ class SouhrnnyPrehledPanel(QWidget):
             rezim=rezim,
             profil=profil,
         )
-        self._zobrazit(prehled, zacatek, konec)
+        self._zobrazit(prehled, zacatek, konec, rozhodny_den, profil)
 
-    def _zobrazit(self, prehled: SouhrnnyPrehled, zacatek: date, konec: date) -> None:
+    def _zobrazit(
+        self,
+        prehled: SouhrnnyPrehled,
+        zacatek: date,
+        konec: date,
+        rozhodny_den: date,
+        profil: StatistickyProfil,
+    ) -> None:
         informace = prehled.vyhodnoceni.informace
         prubezne = konec >= self._dnes and zacatek <= self._dnes
         duvody_casti = list(informace.duvody)
@@ -169,14 +179,34 @@ class SouhrnnyPrehledPanel(QWidget):
             karta.nastavit(ukazatel)
         for karta, ukazatel in zip(self._dalsi, prehled.dalsi, strict=True):
             karta.nastavit(ukazatel)
-        self.graf_urazu.nastavit_caru(prehled.vyvoj_urazu, nazev="Počet úrazů")
+        for graf in (
+            self.graf_urazu,
+            self.graf_cetnosti,
+            self.graf_dnu,
+            self.graf_organizace,
+        ):
+            graf.nastavit_kontext(
+                zacatek=zacatek,
+                konec=konec,
+                rozhodny_den=rozhodny_den,
+                profil=profil.nazev,
+            )
+        self.graf_urazu.nastavit_caru(
+            prehled.vyvoj_urazu,
+            nazev="Počet úrazů",
+            cele=True,
+        )
         cil = None if prehled.cil_cetnosti is None else float(prehled.cil_cetnosti)
         self.graf_cetnosti.nastavit_caru(
             prehled.kumulativni_cetnost,
             nazev="Kumulativní četnost",
             cil=cil,
         )
-        self.graf_dnu.nastavit_caru(prehled.vyvoj_dnu_dpn, nazev="Dny DPN")
+        self.graf_dnu.nastavit_caru(
+            prehled.vyvoj_dnu_dpn,
+            nazev="Dny DPN",
+            cele=True,
+        )
         self.graf_organizace.nastavit_sloupce(
             prehled.organizace,
             uplne=prehled.organizace_uplna,
@@ -185,9 +215,14 @@ class SouhrnnyPrehledPanel(QWidget):
     def _rozmistnit(self, sirka: int | None = None) -> None:
         if sirka is None:
             sirka = self.width()
-        sirka = max(sirka, 1)
+        if sirka <= 1:
+            return
         sloupce_karet = 3 if sirka >= 980 else 2 if sirka >= 640 else 1
         sloupce_grafu = 2 if sirka >= 900 else 1
+        if sloupce_karet == self._sloupce_karet and sloupce_grafu == self._sloupce_grafu:
+            return
+        self._sloupce_karet = sloupce_karet
+        self._sloupce_grafu = sloupce_grafu
         self._prelozit(self._karty_mrizka, self._karty, sloupce_karet)
         self._prelozit(self._dalsi_mrizka, self._dalsi, sloupce_karet)
         self._prelozit(

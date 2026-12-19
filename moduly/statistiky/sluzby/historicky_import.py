@@ -211,6 +211,38 @@ def vytvorit_importni_balicek(cil: str | Path) -> Path:
     return cesta
 
 
+def vytvorit_podklady_pro_externi_ai(cil: str | Path) -> Path:
+    """Vytvoří jeden JSON s instrukcemi, schématem, příkladem a číselníky."""
+    cesta = Path(cil)
+    cesta.parent.mkdir(parents=True, exist_ok=True)
+    podklady = {
+        "format": "manazer-bozp-podklady-historicke-urazy",
+        "verze": VERZE,
+        "ucel": (
+            "Kompletní podklady pro zpracování historických dat pomocí externí AI. "
+            "Manažer BOZP AI ani internet nepoužívá."
+        ),
+        "instrukce": {
+            "priprava_dat": _INSTRUKCE.read_text(encoding="utf-8"),
+            "prevod_excel_externi_ai": _PREVOD.read_text(encoding="utf-8"),
+            "readme": _readme(),
+        },
+        "schema": json.loads(_SCHEMA.read_text(encoding="utf-8")),
+        "priklad": json.loads(_PRIKLAD.read_text(encoding="utf-8")),
+        "ciselniky": _ciselniky_pro_balicek(),
+        "ciselniky_zdroje": {
+            soubor.name: json.loads(soubor.read_text(encoding="utf-8"))
+            for soubor in sorted(_DATA_CISELNIKU.glob("*.json"))
+        },
+        "organizace": _organizacni_struktura(),
+    }
+    cesta.write_text(
+        json.dumps(podklady, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return cesta
+
+
 @dataclass(frozen=True, slots=True)
 class _PripravaImportu:
     vysledek: VysledekValidaceImportu

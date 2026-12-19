@@ -9,13 +9,15 @@ from __future__ import annotations
 from datetime import date
 
 from PySide6.QtCore import QDate
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
     QDateEdit,
     QHBoxLayout,
     QLabel,
     QPushButton,
-    QTabWidget,
+    QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -40,6 +42,7 @@ from moduly.statistiky.sluzby.spolecne_vyhodnoceni import (
 from moduly.statistiky.ui.nastaveni_statistik import NastaveniStatistikPanel
 from moduly.statistiky.ui.pripravena_zalozka import PripravenaZalozka
 from moduly.statistiky.ui.souhrnny_prehled import SouhrnnyPrehledPanel
+from moduly.statistiky.ui.zalozky_aktualni import ZalozkyAktualniStranky
 
 ZALOZKY = (
     "Souhrnný přehled",
@@ -69,9 +72,11 @@ class StatistikyPage(QWidget):
         self._profily: tuple[StatistickyProfil, ...] = ()
 
         layout = QVBoxLayout(self)
-        nadpis = QLabel("Statistiky a přehledy")
-        nadpis.setObjectName("PageTitle")
-        layout.addWidget(nadpis)
+        layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.nadpis = QLabel("Statistiky a přehledy")
+        self.nadpis.setObjectName("PageTitle")
+        self.nadpis.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        layout.addWidget(self.nadpis)
 
         self.ovladani = WrappingToolbar()
         self.od = QDateEdit()
@@ -119,7 +124,7 @@ class StatistikyPage(QWidget):
         self.ovladani.add_widget(self.prepocitat_btn)
         layout.addWidget(self.ovladani)
 
-        self.tabs = QTabWidget()
+        self.tabs = ZalozkyAktualniStranky()
         self.tabs.setUsesScrollButtons(True)
         self.souhrn = SouhrnnyPrehledPanel(self._dnes)
         self.nastaveni = NastaveniStatistikPanel(self._dnes, po_ulozeni=self.refresh)
@@ -127,11 +132,12 @@ class StatistikyPage(QWidget):
         self.tabs.addTab(self.nastaveni, ZALOZKY[1])
         for nazev in ZALOZKY[2:]:
             self.tabs.addTab(PripravenaZalozka(nazev), nazev)
-        layout.addWidget(self.tabs)
+        layout.addWidget(self.tabs, 1)
 
         self.predvolba.currentIndexChanged.connect(self._pouzit_predvolbu)
         self.prepocitat_btn.clicked.connect(self.refresh)
         self.tabs.currentChanged.connect(self._zmena_zalozky)
+        self.nastaveni.tabs.currentChanged.connect(self._zmena_podzalozky_nastaveni)
         self._prijata_zalozka = self.tabs.currentIndex()
         self._prizpusobit_rezim()
         self.refresh()
@@ -169,7 +175,12 @@ class StatistikyPage(QWidget):
         return self.souhrn._karty_mrizka
 
     def _rozmistnit(self) -> None:
-        sirka = self.souhrn.width() if self.souhrn.isVisible() else self.width()
+        if self.souhrn.isVisible() and self.souhrn.width() > 1:
+            sirka = self.souhrn.width()
+        else:
+            sirka = self.width()
+        if sirka <= 1:
+            return
         self.souhrn._rozmistnit(sirka)
 
     def _prizpusobit_rezim(self) -> None:
@@ -186,11 +197,37 @@ class StatistikyPage(QWidget):
         super().showEvent(event)
         follow_visible_width(self.ovladani, self)
         self._prizpusobit_rezim()
+        self._upravit_vysku_nastaveni()
         self._rozmistnit()
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
+        self._upravit_vysku_nastaveni()
         self._rozmistnit()
+
+    def _vyska_viewportu(self) -> int:
+        parent = self.parentWidget()
+        while parent is not None:
+            if isinstance(parent, QScrollArea):
+                return parent.viewport().height()
+            parent = parent.parentWidget()
+        return self.height()
+
+    def _upravit_vysku_nastaveni(self) -> None:
+        if ZALOZKY[self.tabs.currentIndex()] != "Nastavení":
+            if self.tabs.maximumHeight() != 16777215:
+                self.tabs.setMaximumHeight(16777215)
+            return
+        zahlavi = self.nadpis.height() + self.layout().contentsMargins().top()
+        zahlavi += self.layout().contentsMargins().bottom() + self.layout().spacing()
+        dostupna = max(1, self._vyska_viewportu() - zahlavi)
+        panel = self.nastaveni.tabs.currentWidget()
+        obsah = self.nastaveni.tabs.tabBar().sizeHint().height() + 8
+        if panel is not None:
+            obsah += max(panel.minimumSizeHint().height(), panel.sizeHint().height())
+        cil = dostupna if obsah <= dostupna else obsah
+        if self.tabs.maximumHeight() != cil:
+            self.tabs.setMaximumHeight(cil)
 
     def has_unsaved_changes(self) -> bool:
         return self.nastaveni.has_unsaved_changes()
@@ -250,3 +287,9 @@ class StatistikyPage(QWidget):
             return
         self._prijata_zalozka = index
         self.ovladani.setVisible(ZALOZKY[index] not in _BEZ_FILTRU)
+        self._upravit_vysku_nastaveni()
+        if ZALOZKY[index] == "Souhrnný přehled":
+            self._rozmistnit()
+
+    def _zmena_podzalozky_nastaveni(self, _index: int) -> None:
+        self._upravit_vysku_nastaveni()

@@ -11,5 +11,6 @@ nenavazuje. Historická evidence pracovních úrazů je oddělená od Knihy
 verzovaný JSON a před zápisem ověří celou dávku. Společné vyhodnocení
 předá živou i historickou evidenci existujícímu výpočetnímu jádru.
 Uživatelské rozhraní má záložky modulu. Plně je dostupný Souhrnný přehled
-a v Nastavení měsíční statistické vstupy.
+a záložka Nastavení včetně metodických profilů, ročních cílů, kategorií
+a historické evidence.
 """

@@ -16,6 +16,8 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCharts import QHorizontalBarSeries
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
 from core.modules.module_manager import ModuleManager
@@ -65,7 +67,22 @@ class StatistikyUiTest(unittest.TestCase):
         importlib.reload(zazemi)
         importlib.reload(pripravena_module)
         importlib.reload(souhrn_module)
+        import moduly.statistiky.sluzby.prehled as prehled_module
+        import moduly.statistiky.ui.grafy as grafy_module
+
+        importlib.reload(prehled_module)
+        importlib.reload(grafy_module)
+        importlib.reload(souhrn_module)
         importlib.reload(vstupy_module)
+        import moduly.statistiky.ui.metodicke_profily as profily_ui
+        import moduly.statistiky.ui.rocni_cile as cile_ui
+        import moduly.statistiky.ui.statisticke_kategorie as kategorie_ui
+        import moduly.statistiky.ui.historicka_evidence as historie_ui
+
+        importlib.reload(profily_ui)
+        importlib.reload(cile_ui)
+        importlib.reload(kategorie_ui)
+        importlib.reload(historie_ui)
         importlib.reload(nastaveni_module)
         importlib.reload(page_module)
         self.accident_service = accident_module.accident_service
@@ -168,12 +185,19 @@ class StatistikyUiTest(unittest.TestCase):
         self.assertGreater(len(page.graf_urazu.chart().series()), 0)
         self.assertGreater(page.graf_urazu.chart().series()[0].count(), 0)
         self.assertGreater(len(page.graf_organizace.chart().series()), 0)
+        self.assertIsInstance(page.graf_organizace.chart().series()[0], QHorizontalBarSeries)
         kategorie = []
         for osa in page.graf_organizace.chart().axes():
             categories = getattr(osa, "categories", None)
             if callable(categories):
                 kategorie.extend(list(categories()))
         self.assertIn("Hala A", kategorie)
+        osa_poctu = [
+            osa
+            for osa in page.graf_urazu.chart().axes(Qt.Orientation.Vertical)
+        ]
+        self.assertTrue(osa_poctu)
+        self.assertEqual(osa_poctu[0].labelFormat(), "%d")
         page.resize(520, 700)
         page._rozmistnit()
         self.assertEqual(page._karty_mrizka.itemAtPosition(0, 1), None)

@@ -67,6 +67,15 @@ class StatistikyUi122Test(unittest.TestCase):
         importlib.reload(pripravena_module)
         importlib.reload(souhrn_module)
         importlib.reload(vstupy_module)
+        import moduly.statistiky.ui.metodicke_profily as profily_ui
+        import moduly.statistiky.ui.rocni_cile as cile_ui
+        import moduly.statistiky.ui.statisticke_kategorie as kategorie_ui
+        import moduly.statistiky.ui.historicka_evidence as historie_ui
+
+        importlib.reload(profily_ui)
+        importlib.reload(cile_ui)
+        importlib.reload(kategorie_ui)
+        importlib.reload(historie_ui)
         importlib.reload(nastaveni_module)
         importlib.reload(page_module)
         self.accident_service = accident_module.accident_service
@@ -135,12 +144,22 @@ class StatistikyUi122Test(unittest.TestCase):
             texty = [label.text() for label in zalozka.findChildren(QLabel)]
             self.assertIn(nazev, texty)
             self.assertIn("Tato část bude doplněna v další etapě.", texty)
-        for index, nazev in enumerate(ZALOZKY_NASTAVENI):
-            if nazev == "Statistické vstupy":
-                continue
-            zalozka = page.nastaveni.tabs.widget(index)
-            texty = [label.text() for label in zalozka.findChildren(QLabel)]
-            self.assertIn("Tato část bude doplněna v další etapě.", texty)
+        self.assertEqual(
+            page.nastaveni.tabs.widget(ZALOZKY_NASTAVENI.index("Metodické profily")),
+            page.nastaveni.profily,
+        )
+        self.assertEqual(
+            page.nastaveni.tabs.widget(ZALOZKY_NASTAVENI.index("Roční cíle")),
+            page.nastaveni.cile,
+        )
+        self.assertEqual(
+            page.nastaveni.tabs.widget(ZALOZKY_NASTAVENI.index("Statistické kategorie")),
+            page.nastaveni.kategorie,
+        )
+        self.assertEqual(
+            page.nastaveni.tabs.widget(ZALOZKY_NASTAVENI.index("Historická evidence")),
+            page.nastaveni.historie,
+        )
         page.deleteLater()
 
     def test_filtry_zustanou_a_skryji_se_na_nastaveni_a_strukture(self) -> None:

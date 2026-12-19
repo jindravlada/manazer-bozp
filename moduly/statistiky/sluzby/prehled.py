@@ -33,9 +33,11 @@ from moduly.statistiky.jadro.relativni import (
     DostupnyVysledek,
 )
 from moduly.statistiky.jadro.vypocet import uraz_patri_do_obdobi
+from moduly.statistiky.jadro.souhrny import souhrn_muze_patrit_do_obdobi, souhrn_patri_do_obdobi
 from moduly.statistiky.sluzby.historicka_evidence import (
     nacti_historicke_urazy,
     nacti_historicke_vstupy,
+    nacti_souhrnne_udaje,
 )
 from moduly.statistiky.sluzby.odstup_urazu import spocitat_odstup_pro_evidenci
 from moduly.statistiky.sluzby.spolecne_vyhodnoceni import (
@@ -269,10 +271,13 @@ def sestavit_souhrnny_prehled(
         else:
             stav_mesice = STAV_NEUPLNY_ZOBRAZENI
         vyvoj_urazu.append(
-            BodGrafu(
+            _bod_poctu_urazu(
                 popisek,
-                mesicni_vyhodnoceni.podle_profilu.zakladni.absolutni.celkem,
+                mesicni_vyhodnoceni,
                 stav_mesice,
+                cast,
+                rozhodny_den,
+                rezim,
             )
         )
         vyvoj_dnu.append(_bod_dnu(popisek, mesicni_vyhodnoceni.podle_profilu.metodicke_dny))
@@ -368,6 +373,69 @@ def _bod_dostupneho(popisek: str, vysledek: DostupnyVysledek) -> BodGrafu:
     stav = STAV_UPLNY_ZOBRAZENI if vysledek.uplny else STAV_NEUPLNY_ZOBRAZENI
     hodnota = vysledek.hodnota if type(vysledek.hodnota) is Decimal else Decimal(vysledek.hodnota)
     return BodGrafu(popisek, hodnota, stav)
+
+
+def _bod_poctu_urazu(
+    popisek: str,
+    vyhodnoceni: VysledekSpolecnehoVyhodnoceni,
+    stav_mesice: str,
+    obdobi: SledovaneObdobi,
+    rozhodny_den: date,
+    rezim: str,
+) -> BodGrafu:
+    """Bod počtu úrazů. Chybějící historický údaj není skutečná nula.
+
+    Stav bodu se řídí úplností počtu úrazů, ne úplností jiných ukazatelů.
+    """
+    celkem = vyhodnoceni.podle_profilu.zakladni.absolutni.celkem
+    pocet_uplny = (
+        vyhodnoceni.informace.neurcene_urazy == 0
+        and vyhodnoceni.prispevek_souhrnu.celkem_uplny
+        and vyhodnoceni.prispevek_souhrnu.neurcene == 0
+    )
+    if (not pocet_uplny and celkem == 0) or (
+        celkem == 0 and _historicky_mesic_bez_evidence(obdobi, rozhodny_den, rezim)
+    ):
+        stav = (
+            STAV_PRUBEZNY_ZOBRAZENI
+            if stav_mesice == STAV_PRUBEZNY_ZOBRAZENI
+            else STAV_NEDOSTUPNY_ZOBRAZENI
+            if pocet_uplny
+            else STAV_NEUPLNY_ZOBRAZENI
+        )
+        return BodGrafu(popisek, None, stav)
+    if stav_mesice == STAV_PRUBEZNY_ZOBRAZENI:
+        stav = STAV_PRUBEZNY_ZOBRAZENI
+    elif pocet_uplny:
+        stav = STAV_UPLNY_ZOBRAZENI
+    else:
+        stav = STAV_NEUPLNY_ZOBRAZENI
+    return BodGrafu(popisek, celkem, stav)
+
+
+def _historicky_mesic_bez_evidence(
+    obdobi: SledovaneObdobi,
+    rozhodny_den: date,
+    rezim: str,
+) -> bool:
+    if rezim == REZIM_ZIVA:
+        return False
+    hranice = nacti_hranici_zive_evidence()
+    if hranice is None or obdobi.konec >= hranice:
+        return False
+    for ulozeny in nacti_historicke_urazy():
+        uraz = _historicky_uraz(ulozeny, rozhodny_den)
+        if uraz_patri_do_obdobi(uraz, obdobi, rozhodny_den):
+            return False
+        if ulozeny.rok_vzniku == obdobi.zacatek.year and ulozeny.datum_vzniku is None:
+            if ulozeny.mesic_vzniku in {None, obdobi.zacatek.month}:
+                return False
+    for souhrn in nacti_souhrnne_udaje():
+        if souhrn_patri_do_obdobi(souhrn, obdobi, rozhodny_den) or souhrn_muze_patrit_do_obdobi(
+            souhrn, obdobi, rozhodny_den
+        ):
+            return False
+    return True
 
 
 def _bod_dnu(popisek: str, vysledek) -> BodGrafu:
