@@ -145,6 +145,7 @@ class StatistikyUi122Test(unittest.TestCase):
                 "Analýzy úrazovosti",
                 "Vyšetřování a opatření",
                 "Nemoci související s prací",
+                "Struktura zaměstnanců",
             }:
                 continue
             zalozka = page.tabs.widget(index)

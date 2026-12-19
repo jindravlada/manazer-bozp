@@ -46,6 +46,7 @@ from moduly.statistiky.ui.vysetrovani_opatreni import VysetrovaniOpatreniPanel
 from moduly.statistiky.ui.nastaveni_statistik import NastaveniStatistikPanel
 from moduly.statistiky.ui.pripravena_zalozka import PripravenaZalozka
 from moduly.statistiky.ui.souhrnny_prehled import SouhrnnyPrehledPanel
+from moduly.statistiky.ui.struktura_zamestnancu import StrukturaZamestnancuPanel
 from moduly.statistiky.ui.zalozky_aktualni import ZalozkyAktualniStranky
 
 ZALOZKY = (
@@ -136,14 +137,15 @@ class StatistikyPage(QWidget):
         self.analyzy = AnalyzyUrazovostiPanel()
         self.vysetrovani = VysetrovaniOpatreniPanel()
         self.nemoci = NemociSouvisejiciPanel(po_ulozeni=self.refresh)
+        self.struktura = StrukturaZamestnancuPanel(self._dnes)
         self.tabs.addTab(self.souhrn, ZALOZKY[0])
         self.tabs.addTab(self.nastaveni, ZALOZKY[1])
         self.tabs.addTab(self.casove, ZALOZKY[2])
         self.tabs.addTab(self.analyzy, ZALOZKY[3])
         self.tabs.addTab(self.vysetrovani, ZALOZKY[4])
         self.tabs.addTab(self.nemoci, ZALOZKY[5])
-        for nazev in ZALOZKY[6:]:
-            self.tabs.addTab(PripravenaZalozka(nazev), nazev)
+        self.tabs.addTab(self.struktura, ZALOZKY[6])
+        self.tabs.addTab(PripravenaZalozka(ZALOZKY[7]), ZALOZKY[7])
         layout.addWidget(self.tabs, 1)
 
         self.predvolba.currentIndexChanged.connect(self._pouzit_predvolbu)
@@ -262,6 +264,7 @@ class StatistikyPage(QWidget):
         self.analyzy.refresh(**parametry)
         self.vysetrovani.refresh(**parametry)
         self.nemoci.refresh(**parametry)
+        self.struktura.refresh()
 
     def _naplnit_profily(self) -> None:
         aktualni = self.profil.currentData()
@@ -316,6 +319,8 @@ class StatistikyPage(QWidget):
         self._upravit_vysku_nastaveni()
         if ZALOZKY[index] == "Souhrnný přehled":
             self._rozmistnit()
+        if ZALOZKY[index] == "Struktura zaměstnanců":
+            self.struktura.refresh()
 
     def _zmena_podzalozky_nastaveni(self, _index: int) -> None:
         self._upravit_vysku_nastaveni()

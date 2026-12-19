@@ -100,8 +100,9 @@ def _hint_label(text: str) -> QLabel:
     label = QLabel(text)
     label.setObjectName("MutedText")
     label.setWordWrap(True)
-    label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-    label.setMinimumWidth(1)
+    politika = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+    politika.setHeightForWidth(True)
+    label.setSizePolicy(politika)
     set_widget_tooltip(label, text)
     return label
 
@@ -183,6 +184,7 @@ class ThpWorkerDialog(QDialog):
         navrh_layout.addWidget(self.cz_isco_navrh_label)
         navrh_layout.addLayout(navrh_radek)
         self.cz_isco_navrh_host.setVisible(False)
+        self.cz_isco_navrh_host.setMaximumHeight(0)
 
         self.position_hint = _hint_label(POSITION_HINT)
         self.roles_hint = _hint_label(ROLES_HINT)
@@ -223,7 +225,10 @@ class ThpWorkerDialog(QDialog):
         form.addRow("", self.may_examine)
         form.addRow("", self.active_checkbox)
 
-        layout.addWidget(wrap_in_scroll_area(form_host), 1)
+        self._form_host = form_host
+        self._form = form
+        self._scroll = wrap_in_scroll_area(form_host)
+        layout.addWidget(self._scroll, 1)
 
         buttons = create_save_cancel_box(self, is_new=is_new)
         buttons.accepted.connect(self.accept)
@@ -231,10 +236,10 @@ class ThpWorkerDialog(QDialog):
         layout.addWidget(buttons)
 
         self.cz_isco.editTextChanged.connect(self._cz_isco_rucne_zmeneno)
-        self.roles.selection_changed.connect(self._role_zmeneny)
         self.roles.selection_changed.connect(
             lambda: _aktualizovat_vysku_seznamu_roli(self.roles.list_widget)
         )
+        self.roles.selection_changed.connect(self._role_zmeneny)
 
         if worker is not None:
             self._nacitani = True
@@ -268,6 +273,35 @@ class ThpWorkerDialog(QDialog):
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
         _aktualizovat_vysku_seznamu_roli(self.roles.list_widget)
+        self._srovnat_vysku_posuvneho_obsahu()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._srovnat_vysku_posuvneho_obsahu()
+
+    def _srovnat_vysku_posuvneho_obsahu(self) -> None:
+        """Výška posuvného obsahu odpovídá skutečné výšce formuláře."""
+        if not self.isVisible():
+            return
+        sirka = self._scroll.viewport().width()
+        if sirka <= 1:
+            return
+        host = self._form_host
+        host.setMinimumWidth(sirka)
+        host.setMaximumWidth(sirka)
+        if self.cz_isco_navrh_host.isHidden():
+            self.cz_isco_navrh_host.setMaximumHeight(0)
+        else:
+            self.cz_isco_navrh_host.setMaximumHeight(16777215)
+        self._form.activate()
+        if self._form.hasHeightForWidth():
+            vyska = self._form.heightForWidth(sirka)
+        else:
+            vyska = self._form.sizeHint().height()
+        if vyska <= 0:
+            vyska = host.sizeHint().height()
+        host.setMinimumHeight(vyska)
+        host.setMaximumHeight(vyska)
 
     def accept(self) -> None:
         if self.workplace.currentText().strip() and self._workplace_id() is None:
@@ -346,6 +380,8 @@ class ThpWorkerDialog(QDialog):
         aktualni = self.cz_isco.value()
         if not navrhy:
             self.cz_isco_navrh_host.setVisible(False)
+            self.cz_isco_navrh_host.setMaximumHeight(0)
+            self._srovnat_vysku_posuvneho_obsahu()
             return
 
         if len(navrhy) == 1:
@@ -353,9 +389,13 @@ class ThpWorkerDialog(QDialog):
             if automaticky and not aktualni and not self._cz_isco_rucni:
                 self._nastavit_cz_isco(navrh)
                 self.cz_isco_navrh_host.setVisible(False)
+                self.cz_isco_navrh_host.setMaximumHeight(0)
+                self._srovnat_vysku_posuvneho_obsahu()
                 return
             if aktualni == navrh:
                 self.cz_isco_navrh_host.setVisible(False)
+                self.cz_isco_navrh_host.setMaximumHeight(0)
+                self._srovnat_vysku_posuvneho_obsahu()
                 return
             self._ukaz_navrh(
                 [navrh],
@@ -380,7 +420,9 @@ class ThpWorkerDialog(QDialog):
                 self.cz_isco_navrh.itemText(index),
                 Qt.ItemDataRole.ToolTipRole,
             )
+        self.cz_isco_navrh_host.setMaximumHeight(16777215)
         self.cz_isco_navrh_host.setVisible(True)
+        self._srovnat_vysku_posuvneho_obsahu()
 
     def _pouzit_navrzene_cz_isco(self) -> None:
         hodnota = self.cz_isco_navrh.currentText().strip()
