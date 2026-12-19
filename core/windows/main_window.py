@@ -346,7 +346,10 @@ class MainWindow(QMainWindow):
 
         if module.key == "kniha_urazu":
             from moduly.kniha_urazu.ui.kniha_urazu_page import KnihaUrazuPage
-            return KnihaUrazuPage(open_mu_investigation_callback=self._open_mu_from_accident)
+            return KnihaUrazuPage(
+                open_mu_investigation_callback=self._open_mu_from_accident,
+                open_statistiky_callback=self._open_statistiky,
+            )
 
         if module.key == "schuzky":
             from moduly.schuzky.ui.schuzky_page import SchuzkyPage
@@ -440,6 +443,7 @@ class MainWindow(QMainWindow):
         preferred_order = [
             "agenda",
             "kniha_urazu",
+            "statistiky",
             "vysetrovani_mu",
             "kontroly",
             "audity",
@@ -449,7 +453,6 @@ class MainWindow(QMainWindow):
             "pravni_pozadavky",
             "testy",
             "dokumentace",
-            "statistiky",
         ]
 
         modules = {module.key: module for module in self.module_manager.get_modules()}
@@ -1103,6 +1106,13 @@ class MainWindow(QMainWindow):
 
     def _open_kniha_urazu(self):
         self._show("kniha_urazu")
+
+    def _open_statistiky(self):
+        self._show("statistiky")
+        page = self._page_widgets.get("statistiky")
+        refresh = getattr(page, "refresh", None)
+        if callable(refresh):
+            refresh()
 
     def _open_sprava_dat(self, tab_key: str | None = None) -> None:
         self._show("sprava_dat")

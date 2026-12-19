@@ -19,6 +19,7 @@ REQUIRED_PYSIDE_DLLS = (
     "Qt6Core.dll",
     "Qt6Gui.dll",
     "Qt6Widgets.dll",
+    "Qt6Charts.dll",
     "vcruntime140.dll",
     "vcruntime140_1.dll",
     "msvcp140.dll",
@@ -143,6 +144,7 @@ def pyinstaller_arguments(entries: list[tuple[Path, str]]) -> list[str]:
         "--add-data", f"ciselniky{separator}ciselniky",
         "--add-data", f"zdroje{separator}zdroje",
         "--collect-all", "tzdata",
+        "--hidden-import", "PySide6.QtCharts",
     ]
     for source, destination in entries:
         arguments.extend(("--add-binary", f"{source}{separator}{destination}"))
@@ -181,6 +183,7 @@ def missing_runtime_files(dist_dir: Path) -> list[str]:
     ]
     required.extend(f"{PYSIDE_DEST}/{relative}" for relative in REQUIRED_PLUGINS)
     required.append(f"{PYSIDE_DEST}/QtWidgets.pyd")
+    required.append(f"{PYSIDE_DEST}/QtCharts.pyd")
     required.append("python3.dll")
     missing = [relative for relative in required if not (root / relative).is_file()]
     shiboken_dir = root / SHIBOKEN_DEST

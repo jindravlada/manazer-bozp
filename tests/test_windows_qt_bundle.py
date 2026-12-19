@@ -34,6 +34,8 @@ def _populate_wheel(root: Path) -> tuple[Path, Path]:
     for relative in REQUIRED_PLUGINS:
         _touch(pyside / relative)
     _touch(pyside / "Qt6Network.dll")
+    _touch(pyside / "Qt6Charts.dll")
+    _touch(pyside / "QtCharts.pyd")
     _touch(pyside / "Qt6Cored.dll")
     _touch(pyside / "plugins" / "platforms" / "qwindowsd.dll")
     _touch(pyside / "opengl32sw.dll")
@@ -48,6 +50,8 @@ def _populate_dist(dist: Path) -> None:
     for relative in REQUIRED_PLUGINS:
         _touch(root / "PySide6" / relative)
     _touch(root / "PySide6" / "QtWidgets.pyd")
+    _touch(root / "PySide6" / "QtCharts.pyd")
+    _touch(root / "PySide6" / "Qt6Charts.dll")
     _touch(root / "python3.dll")
     _touch(root / "shiboken6" / "shiboken6.abi3.dll")
 
@@ -58,6 +62,7 @@ class WindowsQtBundleTestCase(unittest.TestCase):
         entries = bundle_entries(pyside, shiboken)
         destinations = {path.name: destination for path, destination in entries}
         self.assertEqual(destinations["Qt6Widgets.dll"], "PySide6")
+        self.assertEqual(destinations["Qt6Charts.dll"], "PySide6")
         self.assertEqual(destinations["vcruntime140_1.dll"], "PySide6")
         self.assertEqual(destinations["qwindows.dll"], "PySide6/plugins/platforms")
         self.assertEqual(destinations["shiboken6.abi3.dll"], "shiboken6")

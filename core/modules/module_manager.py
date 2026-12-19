@@ -2,6 +2,7 @@ from moduly.dashboard.module import get_module_definition as dashboard_module
 from moduly.agenda.module import get_module_definition as agenda_module
 from moduly.ukoly.module import get_module_definition as ukoly_module
 from moduly.kniha_urazu.module import get_module_definition as kniha_urazu_module
+from moduly.statistiky.module import get_module_definition as statistiky_module
 from moduly.kontroly.module import get_module_definition as kontroly_module
 from moduly.audity.module import get_module_definition as audity_module
 from moduly.proverky.module import get_module_definition as proverky_module
@@ -26,6 +27,7 @@ class ModuleManager:
             schuzky_module(),
             sablony_udalosti_module(),
             kniha_urazu_module(),
+            statistiky_module(),
             kontroly_module(),
             audity_module(),
             proverky_module(),

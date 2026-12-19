@@ -8,6 +8,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from moduly.audity.ui.wrapping_toolbar import WrappingToolbar
+
 from core.widgets.dialog_utils import exec_maximized
 from core.widgets.filter_bar import FilterBar
 from moduly.kniha_urazu.sluzby.accident_service import accident_service
@@ -24,14 +26,15 @@ from moduly.kniha_urazu.sluzby.vypis_urazu_service import vypis_urazu_service
 
 
 class KnihaUrazuPage(QWidget):
-    def __init__(self, open_mu_investigation_callback=None):
+    def __init__(self, open_mu_investigation_callback=None, open_statistiky_callback=None):
         super().__init__()
 
         self.open_mu_investigation_callback = open_mu_investigation_callback
+        self.open_statistiky_callback = open_statistiky_callback
 
         layout = QVBoxLayout(self)
 
-        toolbar = QHBoxLayout()
+        toolbar = WrappingToolbar()
 
         self.new_btn = QPushButton("Nový úraz")
         self.edit_btn = QPushButton("Upravit")
@@ -40,6 +43,7 @@ class KnihaUrazuPage(QWidget):
         self.mu_investigation_btn = QPushButton("Vyšetřování MU")
         self.vypis_btn = QPushButton("Výpis o pracovním úrazu")
         self.final_report_btn = QPushButton("Závěrečná zpráva")
+        self.statistiky_btn = QPushButton("Statistiky a přehledy")
 
         self._selection_action_buttons = (
             self.edit_btn,
@@ -52,14 +56,14 @@ class KnihaUrazuPage(QWidget):
         for button in self._selection_action_buttons:
             button.setEnabled(False)
 
-        toolbar.addWidget(self.new_btn)
-        toolbar.addWidget(self.edit_btn)
-        toolbar.addWidget(self.notice_btn)
-        toolbar.addWidget(self.investigation_btn)
-        toolbar.addWidget(self.mu_investigation_btn)
-        toolbar.addWidget(self.vypis_btn)
-        toolbar.addWidget(self.final_report_btn)
-        toolbar.addStretch()
+        toolbar.add_widget(self.new_btn)
+        toolbar.add_widget(self.edit_btn)
+        toolbar.add_widget(self.notice_btn)
+        toolbar.add_widget(self.investigation_btn)
+        toolbar.add_widget(self.mu_investigation_btn)
+        toolbar.add_widget(self.vypis_btn)
+        toolbar.add_widget(self.final_report_btn)
+        toolbar.add_widget(self.statistiky_btn)
 
         self.table = AccidentTable()
         self.text_filter = FilterBar(self.table)
@@ -70,7 +74,7 @@ class KnihaUrazuPage(QWidget):
         filter_row.addWidget(self.text_filter, 1)
         filter_row.addWidget(self.summary_panel)
 
-        layout.addLayout(toolbar)
+        layout.addWidget(toolbar)
         layout.addLayout(filter_row)
         layout.addWidget(self.table)
 
@@ -81,6 +85,7 @@ class KnihaUrazuPage(QWidget):
         self.mu_investigation_btn.clicked.connect(lambda: self.open_mu_investigation())
         self.vypis_btn.clicked.connect(self.generate_accident_report)
         self.final_report_btn.clicked.connect(self.generate_final_report)
+        self.statistiky_btn.clicked.connect(self.open_statistiky)
         self.table.doubleClicked.connect(self.edit_selected_accident)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._show_table_context_menu)
@@ -336,3 +341,13 @@ class KnihaUrazuPage(QWidget):
             return
 
         self.open_mu_investigation_callback(accident_id)
+
+    def open_statistiky(self) -> None:
+        if self.open_statistiky_callback is None:
+            QMessageBox.warning(
+                self,
+                "Statistiky a přehledy",
+                "Modul Statistiky a přehledy není dostupný.",
+            )
+            return
+        self.open_statistiky_callback()

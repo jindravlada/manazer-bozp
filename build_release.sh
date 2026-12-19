@@ -135,8 +135,15 @@ pyinstaller --onedir --windowed \
   --add-data "core:core" \
   --add-data "ciselniky:ciselniky" \
   --add-data "zdroje:zdroje" \
+  --hidden-import PySide6.QtCharts \
   "${ADD_THEME_BINARIES[@]}" \
   main.py
+
+QT_CHARTS_LIB="dist/$APP_NAME/_internal/PySide6/Qt/lib/libQt6Charts.so.6"
+if [ ! -f "$QT_CHARTS_LIB" ]; then
+  echo "Chybí knihovna QtCharts ($QT_CHARTS_LIB)."
+  exit 1
+fi
 
 PORTAL_PLUGIN="dist/$APP_NAME/_internal/PySide6/Qt/plugins/platformthemes/libqxdgdesktopportal.so"
 if [ ! -f "$PORTAL_PLUGIN" ]; then
