@@ -34,8 +34,10 @@ from moduly.statistiky.sluzby.analyzy_urazovosti import (
     ZOBRAZENI_KOMBINACE,
     ZOBRAZENI_PARETO,
     ZOBRAZENI_SLOUPCE,
+    ZOBRAZENI_SLOUPCE_SVISLE,
     povolena_zobrazeni,
     sestavit_analyzu_urazovosti,
+    vychozi_zobrazeni,
 )
 from moduly.statistiky.ui.grafy import GrafPrehledu
 
@@ -127,7 +129,7 @@ class AnalyzyUrazovostiPanel(QWidget):
         self._prekreslit()
 
     def _zmena_cleneni(self) -> None:
-        self._naplnit_zobrazeni()
+        self._naplnit_zobrazeni(preferovat_vychozi=True)
         self._prekreslit()
 
     def _zmena_zobrazeni(self) -> None:
@@ -139,9 +141,12 @@ class AnalyzyUrazovostiPanel(QWidget):
         self.druhe_cleneni.setVisible(viditelne)
         self._popisek_druheho.setVisible(viditelne)
 
-    def _naplnit_zobrazeni(self) -> None:
-        aktualni = self.zobrazeni.currentData() or ZOBRAZENI_SLOUPCE
-        povolene = povolena_zobrazeni(self.cleneni.currentData() or CLENENI_ORGANIZACE)
+    def _naplnit_zobrazeni(self, *, preferovat_vychozi: bool = False) -> None:
+        cleneni = self.cleneni.currentData() or CLENENI_ORGANIZACE
+        aktualni = self.zobrazeni.currentData() or vychozi_zobrazeni(cleneni)
+        if preferovat_vychozi:
+            aktualni = vychozi_zobrazeni(cleneni)
+        povolene = povolena_zobrazeni(cleneni)
         self.zobrazeni.blockSignals(True)
         self.zobrazeni.clear()
         for klic, nazev in ZOBRAZENI:
@@ -198,6 +203,11 @@ class AnalyzyUrazovostiPanel(QWidget):
             )
         elif analyza.zobrazeni == ZOBRAZENI_KOMBINACE:
             self.graf.nastavit_skupiny_rad(analyza.kombinace)
+        elif analyza.zobrazeni == ZOBRAZENI_SLOUPCE_SVISLE:
+            self.graf.nastavit_svisle_sloupce(
+                analyza.skupiny,
+                uplne=analyza.stav == "uplny",
+            )
         else:
             self.graf.nastavit_sloupce(
                 analyza.skupiny,

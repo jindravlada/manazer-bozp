@@ -54,8 +54,10 @@ CLENENI_POHLAVI = "pohlavi"
 CLENENI_VEK = "vek"
 CLENENI_DELKA = "delka_zamestnani"
 CLENENI_MESIC = "mesic"
+CLENENI_MESIC_V_ROCE = "mesic_v_roce"
 CLENENI_DEN = "den_v_tydnu"
 CLENENI_HODINA = "hodina"
+CLENENI_DOBA_SMENY = "doba_od_zacatku_smeny"
 
 UKAZATEL_CELKEM = "celkem"
 UKAZATEL_BEZ_DPN = "bez_dpn"
@@ -65,6 +67,7 @@ UKAZATEL_ZAVAZNE = "zavazne"
 UKAZATEL_SMRTELNE = "smrtelne"
 
 ZOBRAZENI_SLOUPCE = "sloupce"
+ZOBRAZENI_SLOUPCE_SVISLE = "sloupce_svisle"
 ZOBRAZENI_KOLAC = "kolac"
 ZOBRAZENI_PARETO = "pareto"
 ZOBRAZENI_KOMBINACE = "kombinace"
@@ -94,6 +97,11 @@ _DNY = (
     "Sobota",
     "Neděle",
 )
+_HODINY = tuple(f"{hodina:02d}" for hodina in range(24))
+_DOBA_SMENY = tuple(f"{hodina}. hodina" for hodina in range(1, 13)) + ("12 hodin a více",)
+_CASOVA_CLENENI = frozenset(
+    {CLENENI_MESIC_V_ROCE, CLENENI_DEN, CLENENI_HODINA, CLENENI_DOBA_SMENY}
+)
 _VICENASOBNA = frozenset(
     {CLENENI_ZDROJ, CLENENI_PRICINA, CLENENI_DRUH_ZRANENI, CLENENI_CAST_TELA}
 )
@@ -111,8 +119,10 @@ CLENENI = (
     (CLENENI_VEK, "Věková kategorie"),
     (CLENENI_DELKA, "Délka zaměstnání"),
     (CLENENI_MESIC, "Měsíc"),
+    (CLENENI_MESIC_V_ROCE, "Měsíc v roce"),
     (CLENENI_DEN, "Den v týdnu"),
     (CLENENI_HODINA, "Hodina vzniku úrazu"),
+    (CLENENI_DOBA_SMENY, "Doba od začátku směny"),
 )
 UKAZATELE = (
     (UKAZATEL_CELKEM, "Všechny"),
@@ -123,6 +133,7 @@ UKAZATELE = (
     (UKAZATEL_SMRTELNE, "Smrtelné"),
 )
 ZOBRAZENI = (
+    (ZOBRAZENI_SLOUPCE_SVISLE, "Svislý sloupcový graf"),
     (ZOBRAZENI_SLOUPCE, "Vodorovný sloupcový graf"),
     (ZOBRAZENI_KOLAC, "Koláčový graf"),
     (ZOBRAZENI_PARETO, "Paretův diagram"),
@@ -143,8 +154,10 @@ _PODLE_CLENENI = {
     CLENENI_VEK: "věkových kategorií",
     CLENENI_DELKA: "délky zaměstnání",
     CLENENI_MESIC: "měsíce vzniku",
+    CLENENI_MESIC_V_ROCE: "měsíce v roce",
     CLENENI_DEN: "dne v týdnu",
     CLENENI_HODINA: "hodiny vzniku úrazu",
+    CLENENI_DOBA_SMENY: "doby od začátku směny",
 }
 _ZAKLAD_NADPISU = {
     UKAZATEL_CELKEM: "Pracovní úrazy",
@@ -209,6 +222,7 @@ class _Pripad:
     mesic_vzniku: int | None
     rok_vzniku: int | None
     cas_urazu: str | None
+    doba_od_zacatku_smeny: str | None
     patri: bool
     bez_dpn: bool
     s_dpn: bool
@@ -218,10 +232,21 @@ class _Pripad:
     nejednoznacny: bool
 
 
+def vychozi_zobrazeni(cleneni: str) -> str:
+    if cleneni in _CASOVA_CLENENI:
+        return ZOBRAZENI_SLOUPCE_SVISLE
+    return ZOBRAZENI_SLOUPCE
+
+
 def povolena_zobrazeni(cleneni: str, druhe_cleneni: str | None = None) -> tuple[str, ...]:
+    sloupce = (
+        (ZOBRAZENI_SLOUPCE_SVISLE, ZOBRAZENI_SLOUPCE)
+        if cleneni in _CASOVA_CLENENI
+        else (ZOBRAZENI_SLOUPCE,)
+    )
     if cleneni in _VICENASOBNA or (druhe_cleneni in _VICENASOBNA):
-        return (ZOBRAZENI_SLOUPCE, ZOBRAZENI_PARETO, ZOBRAZENI_KOMBINACE)
-    return (ZOBRAZENI_SLOUPCE, ZOBRAZENI_KOLAC, ZOBRAZENI_PARETO, ZOBRAZENI_KOMBINACE)
+        return sloupce + (ZOBRAZENI_PARETO, ZOBRAZENI_KOMBINACE)
+    return sloupce + (ZOBRAZENI_KOLAC, ZOBRAZENI_PARETO, ZOBRAZENI_KOMBINACE)
 
 
 def sestavit_analyzu_urazovosti(
@@ -245,7 +270,7 @@ def sestavit_analyzu_urazovosti(
     else:
         druhe_cleneni = None
     if zobrazeni not in povolena_zobrazeni(cleneni, druhe_cleneni):
-        zobrazeni = ZOBRAZENI_SLOUPCE
+        zobrazeni = vychozi_zobrazeni(cleneni)
 
     vyhodnoceni = spocitat_spolecne_vyhodnoceni(
         obdobi,
@@ -284,9 +309,13 @@ def sestavit_analyzu_urazovosti(
             vicenasobne=cleneni in _VICENASOBNA,
         )
         kombinace = ()
-        serazene = tuple(sorted(skupiny, key=lambda polozka: (-polozka[1], polozka[0])))
         if zobrazeni == ZOBRAZENI_PARETO:
-            skupiny = serazene
+            skupiny = tuple(
+                sorted(
+                    (polozka for polozka in skupiny if polozka[1] > 0),
+                    key=lambda polozka: (-polozka[1], polozka[0]),
+                )
+            )
             kumulativni = _kumulativni(skupiny, pocet_zarazeni if cleneni in _VICENASOBNA else len(pripady))
         else:
             kumulativni = ()
@@ -382,6 +411,7 @@ def _nacti_pripady(
                     vek_let=polozka.vek_let,
                     delka_zamestnani_mesice=polozka.delka_zamestnani_mesice,
                     cas_urazu=polozka.charakteristika.cas_urazu,
+                    doba_od_zacatku_smeny=polozka.charakteristika.doba_od_zacatku_smeny,
                 )
             )
     if rezim == REZIM_HISTORICKA:
@@ -410,6 +440,7 @@ def _nacti_pripady(
                     vek_let=polozka.vek_let,
                     delka_zamestnani_mesice=polozka.delka_zamestnani_mesice,
                     cas_urazu=polozka.charakteristika.cas_urazu,
+                    doba_od_zacatku_smeny=polozka.charakteristika.doba_od_zacatku_smeny,
                 )
             )
     if rezim in {REZIM_HISTORICKA, REZIM_SPOLECNA}:
@@ -441,6 +472,7 @@ def _nacti_pripady(
                     vek_let=ulozeny.vek_let,
                     delka_zamestnani_mesice=ulozeny.delka_zamestnani_mesice,
                     cas_urazu=None,
+                    doba_od_zacatku_smeny=ulozeny.doba_od_zacatku_smeny,
                     vekova_kategorie=_zaradit(ulozeny.vek_let, vekove, mesice=False),
                     kategorie_delky=_zaradit(
                         ulozeny.delka_zamestnani_mesice, delky, mesice=True
@@ -473,6 +505,7 @@ def _pripad_z_urazu(uraz, obdobi, rozhodny_den, **udaje) -> _Pripad:
         mesic_vzniku=mesic,
         rok_vzniku=rok,
         cas_urazu=udaje["cas_urazu"],
+        doba_od_zacatku_smeny=udaje.get("doba_od_zacatku_smeny"),
         patri=bool(klasifikace.zapocten and uraz_patri_do_obdobi(uraz, obdobi, rozhodny_den)),
         bez_dpn=klasifikace.bez_dpn,
         s_dpn=klasifikace.s_dpn,
@@ -533,10 +566,16 @@ def _hodnoty(
         )
     if cleneni == CLENENI_MESIC:
         return (_mesic(pripad, obdobi),)
+    if cleneni == CLENENI_MESIC_V_ROCE:
+        if pripad.mesic_vzniku is None:
+            return (NEZJISTENO,)
+        return (_MESICE[pripad.mesic_vzniku - 1],)
     if cleneni == CLENENI_DEN:
         if pripad.datum_vzniku is None:
             return (NEZJISTENO,)
         return (_DNY[pripad.datum_vzniku.weekday()],)
+    if cleneni == CLENENI_DOBA_SMENY:
+        return (_kategorie_doby_smeny(pripad.doba_od_zacatku_smeny),)
     if pripad.cas_urazu is None:
         return (NEZJISTENO,)
     hodina = _hodina(pripad.cas_urazu)
@@ -594,6 +633,44 @@ def _mesic(pripad: _Pripad, obdobi: SledovaneObdobi) -> str:
     return f"{pripad.mesic_vzniku:02d}/{pripad.rok_vzniku}"
 
 
+def _kategorie_doby_smeny(hodnota: str | None) -> str:
+    from moduly.kniha_urazu.sluzby.doba_od_zacatku_smeny import (
+        normalizovat_dobu_od_zacatku_smeny,
+    )
+
+    try:
+        normalizovana = normalizovat_dobu_od_zacatku_smeny(hodnota)
+    except ValueError:
+        return NEZJISTENO
+    if normalizovana is None:
+        return NEZJISTENO
+    hodiny = int(normalizovana.split(":")[0])
+    if hodiny >= 12:
+        return "12 hodin a více"
+    return f"{hodiny + 1}. hodina"
+
+
+def _pravidelne_kategorie(cleneni: str) -> tuple[str, ...]:
+    if cleneni == CLENENI_MESIC_V_ROCE:
+        return _MESICE
+    if cleneni == CLENENI_DEN:
+        return _DNY
+    if cleneni == CLENENI_HODINA:
+        return _HODINY
+    if cleneni == CLENENI_DOBA_SMENY:
+        return _DOBA_SMENY
+    return ()
+
+
+def _poradi_kategorie(cleneni: str, nazev: str) -> tuple[int, str]:
+    if nazev == NEZJISTENO:
+        return (10_000, nazev)
+    pravidelne = _pravidelne_kategorie(cleneni)
+    if nazev in pravidelne:
+        return (pravidelne.index(nazev), nazev)
+    return (9_000, nazev)
+
+
 def _hodina(text: str) -> int | None:
     cast = text.strip().split(":")[0]
     if not cast.isdigit():
@@ -634,9 +711,22 @@ def _jednoduche_radky(
             pocty[klic] = pocty.get(klic, 0) + 1
             popisky.setdefault(klic, popisek)
             zarazeni += 1
+    if cleneni in _CASOVA_CLENENI and pripady:
+        for nazev in _pravidelne_kategorie(cleneni):
+            pocty.setdefault(nazev, 0)
+            popisky.setdefault(nazev, nazev)
+        serazene = sorted(
+            pocty.items(),
+            key=lambda polozka: _poradi_kategorie(cleneni, popisky[polozka[0]]),
+        )
+    else:
+        serazene = sorted(
+            pocty.items(),
+            key=lambda polozka: (-polozka[1], popisky[polozka[0]]),
+        )
     radky = []
     skupiny = []
-    for klic, pocet in sorted(pocty.items(), key=lambda polozka: (-polozka[1], popisky[polozka[0]])):
+    for klic, pocet in serazene:
         popisek = popisky[klic]
         poznamka = ""
         if vicenasobne:
@@ -687,15 +777,21 @@ def _kombinovane_radky(pripady, cleneni, druhe, vekove, delky, obdobi, popisky_p
         soucty[popisky[klic][0]] = soucty.get(popisky[klic][0], 0) + pocet
     radky = []
     skupiny: dict[str, list[tuple[str, int]]] = {}
-    for klic, pocet in sorted(
-        pocty.items(),
-        key=lambda polozka: (
-            -soucty[popisky[polozka[0]][0]],
-            popisky[polozka[0]][0],
-            -polozka[1],
-            popisky[polozka[0]][1],
-        ),
-    ):
+    def _klic_kombinace(polozka):
+        a, b = popisky[polozka[0]]
+        prvni = (
+            _poradi_kategorie(cleneni, a)
+            if cleneni in _CASOVA_CLENENI
+            else (-soucty[a], a)
+        )
+        druha = (
+            _poradi_kategorie(druhe, b)
+            if druhe in _CASOVA_CLENENI
+            else (-polozka[1], b)
+        )
+        return (prvni, druha)
+
+    for klic, pocet in sorted(pocty.items(), key=_klic_kombinace):
         a, b = popisky[klic]
         radky.append(
             RadekAnalyzyUrazovosti(
@@ -710,7 +806,14 @@ def _kombinovane_radky(pripady, cleneni, druhe, vekove, delky, obdobi, popisky_p
         skupiny.setdefault(a, []).append((b, pocet))
     kombinace = tuple(
         (nazev, tuple(rady))
-        for nazev, rady in sorted(skupiny.items(), key=lambda polozka: (-soucty[polozka[0]], polozka[0]))
+        for nazev, rady in sorted(
+            skupiny.items(),
+            key=lambda polozka: (
+                _poradi_kategorie(cleneni, polozka[0])
+                if cleneni in _CASOVA_CLENENI
+                else (-soucty[polozka[0]], polozka[0])
+            ),
+        )
     )
     return tuple(radky), kombinace, zarazeni
 

@@ -89,6 +89,7 @@ class StatistickaCharakteristika:
     hromadny_uraz: str | None
     misto_urazu: str | None = None
     cas_urazu: str | None = None
+    doba_od_zacatku_smeny: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -345,6 +346,7 @@ def _charakteristika(accident: Accident) -> StatistickaCharakteristika:
         hromadny_uraz=_text(accident.hromadny_uraz),
         misto_urazu=_text(accident.misto_urazu),
         cas_urazu=_text(accident.accident_time),
+        doba_od_zacatku_smeny=_text(getattr(accident, "doba_od_zacatku_smeny", None)),
     )
 
 

@@ -117,6 +117,7 @@ class HistorickyPracovniUraz(Base):
     celkovy_pocet_zranenych: Mapped[int | None] = mapped_column(Integer, nullable=True)
     vek_let: Mapped[int | None] = mapped_column(Integer, nullable=True)
     delka_zamestnani_mesice: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    doba_od_zacatku_smeny: Mapped[str | None] = mapped_column(String(10), nullable=True)
 
 
 class HistorickeDpnObdobi(Base):

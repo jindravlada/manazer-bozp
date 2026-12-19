@@ -27,6 +27,7 @@ from moduly.statistiky.jadro.export_model import (
     TYP_GRAFU_PARETO,
     TYP_GRAFU_RADY,
     TYP_GRAFU_SLOUPCE,
+    TYP_GRAFU_SLOUPCE_SVISLE,
     GrafExportu,
     PrehledExportu,
     SnimekExportuStatistik,
@@ -204,6 +205,9 @@ def _sestavit_widget(
         widget._obarvit_vodorovne_sloupce()
         widget._obarvit_nezjisteno_ve_sloupcich()
         QApplication.processEvents()
+    if graf.typ == TYP_GRAFU_SLOUPCE_SVISLE:
+        widget._obarvit_nezjisteno_ve_svislych_sloupcich()
+        QApplication.processEvents()
     return widget
 
 
@@ -256,6 +260,14 @@ def _naplnit_graf(widget: GrafPrehledu, graf: GrafExportu, prehled: PrehledExpor
         )
         return
     skupiny = _skupiny_sloupcu(graf, prehled)
+    if graf.typ == TYP_GRAFU_SLOUPCE_SVISLE:
+        widget.nastavit_svisle_sloupce(
+            skupiny,
+            uplne=_sloupce_uplne(graf),
+            nazev_rady=graf.rady[0].nazev if graf.rady else graf.nazev,
+            cele=cele,
+        )
+        return
     widget.nastavit_sloupce(
         skupiny,
         uplne=_sloupce_uplne(graf),
@@ -359,7 +371,7 @@ def _rozmer_grafu(graf: GrafExportu) -> tuple[int, int]:
         vyska = max(_VYSKA, 120 + 36 * max(pocet, 1))
         sirka = max(sirka, 720 + 9 * min(nejdelsi, 48))
         return sirka, vyska
-    if graf.typ in {TYP_GRAFU_PARETO, TYP_GRAFU_CARA, TYP_GRAFU_RADY}:
+    if graf.typ in {TYP_GRAFU_PARETO, TYP_GRAFU_CARA, TYP_GRAFU_RADY, TYP_GRAFU_SLOUPCE_SVISLE}:
         sirka = max(sirka, 280 + 80 * max(pocet, 1))
     return sirka, _VYSKA
 
@@ -446,7 +458,13 @@ def _upravit_osy_pro_export(
             if graf.typ == TYP_GRAFU_SLOUPCE and orientace == Qt.Orientation.Horizontal:
                 osa.setTitleText(jednotka)
             elif (
-                graf.typ not in {TYP_GRAFU_SLOUPCE, TYP_GRAFU_PARETO, TYP_GRAFU_KOLAC}
+                graf.typ
+                not in {
+                    TYP_GRAFU_SLOUPCE,
+                    TYP_GRAFU_SLOUPCE_SVISLE,
+                    TYP_GRAFU_PARETO,
+                    TYP_GRAFU_KOLAC,
+                }
                 and orientace == Qt.Orientation.Vertical
             ):
                 osa.setTitleText(jednotka)

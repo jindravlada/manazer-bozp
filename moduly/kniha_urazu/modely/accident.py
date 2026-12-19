@@ -115,6 +115,7 @@ class Accident(Base):
     podezreni_trestny_cin: Mapped[str] = mapped_column(String(20), default="")
     accident_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     accident_time: Mapped[str] = mapped_column(String(10), default="")
+    doba_od_zacatku_smeny: Mapped[str] = mapped_column(String(10), default="")
     druh_zraneni: Mapped[str] = mapped_column(Text, default="")
     zranena_cast_tela: Mapped[str] = mapped_column(Text, default="")
     hromadny_uraz: Mapped[str] = mapped_column(String(20), default="")

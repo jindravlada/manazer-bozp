@@ -108,6 +108,7 @@ _URAZ_KLICE = frozenset(
         "celkovy_pocet_zranenych",
         "vek_let",
         "delka_zamestnani_mesice",
+        "doba_od_zacatku_smeny",
     }
 )
 _SOUHRN_KLICE = frozenset(
@@ -462,7 +463,11 @@ def _overit_schema(hodnota, schema, koren, umisteni, chyby) -> None:
                 PolozkaValidaceImportu(
                     UROVEN_CHYBA,
                     umisteni,
-                    "Datum musí být ve tvaru RRRR-MM-DD.",
+                    (
+                        "Odpracovaná doba od začátku směny musí být ve tvaru HH:MM."
+                        if schema["pattern"] == "^[0-9]+:[0-5][0-9]$"
+                        else "Datum musí být ve tvaru RRRR-MM-DD."
+                    ),
                 )
             )
     if type(hodnota) is int and type(hodnota) is not bool:
@@ -508,6 +513,15 @@ def _sedi_vzor(hodnota: str, vzor: str) -> bool:
         if len(hodnota) != 10 or hodnota[4] != "-" or hodnota[7] != "-":
             return False
         return hodnota[:4].isdigit() and hodnota[5:7].isdigit() and hodnota[8:].isdigit()
+    if vzor == "^[0-9]+:[0-5][0-9]$":
+        casti = hodnota.split(":")
+        return (
+            len(casti) == 2
+            and casti[0].isdigit()
+            and len(casti[1]) == 2
+            and casti[1].isdigit()
+            and int(casti[1]) <= 59
+        )
     return True
 
 
@@ -598,6 +612,7 @@ def _uraz_z_json(polozka: dict) -> dict:
         "celkovy_pocet_zranenych": polozka.get("celkovy_pocet_zranenych"),
         "vek_let": polozka.get("vek_let"),
         "delka_zamestnani_mesice": polozka.get("delka_zamestnani_mesice"),
+        "doba_od_zacatku_smeny": polozka.get("doba_od_zacatku_smeny"),
     }
 
 

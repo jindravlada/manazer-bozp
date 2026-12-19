@@ -260,6 +260,18 @@ class Release440BackupTestCase(unittest.TestCase):
         self.assertIsNotNone(row)
         return row
 
+    def _accident_shift_duration(self, path: Path | None = None):
+        connection = sqlite3.connect(str(path or self.database))
+        try:
+            row = connection.execute(
+                "SELECT doba_od_zacatku_smeny FROM accidents WHERE id = ?",
+                (self.accident_id,),
+            ).fetchone()
+        finally:
+            connection.close()
+        self.assertIsNotNone(row)
+        return row[0]
+
     def _worker_name(self) -> tuple:
         connection = sqlite3.connect(str(self.database))
         try:
@@ -318,6 +330,7 @@ class Release440BackupTestCase(unittest.TestCase):
         self.assertNotIn("statisticke_profily", _tables(archived))
         self.assertNotIn("person_thp_separation_migration_map", _tables(archived))
         self.assertNotIn("pohlavi", _columns(archived, "thp_workers"))
+        self.assertNotIn("doba_od_zacatku_smeny", _columns(archived, "accidents"))
         self.assertEqual(
             self._accident_name(archived),
             (ACCIDENT_NAME, "Pád ze žebříku"),
@@ -330,7 +343,12 @@ class Release440BackupTestCase(unittest.TestCase):
         self.assertIn("nemoci_souvisejici_s_praci", _tables(self.database))
         self.assertIn("pohlavi", _columns(self.database, "thp_workers"))
         self.assertIn("stav_hospitalizace", _columns(self.database, "accidents"))
+        self.assertIn("doba_od_zacatku_smeny", _columns(self.database, "accidents"))
         self.assertEqual(self._accident_name(), (ACCIDENT_NAME, "Pád ze žebříku"))
+        self.assertIn(
+            self._accident_shift_duration(),
+            (None, ""),
+        )
         self.assertEqual(self._worker_name(), ("Eva", WORKER_LAST_NAME))
         self.assertEqual(self._task_title(), TASK_TITLE)
         self.assertEqual(self._employer_name(), EMPLOYER_NAME)

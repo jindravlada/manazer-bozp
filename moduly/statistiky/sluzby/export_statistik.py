@@ -36,6 +36,7 @@ from moduly.statistiky.jadro.export_model import (
     TYP_GRAFU_PARETO,
     TYP_GRAFU_RADY,
     TYP_GRAFU_SLOUPCE,
+    TYP_GRAFU_SLOUPCE_SVISLE,
     BodGrafuExportu,
     FiltryExportu,
     GrafExportu,
@@ -68,9 +69,12 @@ from moduly.statistiky.sluzby.analyzy_urazovosti import (
     ZOBRAZENI as ZOBRAZENI_ANALYZ,
     ZOBRAZENI_KOMBINACE,
     ZOBRAZENI_PARETO,
+    ZOBRAZENI_KOLAC,
     ZOBRAZENI_SLOUPCE,
+    ZOBRAZENI_SLOUPCE_SVISLE,
     povolena_zobrazeni as povolena_zobrazeni_analyz,
     sestavit_analyzu_urazovosti,
+    vychozi_zobrazeni as vychozi_zobrazeni_analyz,
 )
 from moduly.statistiky.sluzby.casove_analyzy import (
     CLENENI as CLENENI_CASOVE,
@@ -291,8 +295,11 @@ def _rozsah_voleb(vyber: VyberPrehleduExportu) -> tuple[MistniVolbyExportu, ...]
 
 def _doplnit_volby(klic: str, volby: MistniVolbyExportu) -> MistniVolbyExportu:
     vychozi = vychozi_volby(klic)
+    zobrazeni = volby.zobrazeni or vychozi.zobrazeni
+    if klic == PREHLED_ANALYZY and not volby.zobrazeni:
+        zobrazeni = vychozi_zobrazeni_analyz(volby.cleneni or vychozi.cleneni or CLENENI_ORGANIZACE)
     return MistniVolbyExportu(
-        zobrazeni=volby.zobrazeni or vychozi.zobrazeni,
+        zobrazeni=zobrazeni,
         ukazatel=volby.ukazatel or vychozi.ukazatel,
         cleneni=volby.cleneni or vychozi.cleneni,
         druhe_cleneni=volby.druhe_cleneni or vychozi.druhe_cleneni,
@@ -673,7 +680,8 @@ def _analyzy(
         profil=profil,
         cleneni=volby.cleneni or CLENENI_ORGANIZACE,
         ukazatel=volby.ukazatel or UKAZATEL_ANALYZ_CELKEM,
-        zobrazeni=volby.zobrazeni or ZOBRAZENI_SLOUPCE,
+        zobrazeni=volby.zobrazeni
+        or vychozi_zobrazeni_analyz(volby.cleneni or CLENENI_ORGANIZACE),
         druhe_cleneni=volby.druhe_cleneni,
     )
     kombinace = analyza.zobrazeni == ZOBRAZENI_KOMBINACE
@@ -749,10 +757,16 @@ def _analyzy(
             kumulativni=analyza.kumulativni,
         )
     else:
+        if analyza.zobrazeni == ZOBRAZENI_SLOUPCE_SVISLE:
+            typ_grafu = TYP_GRAFU_SLOUPCE_SVISLE
+        elif analyza.zobrazeni == ZOBRAZENI_KOLAC:
+            typ_grafu = TYP_GRAFU_KOLAC
+        else:
+            typ_grafu = TYP_GRAFU_SLOUPCE
         graf = GrafExportu(
             "analyza",
             analyza.nazev_grafu,
-            TYP_GRAFU_KOLAC if analyza.zobrazeni != ZOBRAZENI_SLOUPCE else TYP_GRAFU_SLOUPCE,
+            typ_grafu,
             JEDNOTKA_POCET,
             (
                 RadaGrafuExportu(

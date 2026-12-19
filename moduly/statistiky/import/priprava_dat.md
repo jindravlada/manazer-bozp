@@ -28,6 +28,9 @@ uveďte jen tehdy, když je historický zdroj opravdu obsahuje.
   Nulu uveďte jen tehdy, když zdroj říká, že hodnota je nula.
 - Prázdný text nebo vynechané pole znamená chybějící údaj.
 - Stav, který zdroj neuvádí, ponechte `Nezjištěno` nebo pole vynechte.
+- Odpracovanou dobu od začátku směny uveďte jako `doba_od_zacatku_smeny`
+  ve tvaru `HH:MM`. Vynechané pole nebo `null` znamená nezjištěno.
+  Hodnota `00:00` je známá nula. Starší soubory bez tohoto pole zůstanou platné.
 
 ## Klasifikace zdrojů a příčin
 

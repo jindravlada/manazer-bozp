@@ -93,6 +93,7 @@ _RELEASE_440_ACCIDENT_COLUMNS = (
     "zsu_datum",
     "umrti_dusledek_stav",
     "umrti_dusledek_datum",
+    "doba_od_zacatku_smeny",
 )
 _RELEASE_440_WORKER_COLUMNS = (
     "employment_start_date",
@@ -534,6 +535,15 @@ def needs_release_440_schema(db_path: Path) -> bool:
         }
         if any(name not in accident_columns for name in _RELEASE_440_ACCIDENT_COLUMNS):
             return True
+        if "historicke_pracovni_urazy" in tables:
+            historical_columns = {
+                str(row[1])
+                for row in connection.execute(
+                    "PRAGMA table_info(historicke_pracovni_urazy)"
+                ).fetchall()
+            }
+            if "doba_od_zacatku_smeny" not in historical_columns:
+                return True
         worker_columns = {
             str(row[1])
             for row in connection.execute("PRAGMA table_info(thp_workers)").fetchall()

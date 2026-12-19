@@ -46,6 +46,7 @@ JEDNOTKA_PODIL = "podíl"
 
 TYP_GRAFU_CARA = "cara"
 TYP_GRAFU_SLOUPCE = "sloupce"
+TYP_GRAFU_SLOUPCE_SVISLE = "sloupce_svisle"
 TYP_GRAFU_KOLAC = "kolac"
 TYP_GRAFU_PARETO = "pareto"
 TYP_GRAFU_KOMBINACE = "kombinace"

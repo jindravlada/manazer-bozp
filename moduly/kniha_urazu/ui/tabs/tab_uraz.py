@@ -85,6 +85,12 @@ class TabUraz(QWidget):
         self.accident_time = QLineEdit()
         self.accident_time.setPlaceholderText("HH:MM")
 
+        self.doba_od_zacatku_smeny = QLineEdit()
+        self.doba_od_zacatku_smeny.setPlaceholderText("HH:MM")
+        self.doba_od_zacatku_smeny.setToolTip(
+            "Nepovinný údaj. Prázdné pole znamená nezjištěno, 00:00 je začátek směny."
+        )
+
         self.dpn_od = NullableDateEdit()
         self.dpn_do = NullableDateEdit()
         self.dpn_od.dateChanged.connect(self._refresh_dpn_duration)
@@ -180,6 +186,10 @@ class TabUraz(QWidget):
         form.addRow(self.datum_umrti_radek)
         form.addRow("Podezření na trestný čin:", tc_layout)
         form.addRow(self.accident_datetime_row)
+        form.addRow(
+            "Odpracovaná doba od začátku směny:",
+            self.doba_od_zacatku_smeny,
+        )
         form.addRow(self.accident_date_delay_warning)
         self.pridat_dalsi_dpn_button = QPushButton("Přidat další DPN")
         self.pridat_dalsi_dpn_button.setEnabled(False)
@@ -396,6 +406,18 @@ class TabUraz(QWidget):
             if error:
                 errors.append(label)
 
+        from moduly.kniha_urazu.sluzby.doba_od_zacatku_smeny import (
+            CHYBA_FORMAT,
+            normalizovat_dobu_od_zacatku_smeny,
+        )
+
+        try:
+            normalizovat_dobu_od_zacatku_smeny(self.doba_od_zacatku_smeny.text())
+            self._mark_error(self.doba_od_zacatku_smeny, False)
+        except ValueError:
+            self._mark_error(self.doba_od_zacatku_smeny, True)
+            errors.append(CHYBA_FORMAT)
+
         return errors
 
     def focus_first_error(self):
@@ -406,6 +428,14 @@ class TabUraz(QWidget):
                 else:
                     widget.setFocus()
                 return
+        from moduly.kniha_urazu.sluzby.doba_od_zacatku_smeny import (
+            normalizovat_dobu_od_zacatku_smeny,
+        )
+
+        try:
+            normalizovat_dobu_od_zacatku_smeny(self.doba_od_zacatku_smeny.text())
+        except ValueError:
+            self.doba_od_zacatku_smeny.setFocus()
 
     def _format_time_value(self, value) -> str:
         text = str(value or "").strip()
@@ -419,12 +449,20 @@ class TabUraz(QWidget):
 
         return text
 
+    def _ulozitelna_doba_smeny(self) -> str:
+        from moduly.kniha_urazu.sluzby.doba_od_zacatku_smeny import (
+            doba_od_zacatku_smeny_nebo_prazdna,
+        )
+
+        return doba_od_zacatku_smeny_nebo_prazdna(self.doba_od_zacatku_smeny.text())
+
     def get_data(self) -> dict:
         return {
             "druh_urazu": self.druh_urazu.value(),
             "podezreni_trestny_cin": self._radio_value(self.podezreni_trestny_cin_ano, self.podezreni_trestny_cin_ne),
             "accident_date": self.get_accident_date(),
             "accident_time": self._format_time_value(self.accident_time.text()),
+            "doba_od_zacatku_smeny": self._ulozitelna_doba_smeny(),
             "dpn_od": self.dpn_od.get_date(),
             "dpn_do": self.dpn_do.get_date(),
             "druh_zraneni": self.druh_zraneni.value(),
@@ -464,6 +502,9 @@ class TabUraz(QWidget):
             self.accident_date.set_date_iso(accident.accident_date.isoformat())
 
         self.accident_time.setText(self._format_time_value(accident.accident_time))
+        self.doba_od_zacatku_smeny.setText(
+            getattr(accident, "doba_od_zacatku_smeny", "") or ""
+        )
         self.dpn_od.set_date_value(accident.dpn_od)
         self.dpn_do.set_date_value(accident.dpn_do)
         self.druh_zraneni.set_value(accident.druh_zraneni or "")

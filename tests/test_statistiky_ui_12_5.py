@@ -149,10 +149,11 @@ class StatistikyUi125Test(unittest.TestCase):
     def _radek(self, analyza, kategorie, sloupec=0):
         return next(radek for radek in analyza.radky if radek[sloupec] == kategorie)
 
-    def test_cleneni_neobsahuje_dobu_od_zacatku_smeny(self) -> None:
+    def test_cleneni_obsahuje_casova_doplneni(self) -> None:
         nazvy = [nazev for _klic, nazev in CLENENI]
-        self.assertNotIn("Doba od začátku směny", nazvy)
-        self.assertEqual(len(CLENENI), 14)
+        self.assertIn("Měsíc v roce", nazvy)
+        self.assertIn("Doba od začátku směny", nazvy)
+        self.assertEqual(len(CLENENI), 16)
         self.assertNotIn(ZOBRAZENI_KOLAC, povolena_zobrazeni(CLENENI_ZDROJ))
         self.assertIn(ZOBRAZENI_KOLAC, povolena_zobrazeni(CLENENI_POHLAVI))
 

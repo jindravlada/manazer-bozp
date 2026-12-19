@@ -139,6 +139,7 @@ class UlozenyHistorickyUraz:
     celkovy_pocet_zranenych: int | None
     vek_let: int | None
     delka_zamestnani_mesice: int | None
+    doba_od_zacatku_smeny: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -431,6 +432,7 @@ def ulozit_historicky_uraz(
     celkovy_pocet_zranenych: int | None = None,
     vek_let: int | None = None,
     delka_zamestnani_mesice: int | None = None,
+    doba_od_zacatku_smeny: str | None = None,
 ) -> int:
     """Uloží jeden anonymizovaný historický úraz. Chybějící datum nedoplní."""
     priprava = _pripravit_uraz(
@@ -472,6 +474,7 @@ def ulozit_historicky_uraz(
         celkovy_pocet_zranenych=celkovy_pocet_zranenych,
         vek_let=vek_let,
         delka_zamestnani_mesice=delka_zamestnani_mesice,
+        doba_od_zacatku_smeny=doba_od_zacatku_smeny,
     )
     if uraz_id is not None:
         _kladne_id(uraz_id, CHYBA_URAZ)
@@ -818,6 +821,7 @@ def _pripravit_uraz(**udaje) -> dict:
         "celkovy_pocet_zranenych": _volitelny_pocet(udaje["celkovy_pocet_zranenych"]),
         "vek_let": _volitelny_pocet(udaje["vek_let"]),
         "delka_zamestnani_mesice": _volitelny_pocet(udaje["delka_zamestnani_mesice"]),
+        "doba_od_zacatku_smeny": _volitelna_doba_smeny(udaje.get("doba_od_zacatku_smeny")),
     }
 
 
@@ -877,6 +881,7 @@ def _nacteny_uraz(session, row: HistorickyPracovniUraz) -> UlozenyHistorickyUraz
         celkovy_pocet_zranenych=row.celkovy_pocet_zranenych,
         vek_let=row.vek_let,
         delka_zamestnani_mesice=row.delka_zamestnani_mesice,
+        doba_od_zacatku_smeny=row.doba_od_zacatku_smeny,
     )
 
 
@@ -1144,6 +1149,17 @@ def _volitelny_text(value: object) -> str | None:
         raise HistorickaEvidenceChyba(CHYBA_TEXT)
     text = value.strip()
     return text or None
+
+
+def _volitelna_doba_smeny(value: object) -> str | None:
+    from moduly.kniha_urazu.sluzby.doba_od_zacatku_smeny import (
+        normalizovat_dobu_od_zacatku_smeny,
+    )
+
+    try:
+        return normalizovat_dobu_od_zacatku_smeny(value)
+    except ValueError as exc:
+        raise HistorickaEvidenceChyba(str(exc)) from exc
 
 
 def _povinny_text(value: object, chyba: str) -> str:
