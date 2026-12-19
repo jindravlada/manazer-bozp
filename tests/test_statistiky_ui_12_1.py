@@ -52,11 +52,21 @@ class StatistikyUiTest(unittest.TestCase):
 
         initialize_database()
         import moduly.kniha_urazu.sluzby.accident_service as accident_module
+        import moduly.statistiky.sluzby.historicka_evidence as historicka
         import moduly.statistiky.sluzby.statisticke_zazemi as zazemi
+        import moduly.statistiky.ui.nastaveni_statistik as nastaveni_module
+        import moduly.statistiky.ui.pripravena_zalozka as pripravena_module
+        import moduly.statistiky.ui.souhrnny_prehled as souhrn_module
+        import moduly.statistiky.ui.statisticke_vstupy as vstupy_module
         import moduly.statistiky.ui.statistiky_page as page_module
 
         importlib.reload(accident_module)
+        importlib.reload(historicka)
         importlib.reload(zazemi)
+        importlib.reload(pripravena_module)
+        importlib.reload(souhrn_module)
+        importlib.reload(vstupy_module)
+        importlib.reload(nastaveni_module)
         importlib.reload(page_module)
         self.accident_service = accident_module.accident_service
         self.page_module = page_module
@@ -144,8 +154,10 @@ class StatistikyUiTest(unittest.TestCase):
         for karta in page._dalsi[:5]:
             self.assertEqual(karta.hodnota.text(), "Nedostupné")
             self.assertNotEqual(karta.hodnota.text(), "0")
-        self.assertEqual(page._dalsi[7].hodnota.text(), "Nedostupné")
-        self.assertEqual(page._dalsi[8].hodnota.text(), "Nedostupné")
+        self.assertEqual(page._dalsi[7].hodnota.text(), "187")
+        self.assertEqual(page._dalsi[8].hodnota.text(), "187")
+        self.assertNotEqual(page._dalsi[7].hodnota.text(), "0")
+        self.assertNotEqual(page._dalsi[8].hodnota.text(), "0")
         self.assertEqual(page.graf_urazu._nadpis, "Vývoj pracovní úrazovosti v čase")
         self.assertEqual(page.graf_cetnosti._nadpis, "Kumulativní četnost a stanovený cíl")
         self.assertEqual(page.graf_dnu._nadpis, "Vývoj počtu dnů DPN")

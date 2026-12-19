@@ -14,8 +14,10 @@ from moduly.statistiky.jadro.dny_dpn import (
     DUVOD_HISTORICKA_DELKA_BEZ_ROZLOZENI,
     DUVOD_NELZE_POSLEDNI_URAZ,
     DUVOD_NELZE_POSLEDNI_URAZ_S_DPN,
-    DUVOD_NEPOTVRZENA_UPLNOST_EVIDENCE,
-    DUVOD_NEPOTVRZENA_UPLNOST_EVIDENCE_S_DPN,
+    DUVOD_NEUPLNE_HISTORICKE_UDAJE,
+    DUVOD_NEUPLNE_HISTORICKE_UDAJE_S_DPN,
+    DUVOD_ZADNY_URAZ,
+    DUVOD_ZADNY_URAZ_S_DPN,
     DUVOD_NEPLATNY_INTERVAL,
     DUVOD_NEZNAMY_STAV_HISTORICKE_DPN,
     DUVOD_PRUBEZNA_DPN,
@@ -452,9 +454,12 @@ class DnyOdPoslednihoUrazuTest(unittest.TestCase):
             [_uraz(datum_vzniku=None), _uraz(datum_vzniku=date(2024, 1, 1))],
             date(2024, 1, 20),
         )
-        self.assertIsNone(vysledek.od_posledniho_urazu.hodnota)
-        self.assertEqual(vysledek.od_posledniho_urazu.stav, STAV_NEDOSTUPNY)
-        self.assertEqual(vysledek.od_posledniho_urazu.duvod, DUVOD_NELZE_POSLEDNI_URAZ)
+        self.assertEqual(vysledek.od_posledniho_urazu.hodnota, 19)
+        self.assertEqual(vysledek.od_posledniho_urazu.stav, STAV_NEUPLNY)
+        self.assertEqual(
+            vysledek.od_posledniho_urazu.duvod,
+            DUVOD_NEUPLNE_HISTORICKE_UDAJE,
+        )
         self.assertEqual(vysledek.od_posledniho_urazu_s_dpn.stav, STAV_NEDOSTUPNY)
         self.assertEqual(
             vysledek.od_posledniho_urazu_s_dpn.duvod,
@@ -464,12 +469,16 @@ class DnyOdPoslednihoUrazuTest(unittest.TestCase):
     def test_prazdna_a_jen_budouci_historie_je_nedostupna(self) -> None:
         prazdne = _odstup([], date(2024, 1, 20))
         self.assertEqual(prazdne.od_posledniho_urazu.stav, STAV_NEDOSTUPNY)
+        self.assertEqual(prazdne.od_posledniho_urazu.duvod, DUVOD_ZADNY_URAZ)
+        self.assertIsNone(prazdne.od_posledniho_urazu.hodnota)
+        self.assertNotEqual(prazdne.od_posledniho_urazu.hodnota, 0)
         jen_budouci = _odstup(
             [_uraz(datum_vzniku=date(2024, 2, 1))],
             date(2024, 1, 20),
         )
         self.assertIsNone(jen_budouci.od_posledniho_urazu.hodnota)
         self.assertEqual(jen_budouci.od_posledniho_urazu.stav, STAV_NEDOSTUPNY)
+        self.assertEqual(jen_budouci.od_posledniho_urazu.duvod, DUVOD_ZADNY_URAZ)
 
     def test_nejednoznacna_klasifikace_po_jasnem_urazu_s_dpn(self) -> None:
         jasny = _uraz(
@@ -484,11 +493,11 @@ class DnyOdPoslednihoUrazuTest(unittest.TestCase):
         vysledek = _odstup([jasny, nejasny], date(2024, 1, 20))
         self.assertEqual(vysledek.od_posledniho_urazu.hodnota, 2)
         self.assertEqual(vysledek.od_posledniho_urazu.stav, STAV_UPLNY)
-        self.assertIsNone(vysledek.od_posledniho_urazu_s_dpn.hodnota)
-        self.assertEqual(vysledek.od_posledniho_urazu_s_dpn.stav, STAV_NEDOSTUPNY)
+        self.assertEqual(vysledek.od_posledniho_urazu_s_dpn.hodnota, 19)
+        self.assertEqual(vysledek.od_posledniho_urazu_s_dpn.stav, STAV_NEUPLNY)
         self.assertEqual(
             vysledek.od_posledniho_urazu_s_dpn.duvod,
-            DUVOD_NELZE_POSLEDNI_URAZ_S_DPN,
+            DUVOD_NEUPLNE_HISTORICKE_UDAJE_S_DPN,
         )
 
     def test_starsi_nejednoznacnost_nemaze_pozdejsi_jasnou_dpn(self) -> None:
@@ -515,30 +524,25 @@ class DnyOdPoslednihoUrazuTest(unittest.TestCase):
         self.assertEqual(vysledek.od_posledniho_urazu_s_dpn.stav, STAV_NEDOSTUPNY)
         self.assertEqual(
             vysledek.od_posledniho_urazu_s_dpn.duvod,
-            DUVOD_NELZE_POSLEDNI_URAZ_S_DPN,
+            DUVOD_ZADNY_URAZ_S_DPN,
         )
         self.assertIsNone(vysledek.od_posledniho_urazu_s_dpn.hodnota)
+        self.assertNotEqual(vysledek.od_posledniho_urazu_s_dpn.hodnota, 0)
 
-    def test_nepotvrzena_uplnost_je_nedostupna(self) -> None:
+    def test_bez_potvrzeni_uplnosti_je_odstup_dostupny(self) -> None:
         uraz = _uraz(
             datum_vzniku=date(2024, 1, 1),
             dpn_od=date(2024, 1, 1),
             dpn_do=date(2024, 1, 3),
         )
         vysledek = _odstup([uraz], date(2024, 1, 20), od=None, od_dpn=None)
-        self.assertIsNone(vysledek.od_posledniho_urazu.hodnota)
-        self.assertEqual(vysledek.od_posledniho_urazu.stav, STAV_NEDOSTUPNY)
-        self.assertEqual(
-            vysledek.od_posledniho_urazu.duvod,
-            DUVOD_NEPOTVRZENA_UPLNOST_EVIDENCE,
-        )
-        self.assertEqual(
-            vysledek.od_posledniho_urazu_s_dpn.duvod,
-            DUVOD_NEPOTVRZENA_UPLNOST_EVIDENCE_S_DPN,
-        )
+        self.assertEqual(vysledek.od_posledniho_urazu.hodnota, 19)
+        self.assertEqual(vysledek.od_posledniho_urazu.stav, STAV_UPLNY)
+        self.assertEqual(vysledek.od_posledniho_urazu_s_dpn.hodnota, 19)
+        self.assertEqual(vysledek.od_posledniho_urazu_s_dpn.stav, STAV_UPLNY)
         self.assertIsNone(vysledek.evidence_posledniho_urazu_od)
 
-    def test_rozdilna_dostupnost_obou_odstupu(self) -> None:
+    def test_oba_odstupy_nezavisi_na_potvrzeni_uplnosti(self) -> None:
         uraz = _uraz(
             datum_vzniku=date(2024, 1, 1),
             dpn_od=date(2024, 1, 1),
@@ -547,14 +551,11 @@ class DnyOdPoslednihoUrazuTest(unittest.TestCase):
         jen_urazy = _odstup([uraz], date(2024, 1, 20), od=date(2024, 1, 1), od_dpn=None)
         self.assertEqual(jen_urazy.od_posledniho_urazu.hodnota, 19)
         self.assertEqual(jen_urazy.od_posledniho_urazu.stav, STAV_UPLNY)
-        self.assertEqual(jen_urazy.od_posledniho_urazu_s_dpn.stav, STAV_NEDOSTUPNY)
-        self.assertEqual(
-            jen_urazy.od_posledniho_urazu_s_dpn.duvod,
-            DUVOD_NEPOTVRZENA_UPLNOST_EVIDENCE_S_DPN,
-        )
+        self.assertEqual(jen_urazy.od_posledniho_urazu_s_dpn.hodnota, 19)
+        self.assertEqual(jen_urazy.od_posledniho_urazu_s_dpn.stav, STAV_UPLNY)
 
         jen_dpn = _odstup([uraz], date(2024, 1, 20), od=None, od_dpn=date(2024, 1, 1))
-        self.assertEqual(jen_dpn.od_posledniho_urazu.stav, STAV_NEDOSTUPNY)
+        self.assertEqual(jen_dpn.od_posledniho_urazu.hodnota, 19)
         self.assertEqual(jen_dpn.od_posledniho_urazu_s_dpn.hodnota, 19)
         self.assertEqual(jen_dpn.od_posledniho_urazu_s_dpn.stav, STAV_UPLNY)
         self.assertEqual(jen_dpn.evidence_posledniho_urazu_s_dpn_od, date(2024, 1, 1))
@@ -597,9 +598,10 @@ class DnyOdPoslednihoUrazuTest(unittest.TestCase):
             od=date(2024, 1, 1),
             od_dpn=date(2024, 1, 1),
         )
-        self.assertEqual(vysledek.od_posledniho_urazu.stav, STAV_NEDOSTUPNY)
-        self.assertEqual(vysledek.od_posledniho_urazu.duvod, DUVOD_NELZE_POSLEDNI_URAZ)
-        self.assertEqual(vysledek.od_posledniho_urazu_s_dpn.stav, STAV_NEDOSTUPNY)
+        self.assertEqual(vysledek.od_posledniho_urazu.hodnota, 1613)
+        self.assertEqual(vysledek.od_posledniho_urazu.stav, STAV_UPLNY)
+        self.assertEqual(vysledek.od_posledniho_urazu_s_dpn.hodnota, 1613)
+        self.assertEqual(vysledek.od_posledniho_urazu_s_dpn.stav, STAV_UPLNY)
 
 
 class RozsahDpnTest(unittest.TestCase):

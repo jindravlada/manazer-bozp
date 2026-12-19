@@ -2,6 +2,7 @@
 
 Výsledky skládá z existujícího výpočetního jádra a skutečných dat Manažera.
 Chybějící hodnotu nenahrazuje nulou a nevytváří demonstrační údaje.
+Průběžné období vyhodnotí z dostupných vstupů, aniž by jádro měnilo přesnost.
 """
 
 from __future__ import annotations
@@ -9,7 +10,7 @@ from __future__ import annotations
 from calendar import monthrange
 from dataclasses import dataclass
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from moduly.statistiky.jadro.dny_dpn import (
     STAV_NEDOSTUPNY,
@@ -17,13 +18,26 @@ from moduly.statistiky.jadro.dny_dpn import (
     STAV_PRUBEZNY,
     STAV_UPLNY,
     DnyOdPoslednihoUrazu,
-    spocitat_dny_od_posledniho_urazu,
 )
-from moduly.statistiky.jadro.modely import ZDROJ_HISTORICKY, SledovaneObdobi
+from moduly.statistiky.jadro.modely import (
+    ZDROJ_HISTORICKY,
+    MesicniStatistickyVstup,
+    RocniStatistickyVstup,
+    SledovaneObdobi,
+)
 from moduly.statistiky.jadro.profil import STANDARDNI_STATISTIKA, StatistickyProfil
-from moduly.statistiky.jadro.relativni import DostupnyVysledek
+from moduly.statistiky.jadro.relativni import (
+    DUVOD_CHYBEJICI_HODINY,
+    DUVOD_CHYBEJICI_POCET_ZAMESTNANCU,
+    DUVOD_NULOVY_POCET_ZAMESTNANCU,
+    DostupnyVysledek,
+)
 from moduly.statistiky.jadro.vypocet import uraz_patri_do_obdobi
-from moduly.statistiky.sluzby.historicka_evidence import nacti_historicke_urazy
+from moduly.statistiky.sluzby.historicka_evidence import (
+    nacti_historicke_urazy,
+    nacti_historicke_vstupy,
+)
+from moduly.statistiky.sluzby.odstup_urazu import spocitat_odstup_pro_evidenci
 from moduly.statistiky.sluzby.spolecne_vyhodnoceni import (
     REZIM_HISTORICKA,
     REZIM_SPOLECNA,
@@ -34,10 +48,12 @@ from moduly.statistiky.sluzby.spolecne_vyhodnoceni import (
     _patri_do_ziveho_rezimu,
     _prekryva_knihu,
     _useky_knihy,
+    _vstupy_rezimu,
     spocitat_spolecne_vyhodnoceni,
 )
 from moduly.statistiky.sluzby.statisticke_zazemi import (
     nacti_hranici_zive_evidence,
+    nacti_mesicni_vstupy,
     nacti_profily,
     nacti_rocni_cile,
 )
@@ -55,6 +71,7 @@ STAV_PRUBEZNY_ZOBRAZENI = "prubezny"
 STAV_NEDOSTUPNY_ZOBRAZENI = "nedostupny"
 
 NEUVEDENE_PRACOVISTE = "Neuvedeno"
+_DVE_MISTA = Decimal("0.01")
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +101,17 @@ class SouhrnnyPrehled:
     vyvoj_dnu_dpn: tuple[BodGrafu, ...]
     organizace: tuple[tuple[str, int], ...]
     organizace_uplna: bool
+    duvody_vstupu: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class _MesicObdobi:
+    rok: int
+    mesic: int
+    dny: int
+    uplny: bool
+    zacatek: date
+    konec: date
 
 
 def vychozi_obdobi(dnes: date) -> SledovaneObdobi:
@@ -131,10 +159,14 @@ def sestavit_souhrnny_prehled(
         rezim=rezim,
         profil=profil,
     )
-    odstup = spocitat_dny_od_posledniho_urazu(
-        vyhodnoceni.jednotlive_urazy,
+    odstup = spocitat_odstup_pro_evidenci(
         rozhodny_den=rozhodny_den,
-        obdobi_pro_klasifikaci=obdobi,
+        rezim=rezim,
+    )
+    mesicni, rocni = _vstupy_rezimu(
+        rezim,
+        nacti_mesicni_vstupy(),
+        nacti_historicke_vstupy(),
     )
     absolutni = vyhodnoceni.podle_profilu.zakladni.absolutni
     stav_karet = (
@@ -151,16 +183,72 @@ def sestavit_souhrnny_prehled(
         _karta("Smrtelné", absolutni.smrtelne, stav_karet),
     )
     zakladni = vyhodnoceni.podle_profilu.zakladni
+    koeficient = vyhodnoceni.podle_profilu.otisk.koeficient_cetnosti
+    cetnost_vsech = _zobrazit_cetnost(
+        "Četnost všech úrazů",
+        zakladni.cetnost_vsech,
+        absolutni.celkem,
+        obdobi,
+        rozhodny_den,
+        mesicni,
+        rocni,
+        koeficient,
+        citatel_uplny=True,
+    )
+    cetnost_s_dpn = _zobrazit_cetnost(
+        "Četnost úrazů s DPN",
+        zakladni.cetnost_s_dpn,
+        absolutni.s_dpn,
+        obdobi,
+        rozhodny_den,
+        mesicni,
+        rocni,
+        koeficient,
+        citatel_uplny=absolutni.metodicky_nejednoznacne == 0,
+    )
+    cetnost_nad_3 = _zobrazit_cetnost(
+        "Četnost úrazů s DPN delší než 3 dny",
+        zakladni.cetnost_dpn_delsi_nez_3,
+        absolutni.dpn_delsi_nez_3_kalendarni_dny,
+        obdobi,
+        rozhodny_den,
+        mesicni,
+        rocni,
+        koeficient,
+        citatel_uplny=absolutni.metodicky_nejednoznacne == 0,
+    )
+    ltifr = _zobrazit_ltif(
+        "LTIFR",
+        vyhodnoceni,
+        obdobi,
+        rozhodny_den,
+        rezim,
+        profil,
+        mesicni,
+        rocni,
+        "ltifr",
+    )
+    ltisr = _zobrazit_ltif(
+        "LTISR",
+        vyhodnoceni,
+        obdobi,
+        rozhodny_den,
+        rezim,
+        profil,
+        mesicni,
+        rocni,
+        "ltisr",
+    )
     dalsi = (
-        _z_dostupneho("Četnost všech úrazů", zakladni.cetnost_vsech),
-        _z_dostupneho("Četnost úrazů s DPN", zakladni.cetnost_s_dpn),
-        _z_dostupneho("Četnost úrazů s DPN delší než 3 dny", zakladni.cetnost_dpn_delsi_nez_3),
-        _z_ltif("LTIFR", vyhodnoceni.podle_profilu.ltifr),
-        _z_ltif("LTISR", vyhodnoceni.podle_profilu.ltisr),
+        cetnost_vsech,
+        cetnost_s_dpn,
+        cetnost_nad_3,
+        ltifr,
+        ltisr,
         _z_dnu("Celkový počet dnů DPN", vyhodnoceni.podle_profilu.metodicke_dny),
-        _z_dostupneho("Průměrná délka ukončené DPN", zakladni.prumerna_delka_ukoncene_dpn),
-        _z_dnu("Doba od posledního pracovního úrazu", odstup.od_posledniho_urazu),
-        _z_dnu("Doba od posledního úrazu s DPN", odstup.od_posledniho_urazu_s_dpn),
+        _z_prumeru("Průměrná délka ukončené DPN", zakladni.prumerna_delka_ukoncene_dpn),
+        _z_odstupu("Doba od posledního pracovního úrazu", odstup.od_posledniho_urazu),
+        _z_odstupu("Doba od posledního úrazu s DPN", odstup.od_posledniho_urazu_s_dpn),
     )
     mesice = _mesice(obdobi)
     vyvoj_urazu = []
@@ -168,7 +256,7 @@ def sestavit_souhrnny_prehled(
     vyvoj_dnu = []
     for zacatek, konec, popisek in mesice:
         cast = SledovaneObdobi(zacatek, konec)
-        mesicni = spocitat_spolecne_vyhodnoceni(
+        mesicni_vyhodnoceni = spocitat_spolecne_vyhodnoceni(
             cast,
             rozhodny_den=rozhodny_den,
             rezim=rezim,
@@ -176,22 +264,35 @@ def sestavit_souhrnny_prehled(
         )
         if konec < date(konec.year, konec.month, monthrange(konec.year, konec.month)[1]):
             stav_mesice = STAV_PRUBEZNY_ZOBRAZENI
-        elif mesicni.informace.uplne:
+        elif mesicni_vyhodnoceni.informace.uplne:
             stav_mesice = STAV_UPLNY_ZOBRAZENI
         else:
             stav_mesice = STAV_NEUPLNY_ZOBRAZENI
         vyvoj_urazu.append(
-            BodGrafu(popisek, mesicni.podle_profilu.zakladni.absolutni.celkem, stav_mesice)
+            BodGrafu(
+                popisek,
+                mesicni_vyhodnoceni.podle_profilu.zakladni.absolutni.celkem,
+                stav_mesice,
+            )
         )
-        vyvoj_dnu.append(_bod_dnu(popisek, mesicni.podle_profilu.metodicke_dny))
+        vyvoj_dnu.append(_bod_dnu(popisek, mesicni_vyhodnoceni.podle_profilu.metodicke_dny))
+        kumul_obdobi = SledovaneObdobi(obdobi.zacatek, konec)
         kumul = spocitat_spolecne_vyhodnoceni(
-            SledovaneObdobi(obdobi.zacatek, konec),
+            kumul_obdobi,
             rozhodny_den=rozhodny_den,
             rezim=rezim,
             profil=profil,
         )
-        cetnost = kumul.podle_profilu.zakladni.cetnost_vsech
-        kumulativni.append(_bod_dostupneho(popisek, cetnost))
+        kumulativni.append(
+            _bod_cetnosti(
+                popisek,
+                kumul,
+                kumul_obdobi,
+                rozhodny_den,
+                mesicni,
+                rocni,
+            )
+        )
     cil = _cil_cetnosti(obdobi)
     organizace, organizace_uplna = _organizace(obdobi, rozhodny_den, rezim, vyhodnoceni)
     return SouhrnnyPrehled(
@@ -205,6 +306,7 @@ def sestavit_souhrnny_prehled(
         vyvoj_dnu_dpn=tuple(vyvoj_dnu),
         organizace=organizace,
         organizace_uplna=organizace_uplna,
+        duvody_vstupu=_duvody_vstupu(dalsi[:5]),
     )
 
 
@@ -218,7 +320,11 @@ def _z_dostupneho(nazev: str, vysledek: DostupnyVysledek) -> ZobrazenyUkazatel:
             nazev, "Nedostupné", STAV_NEDOSTUPNY_ZOBRAZENI, vysledek.duvod
         )
     stav = STAV_UPLNY_ZOBRAZENI if vysledek.uplny else STAV_NEUPLNY_ZOBRAZENI
-    return ZobrazenyUkazatel(nazev, _cislo(vysledek.hodnota), stav, vysledek.duvod)
+    return ZobrazenyUkazatel(nazev, _relativni(vysledek.hodnota), stav, vysledek.duvod)
+
+
+def _z_prumeru(nazev: str, vysledek: DostupnyVysledek) -> ZobrazenyUkazatel:
+    return _z_dostupneho(nazev, vysledek)
 
 
 def _z_ltif(nazev: str, ukazatel) -> ZobrazenyUkazatel:
@@ -232,7 +338,14 @@ def _z_ltif(nazev: str, ukazatel) -> ZobrazenyUkazatel:
         stav = STAV_UPLNY_ZOBRAZENI
     else:
         stav = STAV_NEUPLNY_ZOBRAZENI
-    return ZobrazenyUkazatel(nazev, _cislo(ukazatel.hodnota), stav, ukazatel.duvod)
+    return ZobrazenyUkazatel(nazev, _relativni(ukazatel.hodnota), stav, ukazatel.duvod)
+
+
+def _z_odstupu(nazev: str, vysledek) -> ZobrazenyUkazatel:
+    if vysledek.stav == STAV_NEDOSTUPNY or vysledek.hodnota is None:
+        text = vysledek.duvod or "Nedostupné"
+        return ZobrazenyUkazatel(nazev, text, STAV_NEDOSTUPNY_ZOBRAZENI, vysledek.duvod)
+    return _z_dnu(nazev, vysledek)
 
 
 def _z_dnu(nazev: str, vysledek) -> ZobrazenyUkazatel:
@@ -246,7 +359,7 @@ def _z_dnu(nazev: str, vysledek) -> ZobrazenyUkazatel:
         stav = STAV_UPLNY_ZOBRAZENI
     else:
         stav = STAV_NEUPLNY_ZOBRAZENI
-    return ZobrazenyUkazatel(nazev, str(vysledek.hodnota), stav, vysledek.duvod)
+    return ZobrazenyUkazatel(nazev, _cele(vysledek.hodnota), stav, vysledek.duvod)
 
 
 def _bod_dostupneho(popisek: str, vysledek: DostupnyVysledek) -> BodGrafu:
@@ -269,13 +382,15 @@ def _bod_dnu(popisek: str, vysledek) -> BodGrafu:
     return BodGrafu(popisek, vysledek.hodnota, stav)
 
 
-def _cislo(hodnota: Decimal | int) -> str:
+def _relativni(hodnota: Decimal | int) -> str:
+    cislo = Decimal(hodnota).quantize(_DVE_MISTA, rounding=ROUND_HALF_UP)
+    return format(cislo, "f").replace(".", ",")
+
+
+def _cele(hodnota: Decimal | int) -> str:
     if type(hodnota) is int:
         return str(hodnota)
-    text = format(hodnota.normalize(), "f")
-    if "." in text:
-        text = text.rstrip("0").rstrip(".")
-    return text.replace(".", ",")
+    return str(int(hodnota))
 
 
 def _mesice(obdobi: SledovaneObdobi) -> tuple[tuple[date, date, str], ...]:
@@ -293,6 +408,24 @@ def _mesice(obdobi: SledovaneObdobi) -> tuple[tuple[date, date, str], ...]:
             mesic = 1
         else:
             mesic += 1
+    return tuple(nalezene)
+
+
+def _mesice_obdobi(obdobi: SledovaneObdobi) -> tuple[_MesicObdobi, ...]:
+    nalezene: list[_MesicObdobi] = []
+    for zacatek, konec, _popisek in _mesice(obdobi):
+        posledni = date(konec.year, konec.month, monthrange(konec.year, konec.month)[1])
+        prvni = date(zacatek.year, zacatek.month, 1)
+        nalezene.append(
+            _MesicObdobi(
+                rok=zacatek.year,
+                mesic=zacatek.month,
+                dny=(konec - zacatek).days + 1,
+                uplny=zacatek == prvni and konec == posledni,
+                zacatek=zacatek,
+                konec=konec,
+            )
+        )
     return tuple(nalezene)
 
 
@@ -357,3 +490,370 @@ def _organizace(
 def _pricti_pracoviste(pocty: dict[str, int], pracoviste: str | None) -> None:
     nazev = pracoviste or NEUVEDENE_PRACOVISTE
     pocty[nazev] = pocty.get(nazev, 0) + 1
+
+
+def _obdobi_prubezne(obdobi: SledovaneObdobi, rozhodny_den: date) -> bool:
+    return obdobi.zacatek <= rozhodny_den <= obdobi.konec
+
+
+def _mesic_otevreny(mesic: _MesicObdobi, rozhodny_den: date) -> bool:
+    posledni = date(mesic.rok, mesic.mesic, monthrange(mesic.rok, mesic.mesic)[1])
+    return (not mesic.uplny) or posledni > rozhodny_den
+
+
+def _index_mesicu(
+    vstupy: tuple[MesicniStatistickyVstup, ...],
+) -> dict[tuple[int, int], MesicniStatistickyVstup]:
+    return {(vstup.rok, vstup.mesic): vstup for vstup in vstupy}
+
+
+def _index_roku(
+    vstupy: tuple[RocniStatistickyVstup, ...],
+) -> dict[int, RocniStatistickyVstup]:
+    return {vstup.rok: vstup for vstup in vstupy}
+
+
+def _rok_plne_pokryt(obdobi: SledovaneObdobi, rok: int) -> bool:
+    return obdobi.zacatek <= date(rok, 1, 1) and date(rok, 12, 31) <= obdobi.konec
+
+
+def _pocet_zamestnancu_mesice(
+    mesic: _MesicObdobi,
+    obdobi: SledovaneObdobi,
+    podle_mesice: dict[tuple[int, int], MesicniStatistickyVstup],
+    podle_roku: dict[int, RocniStatistickyVstup],
+) -> Decimal | None:
+    if _rok_plne_pokryt(obdobi, mesic.rok) and mesic.rok in podle_roku:
+        return podle_roku[mesic.rok].prumerny_pocet_zamestnancu
+    vstup = podle_mesice.get((mesic.rok, mesic.mesic))
+    if vstup is None:
+        return None
+    return vstup.prumerny_pocet_zamestnancu
+
+
+def _hodiny_mesice(
+    mesic: _MesicObdobi,
+    obdobi: SledovaneObdobi,
+    podle_mesice: dict[tuple[int, int], MesicniStatistickyVstup],
+    podle_roku: dict[int, RocniStatistickyVstup],
+) -> int | None:
+    if _rok_plne_pokryt(obdobi, mesic.rok) and mesic.rok in podle_roku:
+        return podle_roku[mesic.rok].odpracovane_hodiny
+    vstup = podle_mesice.get((mesic.rok, mesic.mesic))
+    if vstup is None:
+        return None
+    return vstup.odpracovane_hodiny
+
+
+def _popisek_mesice(rok: int, mesic: int) -> str:
+    return f"{mesic:02d}/{rok}"
+
+
+def _seznam_mesicu(mesice: tuple[tuple[int, int], ...] | list[tuple[int, int]]) -> str:
+    return ", ".join(_popisek_mesice(rok, mesic) for rok, mesic in mesice)
+
+
+def _datum_text(den: date) -> str:
+    return f"{den.day:02d}.{den.month:02d}.{den.year}"
+
+
+def _rozsah_mesicu(pouzite: list[_MesicObdobi]) -> str:
+    if not pouzite:
+        return ""
+    prvni = pouzite[0]
+    posledni = pouzite[-1]
+    if (prvni.rok, prvni.mesic) == (posledni.rok, posledni.mesic):
+        return _popisek_mesice(prvni.rok, prvni.mesic)
+    souvisle = True
+    ocekavany = (prvni.rok, prvni.mesic)
+    for mesic in pouzite:
+        if (mesic.rok, mesic.mesic) != ocekavany:
+            souvisle = False
+            break
+        if mesic.mesic == 12:
+            ocekavany = (mesic.rok + 1, 1)
+        else:
+            ocekavany = (mesic.rok, mesic.mesic + 1)
+    if souvisle:
+        return (
+            f"{_popisek_mesice(prvni.rok, prvni.mesic)}–"
+            f"{_popisek_mesice(posledni.rok, posledni.mesic)}"
+        )
+    return _seznam_mesicu([(mesic.rok, mesic.mesic) for mesic in pouzite])
+
+
+def _prumer_dostupnych_zamestnancu(
+    obdobi: SledovaneObdobi,
+    rozhodny_den: date,
+    mesicni: tuple[MesicniStatistickyVstup, ...],
+    rocni: tuple[RocniStatistickyVstup, ...],
+) -> tuple[Decimal | None, list[_MesicObdobi], list[tuple[int, int]], list[tuple[int, int]]]:
+    podle_mesice = _index_mesicu(mesicni)
+    podle_roku = _index_roku(rocni)
+    pouzite: list[_MesicObdobi] = []
+    chybi_aktualni: list[tuple[int, int]] = []
+    chybi_historicke: list[tuple[int, int]] = []
+    vaha = 0
+    soucet = Decimal(0)
+    for mesic in _mesice_obdobi(obdobi):
+        pocet = _pocet_zamestnancu_mesice(mesic, obdobi, podle_mesice, podle_roku)
+        klic = (mesic.rok, mesic.mesic)
+        if pocet is None:
+            if _mesic_otevreny(mesic, rozhodny_den):
+                chybi_aktualni.append(klic)
+            else:
+                chybi_historicke.append(klic)
+            continue
+        pouzite.append(mesic)
+        vaha += mesic.dny
+        soucet += pocet * mesic.dny
+    if vaha == 0:
+        return None, pouzite, chybi_aktualni, chybi_historicke
+    return soucet / Decimal(vaha), pouzite, chybi_aktualni, chybi_historicke
+
+
+def _zobrazit_cetnost(
+    nazev: str,
+    jadro: DostupnyVysledek,
+    pocet: int,
+    obdobi: SledovaneObdobi,
+    rozhodny_den: date,
+    mesicni: tuple[MesicniStatistickyVstup, ...],
+    rocni: tuple[RocniStatistickyVstup, ...],
+    koeficient: Decimal,
+    *,
+    citatel_uplny: bool,
+) -> ZobrazenyUkazatel:
+    prumer, pouzite, chybi_aktualni, chybi_historicke = _prumer_dostupnych_zamestnancu(
+        obdobi,
+        rozhodny_den,
+        mesicni,
+        rocni,
+    )
+    if chybi_historicke:
+        duvod = (
+            "Chybí počet zaměstnanců za "
+            + _seznam_mesicu(chybi_historicke)
+            + "."
+        )
+        if chybi_aktualni:
+            duvod += " Chybí také údaj otevřeného měsíce."
+        return ZobrazenyUkazatel(nazev, "Nedostupné", STAV_NEDOSTUPNY_ZOBRAZENI, duvod)
+    if jadro.dostupny and jadro.hodnota is not None and not chybi_aktualni:
+        stav = STAV_UPLNY_ZOBRAZENI if jadro.uplny else STAV_NEUPLNY_ZOBRAZENI
+        if _obdobi_prubezne(obdobi, rozhodny_den) and jadro.uplny:
+            stav = STAV_PRUBEZNY_ZOBRAZENI
+        duvod = jadro.duvod
+        if stav == STAV_PRUBEZNY_ZOBRAZENI and duvod is None:
+            duvod = "Sledované období je průběžné."
+        return ZobrazenyUkazatel(nazev, _relativni(jadro.hodnota), stav, duvod)
+    if not chybi_aktualni:
+        return _z_dostupneho(nazev, jadro)
+    if prumer is None:
+        return ZobrazenyUkazatel(
+            nazev,
+            "Nedostupné",
+            STAV_NEDOSTUPNY_ZOBRAZENI,
+            jadro.duvod or DUVOD_CHYBEJICI_POCET_ZAMESTNANCU,
+        )
+    if prumer == 0:
+        return ZobrazenyUkazatel(
+            nazev,
+            "Nedostupné",
+            STAV_NEDOSTUPNY_ZOBRAZENI,
+            DUVOD_NULOVY_POCET_ZAMESTNANCU,
+        )
+    hodnota = Decimal(pocet) * koeficient / prumer
+    stav = STAV_PRUBEZNY_ZOBRAZENI if citatel_uplny else STAV_NEUPLNY_ZOBRAZENI
+    duvod = (
+        "Průběžný odhad. Jmenovatel: průměrný počet zaměstnanců "
+        f"{_relativni(prumer)} z dostupných měsíců {_rozsah_mesicu(pouzite)}."
+    )
+    if not citatel_uplny and jadro.duvod:
+        duvod = f"{jadro.duvod} {duvod}"
+    return ZobrazenyUkazatel(nazev, _relativni(hodnota), stav, duvod)
+
+
+def _bod_cetnosti(
+    popisek: str,
+    vyhodnoceni: VysledekSpolecnehoVyhodnoceni,
+    obdobi: SledovaneObdobi,
+    rozhodny_den: date,
+    mesicni: tuple[MesicniStatistickyVstup, ...],
+    rocni: tuple[RocniStatistickyVstup, ...],
+) -> BodGrafu:
+    zakladni = vyhodnoceni.podle_profilu.zakladni
+    ukazatel = _zobrazit_cetnost(
+        "Četnost všech úrazů",
+        zakladni.cetnost_vsech,
+        zakladni.absolutni.celkem,
+        obdobi,
+        rozhodny_den,
+        mesicni,
+        rocni,
+        vyhodnoceni.podle_profilu.otisk.koeficient_cetnosti,
+        citatel_uplny=True,
+    )
+    if ukazatel.hodnota == "Nedostupné":
+        return BodGrafu(popisek, None, STAV_NEDOSTUPNY_ZOBRAZENI)
+    jadro = zakladni.cetnost_vsech
+    if jadro.dostupny and jadro.hodnota is not None:
+        hodnota = jadro.hodnota if type(jadro.hodnota) is Decimal else Decimal(jadro.hodnota)
+        return BodGrafu(popisek, hodnota, ukazatel.stav)
+    prumer, _pouzite, _aktualni, _historicke = _prumer_dostupnych_zamestnancu(
+        obdobi,
+        rozhodny_den,
+        mesicni,
+        rocni,
+    )
+    if prumer is None or prumer == 0:
+        return BodGrafu(popisek, None, STAV_NEDOSTUPNY_ZOBRAZENI)
+    hodnota = (
+        Decimal(zakladni.absolutni.celkem)
+        * vyhodnoceni.podle_profilu.otisk.koeficient_cetnosti
+        / prumer
+    )
+    return BodGrafu(popisek, hodnota, ukazatel.stav)
+
+
+def _mesic_uplny_k_rozhodnemu_dni(mesic: _MesicObdobi, rozhodny_den: date) -> bool:
+    posledni = date(mesic.rok, mesic.mesic, monthrange(mesic.rok, mesic.mesic)[1])
+    return mesic.uplny and posledni <= rozhodny_den
+
+
+def _posledni_uplne_pokryte_obdobi(
+    obdobi: SledovaneObdobi,
+    rozhodny_den: date,
+    mesicni: tuple[MesicniStatistickyVstup, ...],
+    rocni: tuple[RocniStatistickyVstup, ...],
+) -> tuple[SledovaneObdobi | None, list[tuple[int, int]], bool]:
+    podle_mesice = _index_mesicu(mesicni)
+    podle_roku = _index_roku(rocni)
+    pokryte: list[_MesicObdobi] = []
+    chybejici: list[tuple[int, int]] = []
+    preruseno = False
+    ma_otevreny = False
+    for mesic in _mesice_obdobi(obdobi):
+        klic = (mesic.rok, mesic.mesic)
+        if not _mesic_uplny_k_rozhodnemu_dni(mesic, rozhodny_den):
+            ma_otevreny = True
+            continue
+        hodiny = _hodiny_mesice(mesic, obdobi, podle_mesice, podle_roku)
+        if hodiny is None:
+            chybejici.append(klic)
+            preruseno = True
+            continue
+        if preruseno:
+            continue
+        pokryte.append(mesic)
+    if not pokryte:
+        return None, chybejici, ma_otevreny
+    return (
+        SledovaneObdobi(pokryte[0].zacatek, pokryte[-1].konec),
+        chybejici,
+        ma_otevreny,
+    )
+
+
+def _hodiny_aktualniho_mesice_nedostupne(
+    obdobi: SledovaneObdobi,
+    rozhodny_den: date,
+    mesicni: tuple[MesicniStatistickyVstup, ...],
+    rocni: tuple[RocniStatistickyVstup, ...],
+) -> bool:
+    for mesic in _mesice_obdobi(obdobi):
+        if not _mesic_otevreny(mesic, rozhodny_den):
+            continue
+        if not _mesic_uplny_k_rozhodnemu_dni(mesic, rozhodny_den):
+            return True
+        hodiny = _hodiny_mesice(
+            mesic,
+            obdobi,
+            _index_mesicu(mesicni),
+            _index_roku(rocni),
+        )
+        if hodiny is None:
+            return True
+    return False
+
+
+def _zobrazit_ltif(
+    nazev: str,
+    vyhodnoceni: VysledekSpolecnehoVyhodnoceni,
+    obdobi: SledovaneObdobi,
+    rozhodny_den: date,
+    rezim: str,
+    profil: StatistickyProfil,
+    mesicni: tuple[MesicniStatistickyVstup, ...],
+    rocni: tuple[RocniStatistickyVstup, ...],
+    pole: str,
+) -> ZobrazenyUkazatel:
+    ukazatel = getattr(vyhodnoceni.podle_profilu, pole)
+    aktualni_nedostupne = _hodiny_aktualniho_mesice_nedostupne(
+        obdobi,
+        rozhodny_den,
+        mesicni,
+        rocni,
+    )
+    if ukazatel.dostupny and ukazatel.hodnota is not None and not aktualni_nedostupne:
+        zobrazeny = _z_ltif(nazev, ukazatel)
+        if _obdobi_prubezne(obdobi, rozhodny_den) and zobrazeny.stav == STAV_UPLNY_ZOBRAZENI:
+            return ZobrazenyUkazatel(
+                nazev,
+                zobrazeny.hodnota,
+                STAV_PRUBEZNY_ZOBRAZENI,
+                zobrazeny.duvod or "Sledované období je průběžné.",
+            )
+        return zobrazeny
+    if not aktualni_nedostupne:
+        return _z_ltif(nazev, ukazatel)
+    zkracene, chybejici, _aktualni = _posledni_uplne_pokryte_obdobi(
+        obdobi,
+        rozhodny_den,
+        mesicni,
+        rocni,
+    )
+    if zkracene is None:
+        duvod = ukazatel.duvod or DUVOD_CHYBEJICI_HODINY
+        if chybejici:
+            duvod = "Chybí odpracované hodiny za " + _seznam_mesicu(chybejici) + "."
+        return ZobrazenyUkazatel(nazev, "Nedostupné", STAV_NEDOSTUPNY_ZOBRAZENI, duvod)
+    zkracene_vyhodnoceni = spocitat_spolecne_vyhodnoceni(
+        zkracene,
+        rozhodny_den=rozhodny_den,
+        rezim=rezim,
+        profil=profil,
+    )
+    zkraceny = getattr(zkracene_vyhodnoceni.podle_profilu, pole)
+    if not zkraceny.dostupny or zkraceny.hodnota is None:
+        duvod = zkraceny.duvod or ukazatel.duvod
+        if chybejici:
+            chybi = "Chybí odpracované hodiny za " + _seznam_mesicu(chybejici) + "."
+            duvod = f"{chybi} {duvod}" if duvod else chybi
+        return ZobrazenyUkazatel(nazev, "Nedostupné", STAV_NEDOSTUPNY_ZOBRAZENI, duvod)
+    duvod = (
+        f"Období výpočtu: {_datum_text(zkracene.zacatek)}–{_datum_text(zkracene.konec)}."
+    )
+    if zkraceny.jmenovatel is not None:
+        duvod += f" Jmenovatel: {zkraceny.jmenovatel} odpracovaných hodin."
+    if chybejici:
+        duvod += " Chybí odpracované hodiny za " + _seznam_mesicu(chybejici) + "."
+        stav = STAV_NEUPLNY_ZOBRAZENI
+    elif zkraceny.prubezny:
+        stav = STAV_PRUBEZNY_ZOBRAZENI
+        if zkraceny.duvod:
+            duvod += f" {zkraceny.duvod}"
+    else:
+        stav = STAV_PRUBEZNY_ZOBRAZENI
+    return ZobrazenyUkazatel(nazev, _relativni(zkraceny.hodnota), stav, duvod)
+
+
+def _duvody_vstupu(ukazatele: tuple[ZobrazenyUkazatel, ...]) -> tuple[str, ...]:
+    duvody: list[str] = []
+    for ukazatel in ukazatele:
+        if ukazatel.stav not in {STAV_NEDOSTUPNY_ZOBRAZENI, STAV_NEUPLNY_ZOBRAZENI}:
+            continue
+        if not ukazatel.duvod or ukazatel.duvod in duvody:
+            continue
+        duvody.append(ukazatel.duvod)
+    return tuple(duvody)

@@ -114,7 +114,17 @@ class NovinkyKartaTests(unittest.TestCase):
         self.assertIn("1 nepřečtený týden", card.subtitle_label.text())
 
     def test_karta_urazu_se_da_zuzit(self) -> None:
-        with patch.object(DaysWithoutAccidentWidget, "_last_accident_date", return_value=date(2026, 1, 15)):
+        from moduly.statistiky.jadro.dny_dpn import DnyOdPoslednihoUrazu, VysledekPoctuDnu, STAV_UPLNY
+
+        odstup = DnyOdPoslednihoUrazu(
+            od_posledniho_urazu=VysledekPoctuDnu(16, STAV_UPLNY, None),
+            od_posledniho_urazu_s_dpn=VysledekPoctuDnu(16, STAV_UPLNY, None),
+            evidence_posledniho_urazu_od=None,
+            evidence_posledniho_urazu_s_dpn_od=None,
+            datum_posledniho_urazu=date(2026, 1, 15),
+            datum_posledniho_urazu_s_dpn=date(2026, 1, 15),
+        )
+        with patch.object(DaysWithoutAccidentWidget, "_odstup", return_value=odstup):
             widget = DaysWithoutAccidentWidget(compact=True)
         self.widgets.append(widget)
         self.assertEqual(widget.minimumSizeHint().width(), 0)

@@ -1,8 +1,11 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QPushButton
 
+from datetime import date
+
 from core.dashboard.widget_base import DashboardPanel
 from moduly.kniha_urazu.sluzby.accident_service import accident_service
+from moduly.statistiky.sluzby.odstup_urazu import spocitat_odstup_pro_evidenci
 
 
 class AccidentsWidget(DashboardPanel):
@@ -26,13 +29,21 @@ class AccidentsWidget(DashboardPanel):
 
     def refresh(self):
         summary = accident_service.get_dashboard_summary()
+        odstup = spocitat_odstup_pro_evidenci(rozhodny_den=date.today())
+        dny = odstup.od_posledniho_urazu
+        if dny.hodnota is None:
+            text_dnu = dny.duvod or "Není evidován žádný pracovní úraz."
+        else:
+            text_dnu = str(dny.hodnota)
+            if dny.duvod:
+                text_dnu = f"{text_dnu}. {dny.duvod}"
 
-        if not summary.has_accidents:
-            self.content.setText("Nebyl evidován žádný pracovní úraz.")
+        if not summary.has_accidents and dny.hodnota is None:
+            self.content.setText(text_dnu)
             return
 
         self.content.setText(
             f"Celkem letos: <b>{summary.total_this_year}</b><br>"
             f"Posledních 30 dní: <b>{summary.last_30_days}</b><br>"
-            f"Dny bez pracovního úrazu: <b>{summary.days_without_accident}</b>"
+            f"Dny bez pracovního úrazu: <b>{text_dnu}</b>"
         )

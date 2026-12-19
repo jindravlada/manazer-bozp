@@ -592,8 +592,13 @@ class MainWindow(QMainWindow):
             return
         if not self._confirm_unsaved_employer_edit():
             return
-
         widget = self._page_widgets.get(key)
+        current = self.current_page_widget()
+        if current is not None and current is not widget:
+            confirm = getattr(current, "confirm_leave", None)
+            if callable(confirm) and not confirm():
+                return
+
         if widget is not None and hasattr(widget, "refresh"):
             widget.refresh()
 
@@ -612,6 +617,11 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         if not self._confirm_unsaved_employer_edit():
+            event.ignore()
+            return
+        page = self.current_page_widget()
+        confirm = getattr(page, "confirm_leave", None)
+        if callable(confirm) and not confirm():
             event.ignore()
             return
         super().closeEvent(event)

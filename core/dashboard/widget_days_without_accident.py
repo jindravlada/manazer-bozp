@@ -4,7 +4,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QSizePolicy
 
 from core.dashboard.widget_base import DashboardPanel
-from moduly.kniha_urazu.sluzby.accident_service import accident_service
+from moduly.statistiky.sluzby.odstup_urazu import spocitat_odstup_pro_evidenci
 
 
 class DaysWithoutAccidentWidget(DashboardPanel):
@@ -31,24 +31,29 @@ class DaysWithoutAccidentWidget(DashboardPanel):
             hint.setWidth(0)
         return hint
 
-    def _last_accident_date(self) -> date | None:
-        return accident_service.get_last_accident_date()
+    def _odstup(self):
+        return spocitat_odstup_pro_evidenci(rozhodny_den=date.today())
 
     def refresh(self):
-        last_date = self._last_accident_date()
-        if last_date is None:
-            self.content.setText("Dosud není evidován žádný pracovní úraz.")
+        odstup = self._odstup()
+        vysledek = odstup.od_posledniho_urazu
+        if vysledek.hodnota is None:
+            self.content.setText(vysledek.duvod or "Není evidován žádný pracovní úraz.")
             return
 
-        days = (date.today() - last_date).days
+        days = vysledek.hodnota
+        last_date = odstup.datum_posledniho_urazu
+        datum = "" if last_date is None else last_date.strftime("%d.%m.%Y")
         if self.compact:
-            self.content.setText(
+            text = (
                 f"<b>{days} dnů</b> bez pracovního úrazu<br>"
-                f"Poslední úraz: <b>{last_date.strftime('%d.%m.%Y')}</b>"
+                f"Poslední úraz: <b>{datum}</b>"
             )
-            return
-
-        self.content.setText(
-            f"Počet dnů bez pracovního úrazu: <b>{days}</b><br>"
-            f"Datum posledního pracovního úrazu: <b>{last_date.strftime('%d.%m.%Y')}</b>"
-        )
+        else:
+            text = (
+                f"Počet dnů bez pracovního úrazu: <b>{days}</b><br>"
+                f"Datum posledního pracovního úrazu: <b>{datum}</b>"
+            )
+        if vysledek.duvod:
+            text += f"<br>{vysledek.duvod}"
+        self.content.setText(text)

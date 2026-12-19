@@ -10,5 +10,6 @@ nenavazuje. Historická evidence pracovních úrazů je oddělená od Knihy
 úrazů a ukládá jen anonymizované údaje. Import historických dat používá
 verzovaný JSON a před zápisem ověří celou dávku. Společné vyhodnocení
 předá živou i historickou evidenci existujícímu výpočetnímu jádru.
-Uživatelské rozhraní zatím ukazuje stránku Souhrnný přehled.
+Uživatelské rozhraní má záložky modulu. Plně je dostupný Souhrnný přehled
+a v Nastavení měsíční statistické vstupy.
 """

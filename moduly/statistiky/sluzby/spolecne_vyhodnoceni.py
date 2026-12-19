@@ -282,6 +282,51 @@ def spocitat_spolecne_vyhodnoceni(
     )
 
 
+def nacti_jednotlive_urazy_k_rozhodnemu_dni(
+    rezim: str,
+    *,
+    rozhodny_den: date,
+) -> tuple[AnonymizovanyPracovniUraz, ...]:
+    """Načte jednotlivé úrazy zvoleného zdroje k rozhodnému dni.
+
+    Začátek sledovaného období seznam neomezuje. Úraz po rozhodném dni
+    se nezařadí. Úraz bez přesného data zůstane ve výsledku.
+    """
+    if type(rozhodny_den) is not date:
+        raise TypeError("Rozhodný den musí být datum.")
+    if rezim not in _REZIMY:
+        raise ValueError(DUVOD_REZIM)
+    obdobi = SledovaneObdobi(rozhodny_den, rozhodny_den)
+    hranice = nacti_hranici_zive_evidence()
+    zive = nacti_urazy(obdobi, rozhodny_den=rozhodny_den)
+    historicke = nacti_historicke_urazy()
+    kniha_useky = _useky_knihy(zive)
+    jednotlive: list[AnonymizovanyPracovniUraz] = []
+    if rezim in {REZIM_ZIVA, REZIM_SPOLECNA}:
+        for polozka in zive:
+            if not _patri_do_ziveho_rezimu(polozka, hranice, rezim):
+                continue
+            if not _nastal_k_rozhodnemu_dni(polozka.uraz, rozhodny_den):
+                continue
+            jednotlive.append(polozka.uraz)
+    if rezim == REZIM_HISTORICKA:
+        for polozka in zive:
+            if polozka.uraz.zdroj != ZDROJ_HISTORICKY:
+                continue
+            if not _nastal_k_rozhodnemu_dni(polozka.uraz, rozhodny_den):
+                continue
+            jednotlive.append(polozka.uraz)
+    if rezim in {REZIM_HISTORICKA, REZIM_SPOLECNA}:
+        for ulozeny in historicke:
+            uraz = _historicky_uraz(ulozeny, rozhodny_den)
+            if _prekryva_knihu(ulozeny, kniha_useky):
+                continue
+            if not _nastal_k_rozhodnemu_dni(uraz, rozhodny_den):
+                continue
+            jednotlive.append(uraz)
+    return tuple(jednotlive)
+
+
 def _nastal_k_rozhodnemu_dni(
     uraz: AnonymizovanyPracovniUraz,
     rozhodny_den: date,

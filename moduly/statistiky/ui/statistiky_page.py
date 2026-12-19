@@ -1,7 +1,7 @@
 """Stránka modulu Statistiky a přehledy.
 
-Zatím obsahuje jen Souhrnný přehled. Výsledky čte z existujícího jádra
-a skutečných dat. Chybějící hodnotu nezobrazí jako nulu.
+Společné filtry platí pro analytické záložky. Nastavení a struktura
+zaměstnanců je nezobrazují. Souhrnný přehled zůstává z etapy 12.1.
 """
 
 from __future__ import annotations
@@ -12,18 +12,15 @@ from PySide6.QtCore import QDate
 from PySide6.QtWidgets import (
     QComboBox,
     QDateEdit,
-    QFrame,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
-    QSizePolicy,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from moduly.audity.ui.wrapping_toolbar import WrappingToolbar, follow_visible_width
-from moduly.statistiky.jadro.modely import SledovaneObdobi
 from moduly.statistiky.jadro.profil import StatistickyProfil
 from moduly.statistiky.sluzby.prehled import (
     PREDNASTAVENI_AKTUALNI_MESIC,
@@ -31,15 +28,8 @@ from moduly.statistiky.sluzby.prehled import (
     PREDNASTAVENI_POSLEDNICH_12,
     PREDNASTAVENI_PREDCHOZI_MESIC,
     PREDNASTAVENI_PREDCHOZI_ROK,
-    STAV_NEDOSTUPNY_ZOBRAZENI,
-    STAV_NEUPLNY_ZOBRAZENI,
-    STAV_PRUBEZNY_ZOBRAZENI,
-    STAV_UPLNY_ZOBRAZENI,
-    SouhrnnyPrehled,
-    ZobrazenyUkazatel,
     dostupne_profily,
     obdobi_prednastaveni,
-    sestavit_souhrnny_prehled,
     vychozi_obdobi,
 )
 from moduly.statistiky.sluzby.spolecne_vyhodnoceni import (
@@ -47,14 +37,21 @@ from moduly.statistiky.sluzby.spolecne_vyhodnoceni import (
     REZIM_SPOLECNA,
     REZIM_ZIVA,
 )
-from moduly.statistiky.ui.grafy import GrafPrehledu
+from moduly.statistiky.ui.nastaveni_statistik import NastaveniStatistikPanel
+from moduly.statistiky.ui.pripravena_zalozka import PripravenaZalozka
+from moduly.statistiky.ui.souhrnny_prehled import SouhrnnyPrehledPanel
 
-_STAV_TEXT = {
-    STAV_UPLNY_ZOBRAZENI: "Úplný",
-    STAV_NEUPLNY_ZOBRAZENI: "Neúplný",
-    STAV_PRUBEZNY_ZOBRAZENI: "Průběžný",
-    STAV_NEDOSTUPNY_ZOBRAZENI: "Nedostupný",
-}
+ZALOZKY = (
+    "Souhrnný přehled",
+    "Nastavení",
+    "Časové analýzy",
+    "Analýzy úrazovosti",
+    "Vyšetřování a opatření",
+    "Nemoci související s prací",
+    "Struktura zaměstnanců",
+    "Kvalita dat",
+)
+_BEZ_FILTRU = frozenset({"Nastavení", "Struktura zaměstnanců"})
 
 
 def _qdate(den: date) -> QDate:
@@ -63,50 +60,6 @@ def _qdate(den: date) -> QDate:
 
 def _z_qdate(hodnota: QDate) -> date:
     return date(hodnota.year(), hodnota.month(), hodnota.day())
-
-
-class _KartaUkazatele(QFrame):
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setObjectName("ContentCard")
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-        layout = QVBoxLayout(self)
-        self.nazev = QLabel()
-        self.nazev.setObjectName("MutedText")
-        self.nazev.setWordWrap(True)
-        self.hodnota = QLabel("—")
-        self.hodnota.setObjectName("PageTitle")
-        self.stav = QLabel()
-        self.stav.setObjectName("MutedText")
-        layout.addWidget(self.nazev)
-        layout.addWidget(self.hodnota)
-        layout.addWidget(self.stav)
-
-    def nastavit(self, ukazatel: ZobrazenyUkazatel) -> None:
-        self.nazev.setText(ukazatel.nazev)
-        self.hodnota.setText(ukazatel.hodnota)
-        text = _STAV_TEXT.get(ukazatel.stav, ukazatel.stav)
-        if ukazatel.duvod:
-            text = f"{text}. {ukazatel.duvod}"
-        self.stav.setText(text)
-        self.stav.setWordWrap(True)
-        self.setProperty("stav", ukazatel.stav)
-        tmavy = self.palette().window().color().lightness() < 128
-        barvy = {
-            STAV_UPLNY_ZOBRAZENI: ("#166534", "#dcfce7") if not tmavy else ("#86efac", "#14532d"),
-            STAV_NEUPLNY_ZOBRAZENI: ("#9a3412", "#ffedd5") if not tmavy else ("#fdba74", "#7c2d12"),
-            STAV_PRUBEZNY_ZOBRAZENI: ("#1d4ed8", "#dbeafe") if not tmavy else ("#93c5fd", "#1e3a8a"),
-            STAV_NEDOSTUPNY_ZOBRAZENI: ("#4b5563", "#f3f4f6") if not tmavy else ("#d1d5db", "#374151"),
-        }
-        popredi, pozadi = barvy.get(ukazatel.stav, barvy[STAV_NEDOSTUPNY_ZOBRAZENI])
-        self.setStyleSheet(
-            "QFrame#ContentCard {"
-            f" border: 1px solid {popredi}; background-color: {pozadi};"
-            " }"
-            f" QLabel {{ color: {popredi}; }}"
-        )
-        self.style().unpolish(self)
-        self.style().polish(self)
 
 
 class StatistikyPage(QWidget):
@@ -118,10 +71,7 @@ class StatistikyPage(QWidget):
         layout = QVBoxLayout(self)
         nadpis = QLabel("Statistiky a přehledy")
         nadpis.setObjectName("PageTitle")
-        podnadpis = QLabel("Souhrnný přehled")
-        podnadpis.setObjectName("SectionTitle")
         layout.addWidget(nadpis)
-        layout.addWidget(podnadpis)
 
         self.ovladani = WrappingToolbar()
         self.od = QDateEdit()
@@ -169,40 +119,58 @@ class StatistikyPage(QWidget):
         self.ovladani.add_widget(self.prepocitat_btn)
         layout.addWidget(self.ovladani)
 
-        self.stav_prehledu = QLabel()
-        self.stav_prehledu.setObjectName("InfoText")
-        self.stav_prehledu.setWordWrap(True)
-        layout.addWidget(self.stav_prehledu)
-
-        self._karty_mrizka = QGridLayout()
-        self._karty = [_KartaUkazatele() for _ in range(6)]
-        for karta in self._karty:
-            self._karty_mrizka.addWidget(karta, 0, 0)
-        layout.addLayout(self._karty_mrizka)
-
-        dalsi_nadpis = QLabel("Další hlavní ukazatele")
-        dalsi_nadpis.setObjectName("SectionTitle")
-        layout.addWidget(dalsi_nadpis)
-        self._dalsi_mrizka = QGridLayout()
-        self._dalsi = [_KartaUkazatele() for _ in range(9)]
-        layout.addLayout(self._dalsi_mrizka)
-
-        grafy_nadpis = QLabel("Grafy")
-        grafy_nadpis.setObjectName("SectionTitle")
-        layout.addWidget(grafy_nadpis)
-        self._grafy_mrizka = QGridLayout()
-        self.graf_urazu = GrafPrehledu("Vývoj pracovní úrazovosti v čase")
-        self.graf_cetnosti = GrafPrehledu("Kumulativní četnost a stanovený cíl")
-        self.graf_dnu = GrafPrehledu("Vývoj počtu dnů DPN")
-        self.graf_organizace = GrafPrehledu("Pracovní úrazy podle organizačního zařazení")
-        layout.addLayout(self._grafy_mrizka)
-        layout.addStretch()
+        self.tabs = QTabWidget()
+        self.tabs.setUsesScrollButtons(True)
+        self.souhrn = SouhrnnyPrehledPanel(self._dnes)
+        self.nastaveni = NastaveniStatistikPanel(self._dnes, po_ulozeni=self.refresh)
+        self.tabs.addTab(self.souhrn, ZALOZKY[0])
+        self.tabs.addTab(self.nastaveni, ZALOZKY[1])
+        for nazev in ZALOZKY[2:]:
+            self.tabs.addTab(PripravenaZalozka(nazev), nazev)
+        layout.addWidget(self.tabs)
 
         self.predvolba.currentIndexChanged.connect(self._pouzit_predvolbu)
         self.prepocitat_btn.clicked.connect(self.refresh)
-        self._rozmistnit()
+        self.tabs.currentChanged.connect(self._zmena_zalozky)
+        self._prijata_zalozka = self.tabs.currentIndex()
         self._prizpusobit_rezim()
         self.refresh()
+
+    @property
+    def stav_prehledu(self) -> QLabel:
+        return self.souhrn.stav_prehledu
+
+    @property
+    def _karty(self):
+        return self.souhrn._karty
+
+    @property
+    def _dalsi(self):
+        return self.souhrn._dalsi
+
+    @property
+    def graf_urazu(self):
+        return self.souhrn.graf_urazu
+
+    @property
+    def graf_cetnosti(self):
+        return self.souhrn.graf_cetnosti
+
+    @property
+    def graf_dnu(self):
+        return self.souhrn.graf_dnu
+
+    @property
+    def graf_organizace(self):
+        return self.souhrn.graf_organizace
+
+    @property
+    def _karty_mrizka(self):
+        return self.souhrn._karty_mrizka
+
+    def _rozmistnit(self) -> None:
+        sirka = self.souhrn.width() if self.souhrn.isVisible() else self.width()
+        self.souhrn._rozmistnit(sirka)
 
     def _prizpusobit_rezim(self) -> None:
         tmavy = self.palette().window().color().lightness() < 128
@@ -224,21 +192,22 @@ class StatistikyPage(QWidget):
         super().resizeEvent(event)
         self._rozmistnit()
 
+    def has_unsaved_changes(self) -> bool:
+        return self.nastaveni.has_unsaved_changes()
+
+    def confirm_leave(self) -> bool:
+        return self.nastaveni.confirm_leave()
+
     def refresh(self) -> None:
         self._naplnit_profily()
-        zacatek = _z_qdate(self.od.date())
-        konec = _z_qdate(self.do.date())
-        if zacatek > konec:
-            self.stav_prehledu.setText("Začátek sledovaného období nesmí být po jeho konci.")
-            return
-        profil = self._vybrany_profil()
-        prehled = sestavit_souhrnny_prehled(
-            SledovaneObdobi(zacatek, konec),
+        self.nastaveni.nacist()
+        self.souhrn.refresh(
+            zacatek=_z_qdate(self.od.date()),
+            konec=_z_qdate(self.do.date()),
             rozhodny_den=_z_qdate(self.rozhodny.date()),
             rezim=self.zdroj.currentData(),
-            profil=profil,
+            profil=self._vybrany_profil(),
         )
-        self._zobrazit(prehled)
 
     def _naplnit_profily(self) -> None:
         aktualni = self.profil.currentData()
@@ -269,52 +238,15 @@ class StatistikyPage(QWidget):
         self.do.setDate(_qdate(obdobi.konec))
         self.refresh()
 
-    def _zobrazit(self, prehled: SouhrnnyPrehled) -> None:
-        informace = prehled.vyhodnoceni.informace
-        prubezne = _z_qdate(self.do.date()) >= self._dnes and _z_qdate(self.od.date()) <= self._dnes
-        if informace.uplne and not prubezne:
-            self.stav_prehledu.setText("Výsledky jsou dostupné a úplné.")
-        elif informace.uplne:
-            self.stav_prehledu.setText("Výsledky jsou dostupné. Sledované období je průběžné.")
-        else:
-            duvody = " ".join(informace.duvody) if informace.duvody else "Některé údaje nejsou úplné."
-            if prubezne:
-                self.stav_prehledu.setText(
-                    f"Výsledky jsou dostupné, ale nejsou úplné. Sledované období je průběžné. {duvody}"
-                )
-            else:
-                self.stav_prehledu.setText(f"Výsledky jsou dostupné, ale nejsou úplné. {duvody}")
-        for karta, ukazatel in zip(self._karty, prehled.karty, strict=True):
-            karta.nastavit(ukazatel)
-        for karta, ukazatel in zip(self._dalsi, prehled.dalsi, strict=True):
-            karta.nastavit(ukazatel)
-        self.graf_urazu.nastavit_caru(prehled.vyvoj_urazu, nazev="Počet úrazů")
-        cil = None if prehled.cil_cetnosti is None else float(prehled.cil_cetnosti)
-        self.graf_cetnosti.nastavit_caru(
-            prehled.kumulativni_cetnost,
-            nazev="Kumulativní četnost",
-            cil=cil,
-        )
-        self.graf_dnu.nastavit_caru(prehled.vyvoj_dnu_dpn, nazev="Dny DPN")
-        self.graf_organizace.nastavit_sloupce(
-            prehled.organizace,
-            uplne=prehled.organizace_uplna,
-        )
-
-    def _rozmistnit(self) -> None:
-        sirka = max(self.width(), 1)
-        sloupce_karet = 3 if sirka >= 980 else 2 if sirka >= 640 else 1
-        sloupce_grafu = 2 if sirka >= 900 else 1
-        self._prelozit(self._karty_mrizka, self._karty, sloupce_karet)
-        self._prelozit(self._dalsi_mrizka, self._dalsi, sloupce_karet)
-        self._prelozit(
-            self._grafy_mrizka,
-            [self.graf_urazu, self.graf_cetnosti, self.graf_dnu, self.graf_organizace],
-            sloupce_grafu,
-        )
-
-    def _prelozit(self, mrizka: QGridLayout, widgety: list[QWidget], sloupce: int) -> None:
-        while mrizka.count():
-            mrizka.takeAt(0)
-        for index, widget in enumerate(widgety):
-            mrizka.addWidget(widget, index // sloupce, index % sloupce)
+    def _zmena_zalozky(self, index: int) -> None:
+        if (
+            ZALOZKY[self._prijata_zalozka] == "Nastavení"
+            and index != self._prijata_zalozka
+            and not self.nastaveni.confirm_leave()
+        ):
+            self.tabs.blockSignals(True)
+            self.tabs.setCurrentIndex(self._prijata_zalozka)
+            self.tabs.blockSignals(False)
+            return
+        self._prijata_zalozka = index
+        self.ovladani.setVisible(ZALOZKY[index] not in _BEZ_FILTRU)

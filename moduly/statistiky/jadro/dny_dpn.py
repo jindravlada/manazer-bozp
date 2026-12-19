@@ -62,6 +62,14 @@ DUVOD_NELZE_POSLEDNI_URAZ = "Poslední pracovní úraz nelze spolehlivě určit.
 DUVOD_NELZE_POSLEDNI_URAZ_S_DPN = (
     "Poslední pracovní úraz s DPN nelze spolehlivě určit."
 )
+DUVOD_ZADNY_URAZ = "Není evidován žádný pracovní úraz."
+DUVOD_ZADNY_URAZ_S_DPN = "Není evidován žádný pracovní úraz s DPN."
+DUVOD_NEUPLNE_HISTORICKE_UDAJE = (
+    "Neúplné historické údaje mohou ovlivnit určení posledního pracovního úrazu."
+)
+DUVOD_NEUPLNE_HISTORICKE_UDAJE_S_DPN = (
+    "Neúplné historické údaje mohou ovlivnit určení posledního pracovního úrazu s DPN."
+)
 DUVOD_NEPOTVRZENA_UPLNOST_EVIDENCE = (
     "Úplnost evidence od posledního pracovního úrazu do rozhodného dne není potvrzena."
 )
@@ -100,14 +108,17 @@ class DnyDpn:
 class DnyOdPoslednihoUrazu:
     """Odstup od posledního úrazu nezávisle na statistickém období.
 
-    Datum evidence říká, odkdy je příslušná historie potvrzena jako úplná
-    až do rozhodného dne. None znamená, že úplnost potvrzena není.
+    Výpočet bere evidované úrazy k rozhodnému dni. Potvrzení úplnosti
+    evidence ani hranice živé evidence se k němu nevyžadují. Neúplný
+    historický údaj výsledek označí, jen když může změnit poslední úraz.
     """
 
     od_posledniho_urazu: VysledekPoctuDnu
     od_posledniho_urazu_s_dpn: VysledekPoctuDnu
     evidence_posledniho_urazu_od: date | None
     evidence_posledniho_urazu_s_dpn_od: date | None
+    datum_posledniho_urazu: date | None = None
+    datum_posledniho_urazu_s_dpn: date | None = None
 
 
 def spocitat_dny_dpn(
@@ -181,9 +192,8 @@ def spocitat_dny_od_posledniho_urazu(
     """Spočítá odstup od posledního úrazu a od posledního úrazu s DPN.
 
     Období slouží jen klasifikaci DPN. Samotný odstup se jím neomezuje.
-    Datum evidence potvrzuje úplnost příslušných úrazů od tohoto dne včetně
-    do rozhodného dne. Bez něj se ukazatel nepokládá za dostupný.
-    Starší mezera před potvrzeným úsekem výpočet sama nezastaví.
+    Rozhodný den vyřadí pozdější úrazy. Chybějící úraz není nula dnů.
+    Parametry úplnosti evidence zůstávají volitelné a výpočet neblokují.
     """
     if type(rozhodny_den) is not date:
         raise TypeError("Rozhodný den musí být datum.")
@@ -201,20 +211,19 @@ def spocitat_dny_od_posledniho_urazu(
     if any(type(uraz) is not AnonymizovanyPracovniUraz for uraz in urazy):
         raise TypeError("Úraz musí být AnonymizovanyPracovniUraz.")
 
+    od_urazu, datum_urazu = _odstup_od_posledniho_urazu(urazy, rozhodny_den)
+    od_dpn, datum_dpn = _odstup_od_posledniho_urazu_s_dpn(
+        urazy,
+        obdobi,
+        rozhodny_den,
+    )
     return DnyOdPoslednihoUrazu(
-        od_posledniho_urazu=_odstup_od_posledniho_urazu(
-            urazy,
-            rozhodny_den,
-            evidence_posledniho_urazu_od,
-        ),
-        od_posledniho_urazu_s_dpn=_odstup_od_posledniho_urazu_s_dpn(
-            urazy,
-            obdobi,
-            rozhodny_den,
-            evidence_posledniho_urazu_s_dpn_od,
-        ),
+        od_posledniho_urazu=od_urazu,
+        od_posledniho_urazu_s_dpn=od_dpn,
         evidence_posledniho_urazu_od=evidence_posledniho_urazu_od,
         evidence_posledniho_urazu_s_dpn_od=evidence_posledniho_urazu_s_dpn_od,
+        datum_posledniho_urazu=datum_urazu,
+        datum_posledniho_urazu_s_dpn=datum_dpn,
     )
 
 
@@ -401,74 +410,114 @@ def _prunik(zacatek: date, konec: date, obdobi: SledovaneObdobi) -> int:
 def _odstup_od_posledniho_urazu(
     urazy: list[AnonymizovanyPracovniUraz] | tuple[AnonymizovanyPracovniUraz, ...],
     rozhodny_den: date,
-    evidence_od: date | None,
-) -> VysledekPoctuDnu:
-    if not _evidence_kryje_rozhodny_den(evidence_od, rozhodny_den):
-        return _nedostupny(DUVOD_NEPOTVRZENA_UPLNOST_EVIDENCE)
-    if any(uraz.datum_vzniku is None for uraz in urazy):
-        return _nedostupny(DUVOD_NELZE_POSLEDNI_URAZ)
-    okno = _urazy_v_potvrzene_evidenci(urazy, evidence_od, rozhodny_den)
-    if not okno:
-        return _nedostupny(DUVOD_NELZE_POSLEDNI_URAZ)
-    posledni = max(vznik for vznik in okno if vznik is not None)
-    return _dostupny((rozhodny_den - posledni).days)
+) -> tuple[VysledekPoctuDnu, date | None]:
+    datovane = [
+        uraz.datum_vzniku
+        for uraz in urazy
+        if uraz.datum_vzniku is not None and uraz.datum_vzniku <= rozhodny_den
+    ]
+    nejiste = _neurcite_useky(urazy, rozhodny_den)
+    if not datovane:
+        if nejiste:
+            return _nedostupny(DUVOD_NELZE_POSLEDNI_URAZ), None
+        return _nedostupny(DUVOD_ZADNY_URAZ), None
+    posledni = max(datovane)
+    vysledek = _dostupny((rozhodny_den - posledni).days)
+    if _muze_ovlivnit(nejiste, posledni, rozhodny_den):
+        vysledek = VysledekPoctuDnu(
+            hodnota=vysledek.hodnota,
+            stav=STAV_NEUPLNY,
+            duvod=DUVOD_NEUPLNE_HISTORICKE_UDAJE,
+        )
+    return vysledek, posledni
 
 
 def _odstup_od_posledniho_urazu_s_dpn(
     urazy: list[AnonymizovanyPracovniUraz] | tuple[AnonymizovanyPracovniUraz, ...],
     obdobi: SledovaneObdobi,
     rozhodny_den: date,
-    evidence_od: date | None,
-) -> VysledekPoctuDnu:
-    if not _evidence_kryje_rozhodny_den(evidence_od, rozhodny_den):
-        return _nedostupny(DUVOD_NEPOTVRZENA_UPLNOST_EVIDENCE_S_DPN)
-    if any(uraz.datum_vzniku is None for uraz in urazy):
-        return _nedostupny(DUVOD_NELZE_POSLEDNI_URAZ_S_DPN)
-    okno = [
-        uraz
-        for uraz in urazy
-        if uraz.datum_vzniku is not None
-        and evidence_od is not None
-        and evidence_od <= uraz.datum_vzniku <= rozhodny_den
-    ]
-    if not okno:
-        return _nedostupny(DUVOD_NELZE_POSLEDNI_URAZ_S_DPN)
+) -> tuple[VysledekPoctuDnu, date | None]:
     jasne: list[date] = []
-    nejiste: list[date] = []
-    for uraz in okno:
+    nejiste_dny: list[date] = []
+    for uraz in urazy:
+        vznik = uraz.datum_vzniku
+        if vznik is None or vznik > rozhodny_den:
+            continue
         klasifikace = klasifikovat_pracovni_uraz(
             uraz,
             obdobi,
             rozhodny_den=rozhodny_den,
         )
-        vznik = uraz.datum_vzniku
-        if vznik is None:
-            continue
         if klasifikace.metodicky_nejednoznacny:
-            nejiste.append(vznik)
+            nejiste_dny.append(vznik)
         elif klasifikace.s_dpn:
             jasne.append(vznik)
-    if not jasne or any(den > max(jasne) for den in nejiste):
-        return _nedostupny(DUVOD_NELZE_POSLEDNI_URAZ_S_DPN)
-    return _dostupny((rozhodny_den - max(jasne)).days)
+    nejiste_useky = _neurcite_useky(urazy, rozhodny_den)
+    if not jasne:
+        if nejiste_dny or nejiste_useky:
+            return _nedostupny(DUVOD_NELZE_POSLEDNI_URAZ_S_DPN), None
+        if any(
+            uraz.datum_vzniku is not None and uraz.datum_vzniku <= rozhodny_den
+            for uraz in urazy
+        ):
+            return _nedostupny(DUVOD_ZADNY_URAZ_S_DPN), None
+        return _nedostupny(DUVOD_ZADNY_URAZ_S_DPN), None
+    posledni = max(jasne)
+    vysledek = _dostupny((rozhodny_den - posledni).days)
+    if any(den > posledni for den in nejiste_dny) or _muze_ovlivnit(
+        nejiste_useky, posledni, rozhodny_den
+    ):
+        vysledek = VysledekPoctuDnu(
+            hodnota=vysledek.hodnota,
+            stav=STAV_NEUPLNY,
+            duvod=DUVOD_NEUPLNE_HISTORICKE_UDAJE_S_DPN,
+        )
+    return vysledek, posledni
 
 
-def _evidence_kryje_rozhodny_den(evidence_od: date | None, rozhodny_den: date) -> bool:
-    return evidence_od is not None and evidence_od <= rozhodny_den
-
-
-def _urazy_v_potvrzene_evidenci(
+def _neurcite_useky(
     urazy: list[AnonymizovanyPracovniUraz] | tuple[AnonymizovanyPracovniUraz, ...],
-    evidence_od: date | None,
     rozhodny_den: date,
-) -> list[date | None]:
-    return [
-        uraz.datum_vzniku
-        for uraz in urazy
-        if uraz.datum_vzniku is not None
-        and evidence_od is not None
-        and evidence_od <= uraz.datum_vzniku <= rozhodny_den
-    ]
+) -> list[tuple[date | None, date | None]]:
+    useky: list[tuple[date | None, date | None]] = []
+    for uraz in urazy:
+        if uraz.datum_vzniku is not None:
+            continue
+        zacatek, konec = _znamy_usek_urazu(uraz)
+        if zacatek is None or konec is None:
+            useky.append((None, None))
+            continue
+        if zacatek > rozhodny_den:
+            continue
+        useky.append((zacatek, konec if konec < rozhodny_den else rozhodny_den))
+    return useky
+
+
+def _znamy_usek_urazu(
+    uraz: AnonymizovanyPracovniUraz,
+) -> tuple[date | None, date | None]:
+    from calendar import monthrange
+
+    rok = uraz.rok_vzniku
+    if rok is None:
+        return None, None
+    if uraz.mesic_vzniku is None:
+        return date(rok, 1, 1), date(rok, 12, 31)
+    posledni = monthrange(rok, uraz.mesic_vzniku)[1]
+    return date(rok, uraz.mesic_vzniku, 1), date(rok, uraz.mesic_vzniku, posledni)
+
+
+def _muze_ovlivnit(
+    useky: list[tuple[date | None, date | None]],
+    posledni: date,
+    rozhodny_den: date,
+) -> bool:
+    for zacatek, konec in useky:
+        if zacatek is None or konec is None:
+            return True
+        if konec > posledni and zacatek <= rozhodny_den:
+            return True
+    return False
 
 
 def _volitelne_datum_evidence(hodnota: date | None, nazev: str) -> None:
