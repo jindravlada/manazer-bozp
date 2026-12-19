@@ -41,10 +41,10 @@ from moduly.statistiky.sluzby.spolecne_vyhodnoceni import (
 )
 from moduly.statistiky.ui.analyzy_urazovosti import AnalyzyUrazovostiPanel
 from moduly.statistiky.ui.casove_analyzy import CasoveAnalyzyPanel
+from moduly.statistiky.ui.kvalita_dat import KvalitaDatPanel
 from moduly.statistiky.ui.nemoci_souvisejici import NemociSouvisejiciPanel
 from moduly.statistiky.ui.vysetrovani_opatreni import VysetrovaniOpatreniPanel
 from moduly.statistiky.ui.nastaveni_statistik import NastaveniStatistikPanel
-from moduly.statistiky.ui.pripravena_zalozka import PripravenaZalozka
 from moduly.statistiky.ui.souhrnny_prehled import SouhrnnyPrehledPanel
 from moduly.statistiky.ui.struktura_zamestnancu import StrukturaZamestnancuPanel
 from moduly.statistiky.ui.zalozky_aktualni import ZalozkyAktualniStranky
@@ -138,6 +138,11 @@ class StatistikyPage(QWidget):
         self.vysetrovani = VysetrovaniOpatreniPanel()
         self.nemoci = NemociSouvisejiciPanel(po_ulozeni=self.refresh)
         self.struktura = StrukturaZamestnancuPanel(self._dnes)
+        self.kvalita = KvalitaDatPanel(
+            self._dnes,
+            po_ulozeni=self.refresh,
+            po_zmene_oblasti=self._prizpusobit_filtry,
+        )
         self.tabs.addTab(self.souhrn, ZALOZKY[0])
         self.tabs.addTab(self.nastaveni, ZALOZKY[1])
         self.tabs.addTab(self.casove, ZALOZKY[2])
@@ -145,7 +150,7 @@ class StatistikyPage(QWidget):
         self.tabs.addTab(self.vysetrovani, ZALOZKY[4])
         self.tabs.addTab(self.nemoci, ZALOZKY[5])
         self.tabs.addTab(self.struktura, ZALOZKY[6])
-        self.tabs.addTab(PripravenaZalozka(ZALOZKY[7]), ZALOZKY[7])
+        self.tabs.addTab(self.kvalita, ZALOZKY[7])
         layout.addWidget(self.tabs, 1)
 
         self.predvolba.currentIndexChanged.connect(self._pouzit_predvolbu)
@@ -265,6 +270,7 @@ class StatistikyPage(QWidget):
         self.vysetrovani.refresh(**parametry)
         self.nemoci.refresh(**parametry)
         self.struktura.refresh()
+        self.kvalita.refresh(**parametry)
 
     def _naplnit_profily(self) -> None:
         aktualni = self.profil.currentData()
@@ -315,12 +321,19 @@ class StatistikyPage(QWidget):
             self.tabs.blockSignals(False)
             return
         self._prijata_zalozka = index
-        self.ovladani.setVisible(ZALOZKY[index] not in _BEZ_FILTRU)
+        self._prizpusobit_filtry()
         self._upravit_vysku_nastaveni()
         if ZALOZKY[index] == "Souhrnný přehled":
             self._rozmistnit()
         if ZALOZKY[index] == "Struktura zaměstnanců":
             self.struktura.refresh()
+
+    def _prizpusobit_filtry(self) -> None:
+        nazev = ZALOZKY[self.tabs.currentIndex()]
+        skryt = nazev in _BEZ_FILTRU or (
+            nazev == "Kvalita dat" and self.kvalita.oblast_zamestnancu()
+        )
+        self.ovladani.setVisible(not skryt)
 
     def _zmena_podzalozky_nastaveni(self, _index: int) -> None:
         self._upravit_vysku_nastaveni()
