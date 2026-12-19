@@ -1,0 +1,44 @@
+{
+  "format": "manazer-bozp-historicke-urazy",
+  "verze": "1.0",
+  "davka": {
+    "oznaceni": "Vzorová anonymizovaná dávka 2018"
+  },
+  "urazy": [
+    {
+      "rok_vzniku": 2018,
+      "druh_urazu": "pracovní úraz s pracovní neschopností delší než 3 kalendářní dny",
+      "dpn_stav": "Ano",
+      "znama_delka_dpn": 12,
+      "zdroj_urazu": "12",
+      "klasifikace_zdroju": "starší číselník zdrojů",
+      "pricina_urazu": "31",
+      "klasifikace_pricin": "starší číselník příčin",
+      "pracoviste": "Hala A"
+    },
+    {
+      "rok_vzniku": 2017,
+      "mesic_vzniku": 4,
+      "datum_vzniku": "2017-04-12",
+      "dpn_stav": "Ne",
+      "stav_hospitalizace": "Ne",
+      "pohlavi": "Muž",
+      "vek_let": 41
+    }
+  ],
+  "souhrny": [
+    {
+      "rok": 2016,
+      "pocet_celkem": 0,
+      "pocet_s_dpn": null,
+      "klasifikace_zdroju": "starší číselník zdrojů"
+    }
+  ],
+  "vstupy": [
+    {
+      "rok": 2016,
+      "prumerny_pocet_zamestnancu": "48.50",
+      "odpracovane_hodiny": 0
+    }
+  ]
+}

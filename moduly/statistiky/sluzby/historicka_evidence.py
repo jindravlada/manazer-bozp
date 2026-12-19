@@ -57,6 +57,8 @@ CHYBA_PREKRYV_VSTUP = "Historické statistické vstupy se nesmí překrývat s j
 CHYBA_PREKRYV_ZIVY = "Historický statistický vstup se nesmí překrývat s živým měsíčním vstupem."
 CHYBA_HRANICE_DATA = "Hranice živé evidence by překryla už uloženou historickou evidenci."
 CHYBA_ZIVY_VSTUP = "Živý měsíční vstup by překryl historický statistický vstup."
+CHYBA_OPAKOVANY = "Stejná historická data už byla importována."
+CHYBA_PRAZDNY = "Importní dávka neobsahuje žádný údaj."
 CHYBA_ULOZENI = "Historický údaj nelze uložit."
 
 _SOUHRNNE_POCTY = (
@@ -230,6 +232,161 @@ def odstranit_davku(davka_id: int) -> None:
             )
         )
         session.delete(row)
+
+
+def otisk_importu_existuje(otisk: str) -> bool:
+    if type(otisk) is not str or not otisk:
+        return False
+    from core.database.session import get_session
+
+    session = get_session()
+    try:
+        row = session.scalar(
+            select(HistorickaImportniDavka.id).where(HistorickaImportniDavka.otisk == otisk)
+        )
+        return row is not None
+    finally:
+        session.close()
+
+
+def zapsat_importni_davku(
+    *,
+    oznaceni: str,
+    otisk: str,
+    format_verze: str,
+    urazy: list[dict] | tuple[dict, ...],
+    souhrny: list[dict] | tuple[dict, ...],
+    vstupy: list[dict] | tuple[dict, ...],
+) -> int:
+    """Zapíše celou importní dávku v jedné transakci. Při chybě nezůstane nic."""
+    text = _povinny_text(oznaceni, CHYBA_OZNACENI)
+    if type(otisk) is not str or len(otisk) != 64:
+        raise HistorickaEvidenceChyba(CHYBA_ULOZENI)
+    if not urazy and not souhrny and not vstupy:
+        raise HistorickaEvidenceChyba(CHYBA_PRAZDNY)
+    pripravene_urazy = [_pripravit_uraz(davka_id=1, **polozka) for polozka in urazy]
+    from core.database.session import transaction
+
+    try:
+        with transaction() as session:
+            if session.scalar(
+                select(HistorickaImportniDavka.id).where(
+                    HistorickaImportniDavka.otisk == otisk
+                )
+            ):
+                raise HistorickaEvidenceChyba(CHYBA_OPAKOVANY)
+            davka = HistorickaImportniDavka(
+                oznaceni=text,
+                zalozeno=datetime.now(),
+                otisk=otisk,
+                format_verze=format_verze,
+            )
+            session.add(davka)
+            session.flush()
+            for priprava in pripravene_urazy:
+                _zapsat_uraz_v_davce(session, int(davka.id), priprava)
+            for polozka in souhrny:
+                _zapsat_souhrn_v_davce(session, int(davka.id), polozka)
+            for polozka in vstupy:
+                _zapsat_vstup_v_davce(session, int(davka.id), polozka)
+            return int(davka.id)
+    except IntegrityError as exc:
+        raise HistorickaEvidenceChyba(_zprava_integrity(exc)) from exc
+
+
+def _zapsat_uraz_v_davce(session, davka_id: int, priprava: dict) -> None:
+    _overit_hranici_obdobi(
+        session,
+        priprava["rok_vzniku"],
+        priprava["mesic_vzniku"],
+        priprava["datum_vzniku"],
+    )
+    _overit_knihu(
+        session,
+        priprava["rok_vzniku"],
+        priprava["mesic_vzniku"],
+        priprava["datum_vzniku"],
+    )
+    _overit_souhrn_proti_urazu(
+        session,
+        priprava["rok_vzniku"],
+        priprava["mesic_vzniku"],
+    )
+    row = HistorickyPracovniUraz(davka_id=davka_id)
+    session.add(row)
+    for klic, hodnota in priprava.items():
+        if klic in {"dalsi_obdobi_dpn", "hospitalizace", "davka_id"}:
+            continue
+        setattr(row, klic, hodnota)
+    session.flush()
+    for poradi, obdobi in enumerate(priprava["dalsi_obdobi_dpn"], start=1):
+        session.add(
+            HistorickeDpnObdobi(
+                uraz_id=row.id,
+                poradi=poradi,
+                zahajeni=obdobi.zahajeni,
+                ukonceni=obdobi.ukonceni,
+            )
+        )
+    for poradi, obdobi in enumerate(priprava["hospitalizace"], start=1):
+        session.add(
+            HistorickaHospitalizace(
+                uraz_id=row.id,
+                poradi=poradi,
+                zahajeni=obdobi.zahajeni,
+                ukonceni=obdobi.ukonceni,
+            )
+        )
+    session.flush()
+
+
+def _zapsat_souhrn_v_davce(session, davka_id: int, polozka: dict) -> None:
+    rok = polozka["rok"]
+    mesic = polozka.get("mesic")
+    _rok(rok)
+    _mesic(mesic)
+    pocty = {klic: _volitelny_pocet(polozka.get(klic)) for klic in _SOUHRNNE_POCTY}
+    prumer = _volitelny_prumer(polozka.get("prumerna_delka_ukoncene_dpn"))
+    if all(hodnota is None for hodnota in pocty.values()) and prumer is None:
+        raise HistorickaEvidenceChyba(CHYBA_SOUHRN_UDAJ)
+    _overit_hranici_obdobi(session, rok, mesic, None)
+    _overit_knihu(session, rok, mesic, None)
+    _overit_uraz_proti_souhrnu(session, rok, mesic)
+    _overit_souhrn_obdobi(session, rok, mesic, None)
+    row = HistorickySouhrnnyUdaj(davka_id=davka_id, rok=rok, mesic=mesic)
+    for klic, hodnota in pocty.items():
+        setattr(row, klic, hodnota)
+    row.prumerna_delka_ukoncene_dpn = None if prumer is None else format(prumer, "f")
+    row.klasifikace_zdroju = _volitelny_text(polozka.get("klasifikace_zdroju"))
+    row.klasifikace_pricin = _volitelny_text(polozka.get("klasifikace_pricin"))
+    session.add(row)
+    session.flush()
+
+
+def _zapsat_vstup_v_davce(session, davka_id: int, polozka: dict) -> None:
+    rok = polozka["rok"]
+    mesic = polozka.get("mesic")
+    _rok(rok)
+    _mesic(mesic)
+    zamestnanci = _volitelni_zamestnanci(polozka.get("prumerny_pocet_zamestnancu"))
+    hodiny = _volitelne_hodiny(polozka.get("odpracovane_hodiny"))
+    if zamestnanci is None and hodiny is None:
+        raise HistorickaEvidenceChyba(CHYBA_VSTUP_UDAJ)
+    _overit_hranici_obdobi(session, rok, mesic, None)
+    _overit_vstup_obdobi(session, rok, mesic, None)
+    _overit_zivy_vstup(session, rok, mesic)
+    session.add(
+        HistorickyStatistickyVstup(
+            davka_id=davka_id,
+            rok=rok,
+            mesic=mesic,
+            prumerny_pocet_zamestnancu=(
+                None if zamestnanci is None else format(zamestnanci, "f")
+            ),
+            odpracovane_hodiny=hodiny,
+        )
+    )
+    session.flush()
 
 
 def ulozit_historicky_uraz(

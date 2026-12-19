@@ -1,0 +1,194 @@
+"""Import historické evidence pracovních úrazů.
+
+Pracuje jen v dočasném domovském adresáři. Provozní databázi neotevírá.
+"""
+
+from __future__ import annotations
+
+import importlib
+import inspect
+import json
+import shutil
+import sqlite3
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+_OSOBNI = (
+    "jmeno",
+    "jmeno_prijmeni",
+    "osobni_cislo",
+    "datum_narozeni",
+    "telefon",
+    "email",
+)
+
+
+def _pocet(path: Path, table: str) -> int:
+    connection = sqlite3.connect(str(path))
+    try:
+        return int(connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+    finally:
+        connection.close()
+
+
+class HistorickyImportTest(unittest.TestCase):
+    bozp_skip_schema_guard = True
+
+    def setUp(self) -> None:
+        self.home = Path(tempfile.mkdtemp(prefix="historicky-import-"))
+        self._home_patch = patch.object(Path, "home", return_value=self.home)
+        self._home_patch.start()
+        import core.services.storage_service as storage_module
+        import core.database.session as session_module
+
+        importlib.reload(storage_module)
+        storage_module.storage_service.ensure_structure()
+        importlib.reload(session_module)
+        session_module.dispose_database_engine()
+        session_module.reconfigure_database_engine(force=True)
+        self.session = session_module
+        self.database = storage_module.storage_service.database_path
+        from core.database.database_initializer import initialize_database
+
+        initialize_database()
+        import moduly.statistiky.sluzby.historicka_evidence as evidence
+        import moduly.statistiky.sluzby.historicky_import as sluzba
+
+        importlib.reload(evidence)
+        importlib.reload(sluzba)
+        self.evidence = evidence
+        self.sluzba = sluzba
+        self.vzor = (
+            Path(__file__).resolve().parents[1]
+            / "moduly"
+            / "statistiky"
+            / "import"
+            / "priklad_historicke_urazy_v1.json"
+        )
+
+    def tearDown(self) -> None:
+        self.session.dispose_database_engine()
+        self._home_patch.stop()
+        shutil.rmtree(self.home, ignore_errors=True)
+
+    def test_schema_vzor_a_balicek_jsou_bez_osobnich_udaju(self) -> None:
+        schema = json.loads(
+            (
+                Path(__file__).resolve().parents[1]
+                / "moduly"
+                / "statistiky"
+                / "import"
+                / "historicke_urazy_v1.schema.json"
+            ).read_text(encoding="utf-8")
+        )
+        self.assertEqual(schema["properties"]["verze"]["const"], "1.0")
+        vzor = json.loads(self.vzor.read_text(encoding="utf-8"))
+        self.assertEqual(vzor["format"], "manazer-bozp-historicke-urazy")
+        self.assertIsNone(vzor["urazy"][0].get("datum_vzniku"))
+        self.assertIsNone(vzor["souhrny"][0]["pocet_s_dpn"])
+        self.assertEqual(vzor["souhrny"][0]["pocet_celkem"], 0)
+        balik = self.home / "balik.zip"
+        self.sluzba.vytvorit_importni_balicek(balik)
+        with zipfile.ZipFile(balik) as archive:
+            jmena = set(archive.namelist())
+            self.assertIn("schema/historicke_urazy_v1.schema.json", jmena)
+            self.assertIn("priklady/priklad_historicke_urazy_v1.json", jmena)
+            self.assertIn("instrukce/priprava_dat.md", jmena)
+            self.assertIn("instrukce/prevod_excel_externi_ai.md", jmena)
+            self.assertIn("ciselniky/aktualni_ciselniky.json", jmena)
+            self.assertIn("organizace/struktura.json", jmena)
+            text = "\n".join(
+                archive.read(jmeno).decode("utf-8")
+                for jmeno in jmena
+                if jmeno.endswith((".json", ".md"))
+            )
+        for nazev in _OSOBNI:
+            self.assertNotIn(f'"{nazev}"', text)
+        self.assertIn("externí AI", text)
+        self.assertIn("Nepoužívá umělou", text)
+        zdroj = inspect.getsource(self.sluzba)
+        self.assertNotIn("openai", zdroj.casefold())
+        self.assertNotIn("urllib", zdroj)
+        self.assertNotIn("requests", zdroj)
+        self.assertNotIn("PySide", zdroj)
+
+    def test_nahled_nezapisuje_a_import_je_atomicky(self) -> None:
+        nahled = self.sluzba.nahled_importu(self.vzor)
+        self.assertTrue(nahled.platny)
+        self.assertEqual(nahled.pocet_urazu, 2)
+        self.assertEqual(nahled.pocet_souhrnu, 1)
+        self.assertEqual(nahled.pocet_vstupu, 1)
+        self.assertTrue(nahled.upozorneni)
+        self.assertEqual(_pocet(self.database, "historicke_importni_davky"), 0)
+        self.assertEqual(_pocet(self.database, "historicke_pracovni_urazy"), 0)
+
+        spatny = json.loads(self.vzor.read_text(encoding="utf-8"))
+        spatny["urazy"].append({"rok_vzniku": 2015, "datum_vzniku": "12.4.2015"})
+        nahled_spatny = self.sluzba.nahled_importu(spatny)
+        self.assertFalse(nahled_spatny.platny)
+        self.assertTrue(nahled_spatny.chyby)
+        with self.assertRaises(self.sluzba.HistorickyImportChyba):
+            self.sluzba.importovat_historicka_data(spatny)
+        self.assertEqual(_pocet(self.database, "historicke_importni_davky"), 0)
+        self.assertEqual(_pocet(self.database, "historicke_pracovni_urazy"), 0)
+
+        davka = self.sluzba.importovat_historicka_data(self.vzor)
+        urazy = self.evidence.nacti_historicke_urazy(davka)
+        self.assertEqual(len(urazy), 2)
+        jen_rok = [polozka for polozka in urazy if polozka.rok_vzniku == 2018][0]
+        self.assertIsNone(jen_rok.datum_vzniku)
+        self.assertIsNone(jen_rok.mesic_vzniku)
+        self.assertEqual(jen_rok.zdroj_urazu, "12")
+        self.assertEqual(jen_rok.klasifikace_zdroju, "starší číselník zdrojů")
+        souhrn = self.evidence.nacti_souhrnne_udaje(davka)[0]
+        self.assertEqual(souhrn.pocet_celkem, 0)
+        self.assertIsNone(souhrn.pocet_s_dpn)
+        vstup = self.evidence.nacti_historicke_vstupy(davka)[0]
+        self.assertEqual(vstup.odpracovane_hodiny, 0)
+        self.assertEqual(_pocet(self.database, "accidents"), 0)
+
+        opakovany = self.sluzba.nahled_importu(self.vzor)
+        self.assertFalse(opakovany.platny)
+        self.assertTrue(
+            any(polozka.zprava == self.evidence.CHYBA_OPAKOVANY for polozka in opakovany.chyby)
+        )
+        with self.assertRaises(self.sluzba.HistorickyImportChyba):
+            self.sluzba.importovat_historicka_data(self.vzor)
+        self.assertEqual(_pocet(self.database, "historicke_importni_davky"), 1)
+        self.assertEqual(_pocet(self.database, "historicke_pracovni_urazy"), 2)
+
+    def test_neplatna_data_se_neopravuji_a_osobni_udaj_se_odmitne(self) -> None:
+        data = {
+            "format": "manazer-bozp-historicke-urazy",
+            "verze": "1.0",
+            "davka": {"oznaceni": "kontrola"},
+            "urazy": [
+                {
+                    "rok_vzniku": "2018",
+                    "znama_delka_dpn": "",
+                    "jmeno_prijmeni": "Jan Novák",
+                }
+            ],
+        }
+        nahled = self.sluzba.nahled_importu(data)
+        self.assertFalse(nahled.platny)
+        zpravy = " ".join(polozka.zprava for polozka in nahled.chyby)
+        self.assertIn("osobní", zpravy)
+        self.assertTrue(any(polozka.umisteni.endswith("rok_vzniku") for polozka in nahled.chyby))
+        with self.assertRaises(self.sluzba.HistorickyImportChyba):
+            self.sluzba.importovat_historicka_data(data)
+        self.assertEqual(_pocet(self.database, "historicke_pracovni_urazy"), 0)
+
+        prekryv = {
+            "format": "manazer-bozp-historicke-urazy",
+            "verze": "1.0",
+            "davka": {"oznaceni": "překryv"},
+            "urazy": [{"rok_vzniku": 2014}],
+            "souhrny": [{"rok": 2014, "pocet_celkem": 2}],
+        }
+        nahled_prekryv = self.sluzba.nahled_importu(prekryv)
+        self.assertFalse(nahled_prekryv.platny)
+        self.assertEqual(_pocet(self.database, "historicke_souhrnne_udaje"), 0)

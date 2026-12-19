@@ -1430,6 +1430,13 @@ def _ensure_historicka_evidence() -> None:
             """
         )
         statements.append(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_historicke_davky_otisk
+            ON historicke_importni_davky(otisk)
+            WHERE otisk IS NOT NULL
+            """
+        )
+        statements.append(
             _episode_guard_trigger(
                 "historicke_davky_oznaceni_insert",
                 "INSERT",

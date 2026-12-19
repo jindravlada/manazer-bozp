@@ -25,6 +25,8 @@ class HistorickaImportniDavka(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     oznaceni: Mapped[str] = mapped_column(String(200), nullable=False)
     zalozeno: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    otisk: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    format_verze: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
 
 class HistorickyPracovniUraz(Base):

@@ -8,5 +8,6 @@ ani pracovní úrazy se jako zdrojová data neukládají. Evidence nemocí
 souvisejících s prací sídlí ve vlastních tabulkách a na Knihu úrazů
 nenavazuje. Historická evidence pracovních úrazů je oddělená od Knihy
 úrazů, ukládá jen anonymizované údaje a do společného výpočtu zatím
-nevstupuje.
+nevstupuje. Import historických dat používá verzovaný JSON a před
+zápisem ověří celou dávku.
 """

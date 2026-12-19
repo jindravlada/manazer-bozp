@@ -1,0 +1,154 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "manazer-bozp-historicke-urazy-v1",
+  "title": "Import historické evidence pracovních úrazů",
+  "description": "Anonymizovaný importní formát verze 1.0. Chybějící hodnota je null nebo vynechané pole. Nula je známá nula. Datum se uvádí jen tehdy, když je skutečně známé.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "verze", "davka"],
+  "properties": {
+    "format": {
+      "type": "string",
+      "const": "manazer-bozp-historicke-urazy"
+    },
+    "verze": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "davka": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["oznaceni"],
+      "properties": {
+        "oznaceni": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "urazy": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/uraz" }
+    },
+    "souhrny": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/souhrn" }
+    },
+    "vstupy": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/vstup" }
+    }
+  },
+  "$defs": {
+    "datum": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "text": {
+      "type": ["string", "null"]
+    },
+    "pocet": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "stav": {
+      "type": "string",
+      "enum": ["Nezjištěno", "Ne", "Ano"]
+    },
+    "obdobi": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "zahajeni": { "$ref": "#/$defs/datum" },
+        "ukonceni": { "$ref": "#/$defs/datum" }
+      }
+    },
+    "uraz": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rok_vzniku"],
+      "properties": {
+        "rok_vzniku": { "type": "integer", "minimum": 1, "maximum": 9999 },
+        "mesic_vzniku": { "type": ["integer", "null"], "minimum": 1, "maximum": 12 },
+        "datum_vzniku": { "$ref": "#/$defs/datum" },
+        "druh_urazu": { "$ref": "#/$defs/text" },
+        "dpn_stav": { "$ref": "#/$defs/stav" },
+        "dpn_od": { "$ref": "#/$defs/datum" },
+        "dpn_do": { "$ref": "#/$defs/datum" },
+        "znama_delka_dpn": { "$ref": "#/$defs/pocet" },
+        "dalsi_obdobi_dpn": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/obdobi" }
+        },
+        "stav_hospitalizace": { "$ref": "#/$defs/stav" },
+        "hospitalizace": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/obdobi" }
+        },
+        "zsu_stav": { "$ref": "#/$defs/stav" },
+        "zsu_datum": { "$ref": "#/$defs/datum" },
+        "umrti_stav": { "$ref": "#/$defs/stav" },
+        "umrti_datum": { "$ref": "#/$defs/datum" },
+        "pracoviste": { "$ref": "#/$defs/text" },
+        "charakteristika_pracoviste": { "$ref": "#/$defs/text" },
+        "okres_pracoviste": { "$ref": "#/$defs/text" },
+        "ekonomicka_cinnost_pracoviste": { "$ref": "#/$defs/text" },
+        "uraz_pracoviste_zamestnavatele": { "$ref": "#/$defs/text" },
+        "druh_vykonavane_prace": { "$ref": "#/$defs/text" },
+        "cz_isco_kod": { "$ref": "#/$defs/text" },
+        "cz_isco_nazev": { "$ref": "#/$defs/text" },
+        "pohlavi": { "$ref": "#/$defs/text" },
+        "statni_obcanstvi": { "$ref": "#/$defs/text" },
+        "vztah_k_zamestnavateli": { "$ref": "#/$defs/text" },
+        "druh_zraneni": { "$ref": "#/$defs/text" },
+        "zranena_cast_tela": { "$ref": "#/$defs/text" },
+        "cinnost_pri_urazu": { "$ref": "#/$defs/text" },
+        "zdroj_urazu": { "$ref": "#/$defs/text" },
+        "pricina_urazu": { "$ref": "#/$defs/text" },
+        "klasifikace_zdroju": { "$ref": "#/$defs/text" },
+        "klasifikace_pricin": { "$ref": "#/$defs/text" },
+        "hromadny_uraz": { "$ref": "#/$defs/text" },
+        "celkovy_pocet_zranenych": { "$ref": "#/$defs/pocet" },
+        "vek_let": { "$ref": "#/$defs/pocet" },
+        "delka_zamestnani_mesice": { "$ref": "#/$defs/pocet" }
+      }
+    },
+    "souhrn": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rok"],
+      "properties": {
+        "rok": { "type": "integer", "minimum": 1, "maximum": 9999 },
+        "mesic": { "type": ["integer", "null"], "minimum": 1, "maximum": 12 },
+        "pocet_celkem": { "$ref": "#/$defs/pocet" },
+        "pocet_bez_dpn": { "$ref": "#/$defs/pocet" },
+        "pocet_s_dpn": { "$ref": "#/$defs/pocet" },
+        "pocet_dpn_delsi_nez_3": { "$ref": "#/$defs/pocet" },
+        "pocet_zavaznych": { "$ref": "#/$defs/pocet" },
+        "pocet_smrtelnych": { "$ref": "#/$defs/pocet" },
+        "pocet_zsu": { "$ref": "#/$defs/pocet" },
+        "pocet_umrti": { "$ref": "#/$defs/pocet" },
+        "dny_dpn": { "$ref": "#/$defs/pocet" },
+        "dny_hospitalizace": { "$ref": "#/$defs/pocet" },
+        "prumerna_delka_ukoncene_dpn": {
+          "type": ["number", "string", "null"]
+        },
+        "klasifikace_zdroju": { "$ref": "#/$defs/text" },
+        "klasifikace_pricin": { "$ref": "#/$defs/text" }
+      }
+    },
+    "vstup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rok"],
+      "properties": {
+        "rok": { "type": "integer", "minimum": 1, "maximum": 9999 },
+        "mesic": { "type": ["integer", "null"], "minimum": 1, "maximum": 12 },
+        "prumerny_pocet_zamestnancu": {
+          "type": ["number", "string", "null"]
+        },
+        "odpracovane_hodiny": { "$ref": "#/$defs/pocet" }
+      }
+    }
+  }
+}
