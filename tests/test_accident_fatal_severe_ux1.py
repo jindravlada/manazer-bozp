@@ -42,6 +42,7 @@ with patch.object(Path, "home", return_value=_TMP):
         OBLIGATION_ZP_OHLASENI,
         applicable_obligations,
         collect_obligation_rows_from_saved_data,
+        is_obligation_relevant,
         obligation_key_from_row,
         row_is_done,
     )
@@ -392,11 +393,20 @@ class AccidentFatalSevereUx1TestCase(unittest.TestCase):
             podezreni_trestny_cin="NE",
         )
         changed = accident_service.get_by_id(accident.id)
+        saved_data = self._saved_data(accident.id)
+        self.assertFalse(is_obligation_relevant(changed, OBLIGATION_POLICIE_OHLASENI))
+        self.assertFalse(is_obligation_relevant(changed, OBLIGATION_POLICIE_ZASLANI))
+        applicable = {
+            item.key for item in applicable_obligations(changed, saved_data=saved_data)
+        }
+        self.assertNotIn(OBLIGATION_POLICIE_OHLASENI, applicable)
+        self.assertNotIn(OBLIGATION_POLICIE_ZASLANI, applicable)
+
         dialog = SetreniDialog(accident=changed)
         ohlaseni = self._row_by_key(dialog, OBLIGATION_POLICIE_OHLASENI)
         zaslani = self._row_by_key(dialog, OBLIGATION_POLICIE_ZASLANI)
-        self.assertFalse(dialog._admin_row_relevant(ohlaseni))
-        self.assertFalse(dialog._admin_row_relevant(zaslani))
+        self.assertTrue(dialog._admin_row_relevant(ohlaseni))
+        self.assertTrue(dialog._admin_row_relevant(zaslani))
         self.assertEqual(ohlaseni["cas"].text(), "11:20")
         self.assertEqual(ohlaseni["upresneni"].text(), "ohlášeno na OO")
         self.assertEqual(dialog._radio_choice_value(ohlaseni["zpusob"]), "E-mail")
@@ -410,6 +420,12 @@ class AccidentFatalSevereUx1TestCase(unittest.TestCase):
         self.assertEqual(saved["cas"], "11:20")
         self.assertEqual(saved["upresneni"], "ohlášeno na OO")
         self.assertEqual(saved["zpusob"], "E-mail")
+        saved_zaslani = self._saved_rows(accident.id, OBLIGATION_POLICIE_ZASLANI)[0]
+        self.assertEqual(saved_zaslani["upresneni"], "záznam doručen")
+        self.assertEqual(
+            saved_zaslani["datum"],
+            (accident.accident_date + timedelta(days=2)).isoformat(),
+        )
 
         accident_reporting_task_service.sync_for_accident(changed)
         self.assertEqual(len(self._saved_rows(accident.id, OBLIGATION_POLICIE_OHLASENI)), 1)
