@@ -137,6 +137,59 @@ def spocitat_absolutni_ukazatele(
     )
 
 
+def uraz_patri_do_obdobi(
+    uraz: AnonymizovanyPracovniUraz,
+    obdobi: SledovaneObdobi,
+    rozhodny_den: date,
+) -> bool:
+    """Zařadí úraz jen podle známé přesnosti. Chybějící datum nedoplňuje.
+
+    Úraz se známým datem patří do období, jen když datum leží v období.
+    Úraz známý jen rokem nebo měsícem se započte jen tehdy, když sledované
+    období pokrývá celý známý úsek a ten úsek už k rozhodnému dni skončil.
+    """
+    if uraz.datum_vzniku is not None:
+        return obdobi.obsahuje(uraz.datum_vzniku)
+    zacatek, konec = _znamy_usek(uraz)
+    if zacatek is None or konec is None:
+        return False
+    if konec > rozhodny_den:
+        return False
+    return obdobi.zacatek <= zacatek and konec <= obdobi.konec
+
+
+def uraz_muze_patrit_do_obdobi(
+    uraz: AnonymizovanyPracovniUraz,
+    obdobi: SledovaneObdobi,
+    rozhodny_den: date,
+) -> bool:
+    """Řekne, zda úraz bez přesného data může do období patřit."""
+    if uraz_patri_do_obdobi(uraz, obdobi, rozhodny_den):
+        return False
+    if uraz.datum_vzniku is not None:
+        return False
+    zacatek, konec = _znamy_usek(uraz)
+    if zacatek is None or konec is None:
+        return False
+    if zacatek > rozhodny_den:
+        return False
+    return not (konec < obdobi.zacatek or zacatek > obdobi.konec)
+
+
+def _znamy_usek(
+    uraz: AnonymizovanyPracovniUraz,
+) -> tuple[date | None, date | None]:
+    from calendar import monthrange
+
+    rok = uraz.rok_vzniku
+    if rok is None:
+        return None, None
+    if uraz.mesic_vzniku is None:
+        return date(rok, 1, 1), date(rok, 12, 31)
+    posledni = monthrange(rok, uraz.mesic_vzniku)[1]
+    return date(rok, uraz.mesic_vzniku, 1), date(rok, uraz.mesic_vzniku, posledni)
+
+
 def _zkontrolovat_vstupy(
     uraz: AnonymizovanyPracovniUraz,
     obdobi: SledovaneObdobi,
@@ -214,7 +267,7 @@ def _klasifikovat(
         delsi_nez_3 = s_dpn and nad3_k_dni
         nejednoznacny = False
 
-    zapocten = uraz.datum_vzniku is not None and obdobi.obsahuje(uraz.datum_vzniku)
+    zapocten = uraz_patri_do_obdobi(uraz, obdobi, rozhodny_den)
     return KlasifikacePracovnihoUrazu(
         zapocten=zapocten,
         bez_dpn=bez_dpn,

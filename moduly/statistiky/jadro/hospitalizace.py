@@ -28,6 +28,7 @@ from moduly.statistiky.jadro.modely import (
     Hospitalizace,
     SledovaneObdobi,
 )
+from moduly.statistiky.jadro.vypocet import uraz_patri_do_obdobi
 METODA_DNU_HOSPITALIZACE_A = "a"
 METODA_DNU_HOSPITALIZACE_B = "b"
 _METODY = frozenset({METODA_DNU_HOSPITALIZACE_A, METODA_DNU_HOSPITALIZACE_B})
@@ -175,7 +176,7 @@ def _cast_urazu(
     zahrnout_den: bool,
     metoda: str,
 ) -> _Cast:
-    zapocten = uraz.datum_vzniku is not None and obdobi.obsahuje(uraz.datum_vzniku)
+    zapocten = uraz_patri_do_obdobi(uraz, obdobi, rozhodny_den)
     mnozina: set[date] = set()
     otevrene: list[tuple[date, date | None]] = []
     budouci = False

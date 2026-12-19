@@ -20,7 +20,9 @@ from moduly.statistiky.jadro.modely import (
     Hospitalizace,
     MesicniStatistickyVstup,
     ObdobiDpn,
+    RocniStatistickyVstup,
     SledovaneObdobi,
+    SouhrnnyStatistickyUdaj,
 )
 from moduly.statistiky.jadro.relativni import (
     DUVOD_CHYBEJICI_HODINY,
@@ -43,6 +45,12 @@ from moduly.statistiky.jadro.vypocet import (
     KlasifikacePracovnihoUrazu,
     klasifikovat_pracovni_uraz,
     spocitat_absolutni_ukazatele,
+    uraz_muze_patrit_do_obdobi,
+    uraz_patri_do_obdobi,
+)
+from moduly.statistiky.jadro.souhrny import (
+    doplnit_vysledek_souhrny,
+    sestavit_prispevek_souhrnu,
 )
 from moduly.statistiky.jadro.hospitalizace import (
     DUVOD_DELKA_HOSPITALIZACE_BEZ_POTVRZENI,
@@ -150,7 +158,9 @@ __all__ = [
     "DRUH_ZAVAZNY",
     "KlasifikacePracovnihoUrazu",
     "MesicniStatistickyVstup",
+    "RocniStatistickyVstup",
     "SledovaneObdobi",
+    "SouhrnnyStatistickyUdaj",
     "ZDROJ_HISTORICKY",
     "ZDROJ_KNIHA_URAZU",
     "DUVOD_CHYBEJICI_HODINY",
@@ -169,6 +179,10 @@ __all__ = [
     "sestavit_vstupy_obdobi",
     "spocitat_absolutni_ukazatele",
     "spocitat_zakladni_ukazatele",
+    "uraz_muze_patrit_do_obdobi",
+    "uraz_patri_do_obdobi",
+    "doplnit_vysledek_souhrny",
+    "sestavit_prispevek_souhrnu",
     "DUVOD_CHYBEJICI_UDAJE_DPN",
     "DUVOD_DELKA_BEZ_POTVRZENE_POUZITELNOSTI",
     "DUVOD_HISTORICKA_DELKA_BEZ_ROZLOZENI",

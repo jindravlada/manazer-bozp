@@ -59,6 +59,7 @@ from moduly.statistiky.jadro.ltif import (
 from moduly.statistiky.jadro.modely import (
     AnonymizovanyPracovniUraz,
     MesicniStatistickyVstup,
+    RocniStatistickyVstup,
     SledovaneObdobi,
 )
 from moduly.statistiky.jadro.relativni import (
@@ -255,10 +256,12 @@ def spocitat_podle_profilu(
     *,
     rozhodny_den: date,
     profil: StatistickyProfil,
+    rocni_vstupy: list[RocniStatistickyVstup] | tuple[RocniStatistickyVstup, ...] = (),
 ) -> VysledekPodleProfilu:
     """Spočítá četnost, LTIFR a LTISR podle předaného profilu.
 
     Otisk se pořídí na začátku. Pozdější změna profilu tento výsledek nemění.
+    Roční vstup se do měsíců nerozděluje.
     """
     if type(profil) is not StatistickyProfil:
         raise TypeError("Statistický profil musí být StatistickyProfil.")
@@ -273,10 +276,11 @@ def spocitat_podle_profilu(
         vstupy,
         rozhodny_den=rozhodny_den,
         koeficient=otisk.koeficient_cetnosti,
+        rocni_vstupy=rocni_vstupy,
     )
     dny = _metodicke_dny(urazy, obdobi, rozhodny_den, otisk)
     jmenovatel, duvod_jmenovatele = _jmenovatel_hodin(
-        sestavit_vstupy_obdobi(obdobi, vstupy).odpracovane_hodiny
+        sestavit_vstupy_obdobi(obdobi, vstupy, rocni_vstupy).odpracovane_hodiny
     )
     pocet, uplny, prubezny = _citatel_ltifr(urazy, obdobi, rozhodny_den, otisk)
     if prubezny:

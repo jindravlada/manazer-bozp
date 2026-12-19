@@ -15,6 +15,7 @@ from decimal import Decimal
 from moduly.statistiky.jadro.modely import (
     AnonymizovanyPracovniUraz,
     MesicniStatistickyVstup,
+    RocniStatistickyVstup,
     SledovaneObdobi,
 )
 from moduly.statistiky.jadro.obdobi_dpn import (
@@ -105,24 +106,35 @@ class ZakladniUkazatele:
 def sestavit_vstupy_obdobi(
     obdobi: SledovaneObdobi,
     vstupy: list[MesicniStatistickyVstup] | tuple[MesicniStatistickyVstup, ...],
+    rocni_vstupy: list[RocniStatistickyVstup] | tuple[RocniStatistickyVstup, ...] = (),
 ) -> VstupySledovanehoObdobi:
-    """Sestaví vážený průměr zaměstnanců a hodiny za úplné měsíce."""
+    """Sestaví vážený průměr zaměstnanců a hodiny za úplné měsíce.
+
+    Roční vstup se použije jen tehdy, když sledované období pokrývá celý rok.
+    Do měsíců se nerozděluje.
+    """
     if type(obdobi) is not SledovaneObdobi:
         raise TypeError("Sledované období musí být SledovaneObdobi.")
     mesice = _mesice_obdobi(obdobi)
     podle_mesice = _index_vstupu(vstupy)
+    podle_roku = _index_rocnich_vstupu(rocni_vstupy)
+    pokryte_roky = _roky_pokryte_rocnim_vstupem(obdobi, mesice, podle_mesice, podle_roku)
     chybejici = tuple(
         (mesic.rok, mesic.mesic)
         for mesic in mesice
-        if (mesic.rok, mesic.mesic) not in podle_mesice
+        if (mesic.rok, mesic.mesic) not in podle_mesice and mesic.rok not in pokryte_roky
     )
     uplne = tuple(mesic for mesic in mesice if mesic.uplny)
     neuplne = tuple(mesic for mesic in mesice if not mesic.uplny)
     return VstupySledovanehoObdobi(
-        prumerny_pocet_zamestnancu=_prumer_zamestnancu(mesice, podle_mesice),
+        prumerny_pocet_zamestnancu=_prumer_zamestnancu(
+            mesice, podle_mesice, podle_roku, pokryte_roky
+        ),
         odpracovane_hodiny=_hodiny_uplnych_mesicu(
             uplne,
             podle_mesice,
+            podle_roku,
+            pokryte_roky,
             obdobi_ma_neuplny_mesic=bool(neuplne),
         ),
         pocet_uplnych_mesicu=len(uplne),
@@ -138,12 +150,13 @@ def spocitat_zakladni_ukazatele(
     *,
     rozhodny_den: date,
     koeficient: Decimal | int = VYCHOZI_KOEFICIENT_CETNOSTI,
+    rocni_vstupy: list[RocniStatistickyVstup] | tuple[RocniStatistickyVstup, ...] = (),
 ) -> ZakladniUkazatele:
     """Spočítá četnosti a další základní ukazatele za celou organizaci."""
     if type(rozhodny_den) is not date:
         raise TypeError("Rozhodný den musí být datum.")
     koeficient_decimal = _koeficient(koeficient)
-    souhrn_vstupu = sestavit_vstupy_obdobi(obdobi, vstupy)
+    souhrn_vstupu = sestavit_vstupy_obdobi(obdobi, vstupy, rocni_vstupy)
     absolutni = spocitat_absolutni_ukazatele(
         urazy,
         obdobi,
@@ -272,32 +285,60 @@ def _probiha_k_rozhodnemu_dni(
 def _prumer_zamestnancu(
     mesice: tuple[_MesicVObdobi, ...],
     podle_mesice: dict[tuple[int, int], MesicniStatistickyVstup],
+    podle_roku: dict[int, RocniStatistickyVstup],
+    pokryte_roky: frozenset[int],
 ) -> DostupnyVysledek:
-    if any(_pocet_zamestnancu(mesic, podle_mesice) is None for mesic in mesice):
-        return _nedostupny(DUVOD_CHYBEJICI_POCET_ZAMESTNANCU)
     vaha = 0
     soucet = Decimal(0)
+    zapoctene_roky: set[int] = set()
     for mesic in mesice:
+        if mesic.rok in pokryte_roky:
+            if mesic.rok in zapoctene_roky:
+                continue
+            rocni = podle_roku[mesic.rok]
+            if rocni.prumerny_pocet_zamestnancu is None:
+                return _nedostupny(DUVOD_CHYBEJICI_POCET_ZAMESTNANCU)
+            dny_roku = sum(polozka.dny for polozka in mesice if polozka.rok == mesic.rok)
+            vaha += dny_roku
+            soucet += rocni.prumerny_pocet_zamestnancu * dny_roku
+            zapoctene_roky.add(mesic.rok)
+            continue
         pocet = _pocet_zamestnancu(mesic, podle_mesice)
         if pocet is None:
             return _nedostupny(DUVOD_CHYBEJICI_POCET_ZAMESTNANCU)
         vaha += mesic.dny
         soucet += pocet * mesic.dny
+    if vaha == 0:
+        return _nedostupny(DUVOD_CHYBEJICI_POCET_ZAMESTNANCU)
     return _dostupny(soucet / Decimal(vaha))
 
 
 def _hodiny_uplnych_mesicu(
     uplne: tuple[_MesicVObdobi, ...],
     podle_mesice: dict[tuple[int, int], MesicniStatistickyVstup],
+    podle_roku: dict[int, RocniStatistickyVstup],
+    pokryte_roky: frozenset[int],
     *,
     obdobi_ma_neuplny_mesic: bool,
 ) -> DostupnyVysledek:
     if not uplne:
         return _nedostupny(DUVOD_ZADNY_UPLNY_MESIC)
-    hodiny = [_hodiny_mesice(mesic, podle_mesice) for mesic in uplne]
-    if any(pocet is None for pocet in hodiny):
-        return _nedostupny(DUVOD_CHYBEJICI_HODINY)
-    soucet = sum(pocet for pocet in hodiny if pocet is not None)
+    soucet = 0
+    zapoctene_roky: set[int] = set()
+    for mesic in uplne:
+        if mesic.rok in pokryte_roky:
+            if mesic.rok in zapoctene_roky:
+                continue
+            hodiny = podle_roku[mesic.rok].odpracovane_hodiny
+            if hodiny is None:
+                return _nedostupny(DUVOD_CHYBEJICI_HODINY)
+            soucet += hodiny
+            zapoctene_roky.add(mesic.rok)
+            continue
+        pocet = _hodiny_mesice(mesic, podle_mesice)
+        if pocet is None:
+            return _nedostupny(DUVOD_CHYBEJICI_HODINY)
+        soucet += pocet
     if obdobi_ma_neuplny_mesic:
         return DostupnyVysledek(
             hodnota=soucet,
@@ -353,6 +394,39 @@ def _mesice_obdobi(obdobi: SledovaneObdobi) -> tuple[_MesicVObdobi, ...]:
         else:
             mesic += 1
     return tuple(nalezene)
+
+
+def _index_rocnich_vstupu(
+    vstupy: list[RocniStatistickyVstup] | tuple[RocniStatistickyVstup, ...],
+) -> dict[int, RocniStatistickyVstup]:
+    podle_roku: dict[int, RocniStatistickyVstup] = {}
+    for vstup in vstupy:
+        if type(vstup) is not RocniStatistickyVstup:
+            raise TypeError("Roční vstup musí být RocniStatistickyVstup.")
+        if vstup.rok in podle_roku:
+            raise ValueError("Roční vstup je pro stejný rok uveden vícekrát.")
+        podle_roku[vstup.rok] = vstup
+    return podle_roku
+
+
+def _roky_pokryte_rocnim_vstupem(
+    obdobi: SledovaneObdobi,
+    mesice: tuple[_MesicVObdobi, ...],
+    podle_mesice: dict[tuple[int, int], MesicniStatistickyVstup],
+    podle_roku: dict[int, RocniStatistickyVstup],
+) -> frozenset[int]:
+    pokryte: set[int] = set()
+    for rok, vstup in podle_roku.items():
+        if not _rok_plne_pokryt(obdobi, rok):
+            continue
+        if any(klic[0] == rok for klic in podle_mesice):
+            raise ValueError("Měsíční a roční vstup téhož roku se nesmí překrývat.")
+        pokryte.add(rok)
+    return frozenset(pokryte)
+
+
+def _rok_plne_pokryt(obdobi: SledovaneObdobi, rok: int) -> bool:
+    return obdobi.zacatek <= date(rok, 1, 1) and date(rok, 12, 31) <= obdobi.konec
 
 
 def _index_vstupu(

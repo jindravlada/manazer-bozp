@@ -104,6 +104,81 @@ class MesicniStatistickyVstup:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class RocniStatistickyVstup:
+    """Roční vstup za celou organizaci. Do měsíců se nerozděluje."""
+
+    rok: int
+    prumerny_pocet_zamestnancu: Decimal | None = None
+    odpracovane_hodiny: int | None = None
+
+    def __post_init__(self) -> None:
+        if type(self.rok) is not int or self.rok < 1 or self.rok > 9999:
+            raise ValueError("Rok musí být v rozsahu 1 až 9999.")
+        object.__setattr__(
+            self,
+            "prumerny_pocet_zamestnancu",
+            _volitelny_pocet_zamestnancu(self.prumerny_pocet_zamestnancu),
+        )
+        object.__setattr__(
+            self,
+            "odpracovane_hodiny",
+            _volitelne_hodiny(self.odpracovane_hodiny),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class SouhrnnyStatistickyUdaj:
+    """Měsíční nebo roční agregace. Nevytváří jednotlivé úrazy."""
+
+    rok: int
+    mesic: int | None = None
+    pocet_celkem: int | None = None
+    pocet_bez_dpn: int | None = None
+    pocet_s_dpn: int | None = None
+    pocet_dpn_delsi_nez_3: int | None = None
+    pocet_zavaznych: int | None = None
+    pocet_smrtelnych: int | None = None
+    dny_dpn: int | None = None
+    pocet_zsu: int | None = None
+    pocet_umrti: int | None = None
+    dny_hospitalizace: int | None = None
+    prumerna_delka_ukoncene_dpn: Decimal | None = None
+    klasifikace_zdroju: str | None = None
+    klasifikace_pricin: str | None = None
+
+    def __post_init__(self) -> None:
+        if type(self.rok) is not int or self.rok < 1 or self.rok > 9999:
+            raise ValueError("Rok musí být v rozsahu 1 až 9999.")
+        if self.mesic is not None and (
+            type(self.mesic) is not int or self.mesic < 1 or self.mesic > 12
+        ):
+            raise ValueError("Měsíc musí být v rozsahu 1 až 12, nebo chybět.")
+        for nazev in (
+            "pocet_celkem",
+            "pocet_bez_dpn",
+            "pocet_s_dpn",
+            "pocet_dpn_delsi_nez_3",
+            "pocet_zavaznych",
+            "pocet_smrtelnych",
+            "dny_dpn",
+            "pocet_zsu",
+            "pocet_umrti",
+            "dny_hospitalizace",
+        ):
+            hodnota = getattr(self, nazev)
+            if hodnota is not None and (type(hodnota) is not int or hodnota < 0):
+                raise ValueError(f"{nazev} musí být nezáporné celé číslo, nebo chybět.")
+        if self.prumerna_delka_ukoncene_dpn is not None:
+            if type(self.prumerna_delka_ukoncene_dpn) is not Decimal:
+                raise TypeError("Průměrná délka ukončené DPN musí být Decimal, nebo chybět.")
+            if (
+                not self.prumerna_delka_ukoncene_dpn.is_finite()
+                or self.prumerna_delka_ukoncene_dpn < 0
+            ):
+                raise ValueError("Průměrná délka ukončené DPN nesmí být záporná.")
+
+
 def _volitelny_pocet_zamestnancu(value: Decimal | int | str | None) -> Decimal | None:
     if value is None:
         return None
@@ -231,11 +306,25 @@ class AnonymizovanyPracovniUraz:
     stav_hospitalizace: str | None = None
     hospitalizace: tuple[Hospitalizace, ...] = ()
     dalsi_obdobi_dpn: tuple[ObdobiDpn, ...] = ()
+    rok_vzniku: int | None = None
+    mesic_vzniku: int | None = None
 
     def __post_init__(self) -> None:
         _volitelne_datum(self.datum_vzniku, "Datum vzniku")
         _volitelne_datum(self.dpn_od, "Začátek DPN")
         _volitelne_datum(self.dpn_do, "Konec DPN")
+        if self.rok_vzniku is not None:
+            if type(self.rok_vzniku) is not int or self.rok_vzniku < 1 or self.rok_vzniku > 9999:
+                raise ValueError("Rok vzniku musí být v rozsahu 1 až 9999, nebo chybět.")
+        if self.mesic_vzniku is not None:
+            if type(self.mesic_vzniku) is not int or self.mesic_vzniku < 1 or self.mesic_vzniku > 12:
+                raise ValueError("Měsíc vzniku musí být v rozsahu 1 až 12, nebo chybět.")
+        if self.datum_vzniku is not None and self.rok_vzniku is not None:
+            if self.datum_vzniku.year != self.rok_vzniku:
+                raise ValueError("Datum vzniku musí patřit do uvedeného roku.")
+        if self.datum_vzniku is not None and self.mesic_vzniku is not None:
+            if self.datum_vzniku.month != self.mesic_vzniku:
+                raise ValueError("Datum vzniku musí patřit do uvedeného měsíce.")
         object.__setattr__(self, "zdroj", _zdroj(self.zdroj))
         if type(self.druh_urazu) is not str:
             raise TypeError("Druh úrazu musí být text.")

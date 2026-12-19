@@ -22,6 +22,7 @@ from moduly.statistiky.jadro.dny_dpn import (
 from moduly.statistiky.jadro.modely import (
     AnonymizovanyPracovniUraz,
     MesicniStatistickyVstup,
+    RocniStatistickyVstup,
     SledovaneObdobi,
 )
 from moduly.statistiky.jadro.relativni import (
@@ -87,6 +88,7 @@ def spocitat_ltif(
     rozhodny_den: date,
     rozsah: str = ROZSAH_VSECHNY_DPN,
     koeficient: Decimal | int = VYCHOZI_KOEFICIENT_LTIF,
+    rocni_vstupy: list[RocniStatistickyVstup] | tuple[RocniStatistickyVstup, ...] = (),
 ) -> UkazateleLtif:
     """Spočítá LTIFR a LTISR ze souhrnu období, ne z průměru měsíců.
 
@@ -100,7 +102,7 @@ def spocitat_ltif(
         raise TypeError("Rozhodný den musí být datum.")
     koeficient_decimal = _koeficient(koeficient)
     jmenovatel, duvod_jmenovatele = _jmenovatel_hodin(
-        sestavit_vstupy_obdobi(obdobi, vstupy).odpracovane_hodiny
+        sestavit_vstupy_obdobi(obdobi, vstupy, rocni_vstupy).odpracovane_hodiny
     )
     pocet_a, uplny_a = _pocet_kvalifikovanych(urazy, obdobi, rozhodny_den, nad_tri=False)
     pocet_b, uplny_b = _pocet_kvalifikovanych(urazy, obdobi, rozhodny_den, nad_tri=True)
