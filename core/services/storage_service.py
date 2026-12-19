@@ -171,6 +171,7 @@ class StorageService:
             root / "moduly" / "rizeni_rizik" / "templates",
             root / "moduly" / "testy" / "templates",
             root / "moduly" / "vysetrovani_mu" / "templates",
+            root / "moduly" / "statistiky" / "templates",
         ]
 
     def ensure_default_templates(self) -> None:
