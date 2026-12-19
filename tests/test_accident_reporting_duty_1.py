@@ -462,10 +462,15 @@ class AccidentReportingDuty1TestCase(unittest.TestCase):
 
         from core.database.session import get_session
         from moduly.kniha_urazu.modely.investigation import AccidentInvestigation
+        from moduly.ukoly.modely.task import Task
 
-        with patch.object(accident_service.repository, "add", side_effect=RuntimeError("add fail")):
+        with patch.object(
+            accident_service,
+            "_make_number",
+            side_effect=RuntimeError("number fail"),
+        ):
             with self.assertRaises(RuntimeError):
-                self._create_new(vrchni_dozor="OIP", name="Selhání add")
+                self._create_new(vrchni_dozor="OIP", name="Selhání zápisu")
 
         with get_session() as session:
             self.assertEqual(session.scalar(select(func.count()).select_from(Accident)), 0)
@@ -473,6 +478,7 @@ class AccidentReportingDuty1TestCase(unittest.TestCase):
                 session.scalar(select(func.count()).select_from(AccidentInvestigation)),
                 0,
             )
+            self.assertEqual(session.scalar(select(func.count()).select_from(Task)), 0)
 
         with patch(
             "moduly.kniha_urazu.sluzby.accident_reporting_task_service"
