@@ -6,8 +6,6 @@ import html
 import importlib
 import os
 import re
-import shutil
-import subprocess
 import unittest
 import zipfile
 import xml.etree.ElementTree as ET
@@ -17,8 +15,8 @@ from unittest.mock import patch
 
 from sqlalchemy import text
 
+from tests.libreoffice_pdf import pdf_page_count, pdf_plain_text
 from tests.temp_dir_helpers import create_tracked_temp_dir
-from tests.writable_temp import writable_test_directory
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -95,81 +93,11 @@ def _odt_text(path: Path) -> str:
 
 
 def _pdf_page_count(odt_path: Path) -> int:
-    soffice = shutil.which("libreoffice") or shutil.which("soffice")
-    if not soffice:
-        raise AssertionError("LibreOffice není k dispozici pro ověření počtu stran.")
-    work = writable_test_directory("manazer-bozp-export-test")
-    try:
-        source = work / odt_path.name
-        shutil.copy2(odt_path, source)
-        completed = subprocess.run(
-            [
-                soffice,
-                "--headless",
-                "--norestore",
-                "--convert-to",
-                "pdf",
-                "--outdir",
-                str(work),
-                str(source),
-            ],
-            check=False,
-            capture_output=True,
-            timeout=120,
-        )
-        pdf_path = work / f"{source.stem}.pdf"
-        if completed.returncode != 0 or not pdf_path.exists():
-            detail = (completed.stdout or b"").decode("utf-8", errors="replace")[-500:]
-            detail += (completed.stderr or b"").decode("utf-8", errors="replace")[-500:]
-            raise AssertionError(f"ODT se nepodařilo otevřít v LibreOffice.\n{detail}")
-        pages = len(re.findall(rb"/Type\s*/Page(?!s)", pdf_path.read_bytes()))
-        if pages <= 0:
-            raise AssertionError("PDF přehledu neobsahuje žádnou stranu.")
-        return pages
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
+    return pdf_page_count(odt_path)
 
 
 def _pdf_plain_text(odt_path: Path) -> str:
-    soffice = shutil.which("libreoffice") or shutil.which("soffice")
-    pdftotext = shutil.which("pdftotext")
-    if not soffice or not pdftotext:
-        raise AssertionError("LibreOffice nebo pdftotext není k dispozici.")
-    work = writable_test_directory("manazer-bozp-export-test")
-    try:
-        source = work / odt_path.name
-        shutil.copy2(odt_path, source)
-        completed = subprocess.run(
-            [
-                soffice,
-                "--headless",
-                "--norestore",
-                "--convert-to",
-                "pdf",
-                "--outdir",
-                str(work),
-                str(source),
-            ],
-            check=False,
-            capture_output=True,
-            timeout=120,
-        )
-        pdf_path = work / f"{source.stem}.pdf"
-        if completed.returncode != 0 or not pdf_path.exists():
-            detail = (completed.stderr or b"").decode("utf-8", errors="replace")[-500:]
-            raise AssertionError(f"ODT se nepodařilo převést do PDF.\n{detail}")
-        extracted = subprocess.run(
-            [pdftotext, "-enc", "UTF-8", "-layout", str(pdf_path), "-"],
-            check=False,
-            capture_output=True,
-            timeout=30,
-        )
-        if extracted.returncode != 0:
-            detail = (extracted.stderr or b"").decode("utf-8", errors="replace")[-500:]
-            raise AssertionError(f"Z PDF nešlo přečíst text.\n{detail}")
-        return extracted.stdout.decode("utf-8")
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
+    return pdf_plain_text(odt_path)
 
 
 def _table_xml(xml: str, name: str) -> str:
