@@ -496,7 +496,7 @@ class StatistikyKvalitaDatTest(unittest.TestCase):
         panel.oblast.setCurrentIndex(panel.oblast.findData(OBLAST_URAZY))
         self._app.processEvents()
         self.assertFalse(page.ovladani.isHidden())
-        self.assertEqual(APP_VERSION, "4.3.1")
+        self.assertEqual(APP_VERSION, "4.4.0")
         page.deleteLater()
 
     def test_dvojklik_otevre_existujici_editor(self) -> None:

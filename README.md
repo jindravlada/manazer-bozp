@@ -1,6 +1,6 @@
-# Manažer BOZP 4.3.1
+# Manažer BOZP 4.4.0
 
-Aktuální verze: 4.3.1
+Aktuální verze: 4.4.0
 
 ### 🎬 Videonávody a ukázky programu
 
@@ -10,7 +10,7 @@ Na oficiálním YouTube kanálu najdete představení Manažera BOZP, ukázky je
 
 ## 📥 Stažení aplikace
 
-Hotovou aplikaci není nutné sestavovat ze zdrojových kódů. Ke stažení je verze 4.3.1 z 15. 12. 2026 pro Linux i Windows. Před aktualizací vytvořte úplnou zálohu ve Správě dat a uložte ji mimo datový adresář aplikace.
+Hotovou aplikaci není nutné sestavovat ze zdrojových kódů. Ke stažení je poslední zveřejněné vydání 4.3.1 z 15. 12. 2026. Balíčky verze 4.4.0 se teprve připravují. Před aktualizací vytvořte úplnou zálohu ve Správě dat a uložte ji mimo datový adresář aplikace.
 
 ### Linux
 
@@ -26,9 +26,15 @@ Po stažení nastavte soubor jako spustitelný a spusťte jej.
 
 Tento balíček je sestavený na Ubuntu 22.04 pro starší Linux. Po stažení ho rovněž nastavte jako spustitelný.
 
+Připravovaný soubor verze 4.4.0: `Manazer-BOZP-4.4.0-x86_64.AppImage`.
+
+AppImage verze 4.4.0 zatím není dostupný.
+
 ### Windows
 
-**Manažer BOZP 4.3.1 – instalační program**
+**Poslední dostupná verze: Manažer BOZP 4.3.1 – instalační program**
+
+Instalátor verze 4.4.0 zatím není dostupný.
 
 [⬇️ Stáhnout Manažer BOZP pro Windows](https://github.com/jindravlada/manazer-bozp/releases/download/v4.3.1/Manazer_BOZP_4_3_1_Setup.exe)
 
@@ -49,6 +55,7 @@ Aplikace v současné verzi pokrývá zejména tyto oblasti:
 - prověrky BOZP,
 - právní požadavky,
 - knihu úrazů a vyšetřování mimořádných událostí,
+- statistiky a přehledy,
 - řízení rizik,
 - úkoly,
 - kontroly,
@@ -125,7 +132,7 @@ Sestavení na Windows předpokládá:
 
 Sestavení se spouští skriptem `build_windows.bat`. Skript hledá `ISCC.exe` na `PATH` nebo v běžném umístění Inno Setup 6.
 
-Instalátor 4.3.1 byl na Windows sestaven a prakticky ověřen. Automatizované testy se na Windows nespouštějí. Poslední kompletní modulová regrese doběhla 14. 12. 2026. Tři testy převodu do PDF zůstaly neověřené, protože v tom běhu nebyl dostupný LibreOffice. Další tři neúspěchy byly zastaralá očekávání testů pomocníka vydání; po jejich úpravě se ověřil jen tento modul, ne celá sada znovu. Pád jednoprocesového `python -m tests` zůstává nevyřešený.
+Instalátor 4.3.1 byl na Windows sestaven a prakticky ověřen. Instalátor 4.4.0 se zatím nesestavoval. Automatizované testy se na Windows nespouštějí. Poslední kompletní modulová regrese doběhla 19. 12. 2026. Tři testy převodu do PDF zůstaly neověřené kvůli vypršení času při spouštění LibreOffice ze snapu. Tři další neúspěšné testy se poté upravily a jejich moduly prošly cíleně. Kompletní regrese se po této úpravě znovu nespouštěla. Pád jednoprocesového `python -m tests` zůstává nevyřešený.
 
 ## Data
 

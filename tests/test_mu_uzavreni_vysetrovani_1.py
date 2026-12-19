@@ -132,7 +132,7 @@ class MuUzavreniVysetrovani1TestCase(unittest.TestCase):
         dialog.deleteLater()
 
     def test_version_stays(self) -> None:
-        self.assertEqual(APP_VERSION, "4.3.1")
+        self.assertEqual(APP_VERSION, "4.4.0")
 
     def test_new_file_closes_in_one_transaction(self) -> None:
         closed = mu_investigation_service.close_investigation(

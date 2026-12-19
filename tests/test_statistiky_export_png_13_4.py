@@ -130,7 +130,7 @@ class StatistikyExportPng134Test(unittest.TestCase):
         return obrazek
 
     def test_verze_zustava_a_stavajici_ukladani_zustava(self) -> None:
-        self.assertEqual(APP_VERSION, "4.3.1")
+        self.assertEqual(APP_VERSION, "4.4.0")
         self.assertTrue(hasattr(OknoStatistickehoGrafu, "ulozit_png"))
         self.assertTrue(hasattr(OknoStatistickehoGrafu, "kopirovat"))
         self.assertTrue(hasattr(OknoStatistickehoGrafu, "pixmap_grafu"))

@@ -237,7 +237,7 @@ class CzIscoUrazuKvalitaTest(unittest.TestCase):
         self.assertEqual(len(self.accident_service.get_all()), 1)
 
     def test_verze_zustava(self) -> None:
-        self.assertEqual(APP_VERSION, "4.3.1")
+        self.assertEqual(APP_VERSION, "4.4.0")
 
     def test_dialog_ulozi_cz_isco_z_druhu_prace(self) -> None:
         from moduly.kniha_urazu.ui.accident_dialog import AccidentDialog

@@ -114,7 +114,7 @@ class StatistikyExportCsv132Test(unittest.TestCase):
             return list(csv.reader(soubor, delimiter=";"))
 
     def test_verze_zustava(self) -> None:
-        self.assertEqual(APP_VERSION, "4.3.1")
+        self.assertEqual(APP_VERSION, "4.4.0")
 
     def test_csv_ma_bom_strednik_diakritiku_a_metadata(self) -> None:
         self._create()

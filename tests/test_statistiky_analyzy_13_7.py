@@ -165,7 +165,7 @@ class StatistikyAnalyzy137Test(unittest.TestCase):
         return next(radek for radek in analyza.radky if radek[sloupec] == kategorie)
 
     def test_verze_zustava(self) -> None:
-        self.assertEqual(APP_VERSION, "4.3.1")
+        self.assertEqual(APP_VERSION, "4.4.0")
 
     def test_nula_se_lisi_od_nezjisteneho_udaje(self) -> None:
         self.assertIsNone(normalizovat_dobu_od_zacatku_smeny(""))

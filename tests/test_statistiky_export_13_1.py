@@ -158,7 +158,7 @@ class StatistikyExport131Test(unittest.TestCase):
         raise AssertionError(f"Přehled {klic} ve snímku chybí.")
 
     def test_verze_zustava_a_nastaveni_se_neexportuje(self) -> None:
-        self.assertEqual(APP_VERSION, "4.3.1")
+        self.assertEqual(APP_VERSION, "4.4.0")
         klice = [klic for klic, _nazev in EXPORTNI_PREHLEDY]
         self.assertNotIn("nastaveni", klice)
         self.assertEqual(len(klice), 7)

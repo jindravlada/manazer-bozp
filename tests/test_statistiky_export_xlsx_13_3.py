@@ -121,7 +121,7 @@ class StatistikyExportXlsx133Test(unittest.TestCase):
         raise AssertionError(f"Ukazatel {nazev} v listu chybí.")
 
     def test_verze_zustava_a_zavislost_je_v_requirements(self) -> None:
-        self.assertEqual(APP_VERSION, "4.3.1")
+        self.assertEqual(APP_VERSION, "4.4.0")
         pozadavky = Path("requirements.txt").read_text(encoding="utf-8")
         self.assertIn("openpyxl==3.1.5", pozadavky)
         notices = Path("THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")

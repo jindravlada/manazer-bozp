@@ -82,7 +82,7 @@ def _save(row):
 
 class TaskDeleteServiceTestCase(unittest.TestCase):
     def test_version_stays(self) -> None:
-        self.assertEqual(APP_VERSION, "4.3.1")
+        self.assertEqual(APP_VERSION, "4.4.0")
 
     def test_manual_incomplete_task_is_deleted(self) -> None:
         kept = task_service.create_task(title="Ponechaný úkol")

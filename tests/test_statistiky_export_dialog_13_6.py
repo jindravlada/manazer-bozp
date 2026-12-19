@@ -141,7 +141,7 @@ class StatistikyExportDialog136Test(unittest.TestCase):
             return dialog.exportovat()
 
     def test_verze_zustava_a_tlacitko_export_je_na_strance(self) -> None:
-        self.assertEqual(APP_VERSION, "4.3.1")
+        self.assertEqual(APP_VERSION, "4.4.0")
         page = self._page()
         self.assertEqual(page.export_btn.text(), "Export")
         self.assertTrue(page.export_btn.isEnabled())

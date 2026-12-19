@@ -155,7 +155,7 @@ class StatistikyExportOdt135Test(unittest.TestCase):
         return tabulky
 
     def test_verze_zustava_a_sablona_je_soucasti_aplikace(self) -> None:
-        self.assertEqual(APP_VERSION, "4.3.1")
+        self.assertEqual(APP_VERSION, "4.4.0")
         bundled = (
             Path("moduly/statistiky/templates/exporty") / TEMPLATE_NAME
         )
