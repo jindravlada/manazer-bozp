@@ -217,9 +217,21 @@ class TabZamestnanec(QWidget):
             "vztah_k_zamestnavateli_detail": "",
             "den_vzniku_pravniho_vztahu": self.den_vzniku_pravniho_vztahu.get_date(),
             "druh_vykonavane_prace": self.druh_vykonavane_prace.value(),
-            "cz_isco_kod": "",
-            "cz_isco_nazev": "",
+            "cz_isco_kod": self._cz_isco_kod(),
+            "cz_isco_nazev": self._cz_isco_nazev(),
         }
+
+    def _cz_isco_kod(self) -> str:
+        nalezena = kniha_urazu_ciselnik_service.najdi_cz_isco(
+            self.druh_vykonavane_prace.value()
+        )
+        return "" if nalezena is None else nalezena["kod"]
+
+    def _cz_isco_nazev(self) -> str:
+        nalezena = kniha_urazu_ciselnik_service.najdi_cz_isco(
+            self.druh_vykonavane_prace.value()
+        )
+        return "" if nalezena is None else nalezena["nazev"]
 
     def load_data(self, accident):
         self.jmeno_prijmeni.setText(accident.jmeno_prijmeni or "")

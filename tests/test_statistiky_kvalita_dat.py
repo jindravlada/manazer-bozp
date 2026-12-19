@@ -22,12 +22,23 @@ from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import QApplication, QHeaderView, QLabel, QPushButton
 
 from core.version import APP_VERSION
+from moduly.kniha_urazu.modely.accident import (
+    STAV_HOSPITALIZACE_ANO,
+    STAV_HOSPITALIZACE_NE,
+    STAV_HOSPITALIZACE_NEZJISTENO,
+)
 from moduly.nastaveni.constants.workplace_hierarchy_constants import (
     WORKPLACE_ITEM_TYPE_OPERATION,
     WORKPLACE_ITEM_TYPE_WORKPLACE,
 )
-from moduly.statistiky.jadro.druhy import DRUH_S_DPN_DELSI_NEZ_3
-from moduly.statistiky.jadro.hospitalizace import DUVOD_NEZNAMA_HOSPITALIZACE
+from moduly.statistiky.jadro.dny_dpn import STAV_NEUPLNY as STAV_VYPOCTU_NEUPLNY
+from moduly.statistiky.jadro.druhy import DRUH_S_DPN_DELSI_NEZ_3, DRUH_SMRTELNY
+from moduly.statistiky.jadro.hospitalizace import (
+    DUVOD_HOSPITALIZACE_BEZ_DELKY,
+    DUVOD_NEZNAMA_HOSPITALIZACE,
+    DUVOD_ROZPOR_HOSPITALIZACE,
+    spocitat_hospitalizaci,
+)
 from moduly.statistiky.jadro.kvalita_dat import (
     OBLAST_HISTORIE,
     OBLAST_NEJEDNOZNACNE,
@@ -43,10 +54,23 @@ from moduly.statistiky.jadro.kvalita_dat import (
     sestavit_oblast,
 )
 from moduly.statistiky.jadro.modely import SledovaneObdobi
+from moduly.statistiky.jadro.nasledky_urazu import (
+    DUVOD_NEZJISTENE_UMRTI_URAZU,
+    DUVOD_NEZJISTENE_ZSU_URAZU,
+    DUVOD_ROZPOR_UMRTI_SMRTELNY,
+    DUVOD_UMRTI_URAZU_BEZ_DATA,
+    DUVOD_ZSU_URAZU_BEZ_DATA,
+    NasledkyPracovnihoUrazu,
+    spocitat_nasledky_urazu,
+)
 from moduly.statistiky.jadro.nemoci import (
     DUVOD_NEZJISTENA_DPN,
     DUVOD_NEZJISTENE_UMRTI,
     DUVOD_NEZJISTENE_ZSU,
+    DUVOD_UMRTI_BEZ_DATA,
+    DUVOD_ZAZNAM_UMRTI_NEMOCI_NEZJISTENO,
+    DUVOD_ZAZNAM_ZSU_NEMOCI_NEZJISTENO,
+    DUVOD_ZSU_BEZ_DATA,
     STAV_ANO,
     STAV_NE,
     STAV_NEZJISTENO,
@@ -57,12 +81,14 @@ from moduly.statistiky.jadro.relativni import (
     DUVOD_CHYBEJICI_POCET_ZAMESTNANCU,
 )
 from moduly.statistiky.jadro.souhrny import DUVOD_CHYBEJICI_UDAJ_SOUHRNU
+from moduly.statistiky.sluzby.nemoci_souvisejici import spocitat_evidenci
 from moduly.statistiky.sluzby.spolecne_vyhodnoceni import (
     DUVOD_NEURCENY_URAZ,
     DUVOD_PREKRYV_KNIHY,
     REZIM_SPOLECNA,
     REZIM_ZIVA,
 )
+from moduly.statistiky.sluzby.ziva_evidence import nacti_urazy
 from moduly.statistiky.ui.statistiky_page import ZALOZKY
 
 CZ_ISCO = "7223 – Seřizovači a obsluha obráběcích strojů (kromě dřevoobráběcích)"
@@ -88,6 +114,7 @@ class StatistikyKvalitaDatTest(unittest.TestCase):
         session_module.dispose_database_engine()
         session_module.reconfigure_database_engine(force=True)
         self.session = session_module
+        self.database = storage_module.storage_service.database_path
         from core.database.database_initializer import initialize_database
 
         initialize_database()
@@ -152,6 +179,36 @@ class StatistikyKvalitaDatTest(unittest.TestCase):
         ):
             return self.accident_service.create_accident(**data)
 
+    def _uplny_uraz(self, **kwargs):
+        data = {
+            "pohlavi": "Muž",
+            "datum_narozeni": date(1990, 1, 1),
+            "den_vzniku_pravniho_vztahu": date(2020, 1, 1),
+            "druh_vykonavane_prace": CZ_ISCO,
+            "druh_zraneni": "odřenina",
+            "zranena_cast_tela": "Levé zápěstí",
+            "cinnost_pri_urazu": "údržba",
+            "zdroj_urazu": "žebřík",
+            "pricina_urazu": "pád",
+            "misto_urazu": "dílna",
+            "accident_time": "08:30",
+            "stav_hospitalizace": STAV_HOSPITALIZACE_NEZJISTENO,
+            "zsu_stav": STAV_NEZJISTENO,
+            "umrti_dusledek_stav": STAV_NEZJISTENO,
+        }
+        data.update(kwargs)
+        return self._create(**data)
+
+    def _hospitalizace(self, zacatek: date, konec: date) -> list[dict]:
+        return [
+            {
+                "period_id": None,
+                "zahajeni": zacatek,
+                "ukonceni": konec,
+                "odstranit": False,
+            }
+        ]
+
     def test_jadro_rozlisi_uplne_neuplne_a_rozporne(self) -> None:
         oblast = sestavit_oblast(
             "zkouska",
@@ -183,6 +240,10 @@ class StatistikyKvalitaDatTest(unittest.TestCase):
         self.assertEqual(nalez.stav, STAV_NEUPLNY)
         self.assertIn("Chybí pohlaví.", nalez.duvody)
         self.assertIn("Chybí CZ-ISCO.", nalez.duvody)
+        self.assertNotIn("Stav ztížení společenského uplatnění: nezjištěno.", nalez.duvody)
+        self.assertNotIn("Stav úmrtí v důsledku pracovního úrazu: nezjištěno.", nalez.duvody)
+        self.assertNotIn(DUVOD_NEZNAMA_HOSPITALIZACE, nalez.duvody)
+        self.assertNotIn("U části úrazů", " ".join(nalez.duvody))
         mimo = self._prehled(
             obdobi=SledovaneObdobi(date(2026, 1, 1), date(2026, 1, 31))
         ).oblast(OBLAST_URAZY)
@@ -275,8 +336,10 @@ class StatistikyKvalitaDatTest(unittest.TestCase):
         self.assertEqual(oblast.uplnost, 0.5)
         duvody = oblast.nalezy[0].duvody
         self.assertIn(DUVOD_NEZJISTENA_DPN, duvody)
-        self.assertIn(DUVOD_NEZJISTENE_ZSU, duvody)
-        self.assertIn(DUVOD_NEZJISTENE_UMRTI, duvody)
+        self.assertNotIn(DUVOD_ZAZNAM_ZSU_NEMOCI_NEZJISTENO, duvody)
+        self.assertNotIn(DUVOD_ZAZNAM_UMRTI_NEMOCI_NEZJISTENO, duvody)
+        self.assertNotIn(DUVOD_NEZJISTENE_ZSU, duvody)
+        self.assertNotIn(DUVOD_NEZJISTENE_UMRTI, duvody)
         mimo = self._prehled(
             obdobi=SledovaneObdobi(date(2026, 1, 1), date(2026, 1, 31))
         ).oblast(OBLAST_NEMOCI)
@@ -308,16 +371,14 @@ class StatistikyKvalitaDatTest(unittest.TestCase):
             umrti_stav=STAV_NE,
         )
         oblast = self._prehled().oblast(OBLAST_NEMOCI)
-        self.assertEqual(oblast.celkem, 2)
+        self.assertEqual(oblast.celkem, 1)
         self.assertEqual(oblast.uplne, 1)
-        self.assertEqual(oblast.neuplne, 1)
-        self.assertIn("uznání 12.11.2025", oblast.nalezy[0].identifikace)
-        self.assertIn(DUVOD_NEZJISTENE_ZSU, oblast.nalezy[0].duvody)
+        self.assertEqual(oblast.neuplne, 0)
+        self.assertEqual(oblast.nalezy, ())
         leden = self._prehled(
             obdobi=SledovaneObdobi(date(2026, 1, 1), date(2026, 1, 31))
         ).oblast(OBLAST_NEMOCI)
-        self.assertEqual(leden.celkem, 1)
-        self.assertIn("uznání 12.11.2025", leden.nalezy[0].identifikace)
+        self.assertEqual(leden.celkem, 0)
 
     def test_zamestnanci_k_dnesku_bez_casovych_filtru(self) -> None:
         provoz = self.settings.save_workplace(
@@ -404,12 +465,10 @@ class StatistikyKvalitaDatTest(unittest.TestCase):
             panel.tabulka.horizontalHeader().sectionResizeMode(2),
             QHeaderView.ResizeMode.Stretch,
         )
-        self.assertEqual(
-            kratky_duvod(DUVOD_NEZNAMA_HOSPITALIZACE),
-            "Nezjištěný stav hospitalizace",
-        )
+        self.assertEqual(kratky_duvod("Chybí pohlaví."), "Chybí pohlaví")
         skupiny = [popisek for popisek, _pocet in panel.graf._skupiny]
-        self.assertIn("Nezjištěný stav hospitalizace", skupiny)
+        self.assertIn("Chybí pohlaví", skupiny)
+        self.assertNotIn("Nezjištěný stav hospitalizace", skupiny)
         self.assertNotIn(DUVOD_NEZNAMA_HOSPITALIZACE, skupiny)
         self.assertLessEqual(
             panel.oblast.width(),
@@ -463,3 +522,139 @@ class StatistikyKvalitaDatTest(unittest.TestCase):
             panel._otevrit_zamestnance(worker.id)
             worker_dialog.assert_called_once()
         page.deleteLater()
+
+    def test_nezjisteno_a_ne_u_nasledku_nejsou_nalez_kvality(self) -> None:
+        self._uplny_uraz()
+        self._uplny_uraz(
+            osobni_cislo="2",
+            stav_hospitalizace=STAV_HOSPITALIZACE_NE,
+            zsu_stav=STAV_NE,
+            umrti_dusledek_stav=STAV_NE,
+        )
+        oblast = self._prehled().oblast(OBLAST_URAZY)
+        self.assertEqual(oblast.celkem, 2)
+        self.assertEqual(oblast.uplne, 2)
+        self.assertEqual(oblast.neuplne, 0)
+        self.assertEqual(oblast.uplnost, 1)
+        self.assertEqual(oblast.nalezy, ())
+
+        nactene = nacti_urazy(self.obdobi, rozhodny_den=self.dnes)
+        hospitalizace = spocitat_hospitalizaci(
+            tuple(polozka.uraz for polozka in nactene),
+            self.obdobi,
+            rozhodny_den=self.dnes,
+        )
+        self.assertEqual(hospitalizace.pocet_urazu.stav, STAV_VYPOCTU_NEUPLNY)
+        self.assertIn(DUVOD_NEZNAMA_HOSPITALIZACE, hospitalizace.pocet_urazu.duvod or "")
+        nasledky = spocitat_nasledky_urazu(
+            tuple(polozka.nasledky for polozka in nactene),
+            self.obdobi,
+            rozhodny_den=self.dnes,
+        )
+        self.assertEqual(nasledky.pocet_zsu.stav, STAV_VYPOCTU_NEUPLNY)
+        self.assertEqual(nasledky.pocet_zsu.duvod, DUVOD_NEZJISTENE_ZSU_URAZU)
+        self.assertEqual(nasledky.pocet_umrti.duvod, DUVOD_NEZJISTENE_UMRTI_URAZU)
+
+        self.nemoci.ulozit_nemoc(
+            datum_uznani=date(2026, 6, 15),
+            rozhodny_den=self.dnes,
+            dpn_stav=STAV_NE,
+            zsu_stav=STAV_NEZJISTENO,
+            umrti_stav=STAV_NEZJISTENO,
+        )
+        self.nemoci.ulozit_nemoc(
+            datum_uznani=date(2026, 6, 16),
+            rozhodny_den=self.dnes,
+            dpn_stav=STAV_NE,
+            zsu_stav=STAV_NE,
+            umrti_stav=STAV_NE,
+        )
+        nemoci = self._prehled().oblast(OBLAST_NEMOCI)
+        self.assertEqual(nemoci.celkem, 2)
+        self.assertEqual(nemoci.uplne, 2)
+        self.assertEqual(nemoci.nalezy, ())
+        vypocet = spocitat_evidenci(self.obdobi, rozhodny_den=self.dnes)
+        self.assertIn(DUVOD_NEZJISTENE_ZSU, vypocet.pocet_zsu.duvod or "")
+        self.assertIn(DUVOD_NEZJISTENE_UMRTI, vypocet.pocet_umrti.duvod or "")
+
+    def test_stav_ano_kontroluje_potrebne_udaje(self) -> None:
+        bez_udaju = self._uplny_uraz(
+            stav_hospitalizace=STAV_HOSPITALIZACE_ANO,
+            zsu_stav=STAV_ANO,
+            umrti_dusledek_stav=STAV_ANO,
+        )
+        oblast = self._prehled().oblast(OBLAST_URAZY)
+        nalez = next(item for item in oblast.nalezy if bez_udaju.number in item.identifikace)
+        self.assertEqual(nalez.stav, STAV_NEUPLNY)
+        self.assertIn(DUVOD_HOSPITALIZACE_BEZ_DELKY, nalez.duvody)
+        self.assertIn(DUVOD_ZSU_URAZU_BEZ_DATA, nalez.duvody)
+        self.assertIn(DUVOD_UMRTI_URAZU_BEZ_DATA, nalez.duvody)
+
+        uplny = self._uplny_uraz(
+            osobni_cislo="2",
+            stav_hospitalizace=STAV_HOSPITALIZACE_ANO,
+            hospitalizace=self._hospitalizace(date(2026, 6, 17), date(2026, 6, 18)),
+            zsu_stav=STAV_ANO,
+            zsu_datum=date(2026, 6, 21),
+            umrti_dusledek_stav=STAV_NE,
+        )
+        po = self._prehled().oblast(OBLAST_URAZY)
+        self.assertFalse(any(uplny.number in item.identifikace for item in po.nalezy))
+
+        self.nemoci.ulozit_nemoc(
+            datum_uznani=date(2026, 6, 15),
+            rozhodny_den=self.dnes,
+            dpn_stav=STAV_NE,
+            zsu_stav=STAV_ANO,
+            umrti_stav=STAV_ANO,
+        )
+        nemoc = self._prehled().oblast(OBLAST_NEMOCI).nalezy[0]
+        self.assertEqual(nemoc.stav, STAV_NEUPLNY)
+        self.assertIn(DUVOD_ZSU_BEZ_DATA, nemoc.duvody)
+        self.assertIn(DUVOD_UMRTI_BEZ_DATA, nemoc.duvody)
+
+    def test_rozpory_nasledku_zustavaji_v_diagnostice(self) -> None:
+        uraz = self._uplny_uraz(
+            stav_hospitalizace=STAV_HOSPITALIZACE_ANO,
+            hospitalizace=self._hospitalizace(date(2026, 6, 17), date(2026, 6, 18)),
+            zsu_stav=STAV_NE,
+            umrti_dusledek_stav=STAV_NE,
+        )
+        import sqlite3
+
+        connection = sqlite3.connect(str(self.database))
+        try:
+            connection.execute(
+                "UPDATE accidents SET stav_hospitalizace = ? WHERE id = ?",
+                (STAV_HOSPITALIZACE_NE, uraz.id),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        hospitalizace = self._prehled().oblast(OBLAST_NEJEDNOZNACNE)
+        nalez = next(item for item in hospitalizace.nalezy if uraz.number in item.identifikace)
+        self.assertEqual(nalez.stav, STAV_ROZPORNY)
+        self.assertIn(DUVOD_ROZPOR_HOSPITALIZACE, nalez.duvody)
+
+        smrtelny = self._uplny_uraz(
+            osobni_cislo="2",
+            druh_urazu=DRUH_SMRTELNY,
+            dpn_od=None,
+            dpn_do=None,
+            umrti_dusledek_stav=STAV_NE,
+        )
+        connection = sqlite3.connect(str(self.database))
+        try:
+            connection.execute(
+                "UPDATE accidents SET umrti_dusledek_stav = ? WHERE id = ?",
+                (STAV_NE, smrtelny.id),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        rozpory = self._prehled().oblast(OBLAST_NEJEDNOZNACNE)
+        nalez_umrti = next(
+            item for item in rozpory.nalezy if smrtelny.number in item.identifikace
+        )
+        self.assertEqual(nalez_umrti.stav, STAV_ROZPORNY)
+        self.assertIn(DUVOD_ROZPOR_UMRTI_SMRTELNY, nalez_umrti.duvody)

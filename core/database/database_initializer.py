@@ -437,6 +437,11 @@ def initialize_database() -> None:
     _normalize_meeting_status_values()
     _normalize_accident_legacy_values()
     _ensure_control_authority_catalog()
+    from moduly.kniha_urazu.sluzby.cz_isco_urazu import (
+        doplnit_prazdne_cz_isco_z_druhu_prace,
+    )
+
+    doplnit_prazdne_cz_isco_z_druhu_prace()
 
 
 def _ensure_control_authority_catalog() -> None:

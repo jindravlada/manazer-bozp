@@ -119,6 +119,7 @@ class AccidentService:
         self._sync_legacy_fields(data)
         self._dopln_umrti_do_dat(data, None)
         self._normalizovat_dobu_smeny(data)
+        self._dopln_cz_isco_z_druhu_prace(data)
 
         accident = Accident(**data)
         from moduly.kniha_urazu.sluzby.accident_umrti_vazba import (
@@ -170,6 +171,7 @@ class AccidentService:
         self._sync_legacy_fields(data)
         self._dopln_umrti_do_dat(data, accident)
         self._normalizovat_dobu_smeny(data)
+        self._dopln_cz_isco_z_druhu_prace(data)
 
         if (
             navrh_obdobi is _BEZ_NAVRHU_OBDOBI
@@ -968,6 +970,11 @@ class AccidentService:
                 continue
             return task
         return None
+
+    def _dopln_cz_isco_z_druhu_prace(self, data: dict) -> None:
+        from moduly.kniha_urazu.sluzby.cz_isco_urazu import doplnit_cz_isco_do_dat_urazu
+
+        doplnit_cz_isco_do_dat_urazu(data)
 
     def _normalizovat_dobu_smeny(self, data: dict) -> None:
         if "doba_od_zacatku_smeny" not in data:

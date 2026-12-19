@@ -23,6 +23,7 @@ from moduly.statistiky.jadro.nemoci import (
 DUVOD_NEZJISTENE_ZSU_URAZU = (
     "U části úrazů není ztížení společenského uplatnění zjištěno."
 )
+DUVOD_ZAZNAM_ZSU_NEZJISTENO = "Stav ztížení společenského uplatnění: nezjištěno."
 DUVOD_ZSU_URAZU_BEZ_DATA = (
     "Prokázané ztížení společenského uplatnění nemá datum prokázání."
 )
@@ -31,6 +32,12 @@ DUVOD_ZSU_URAZU_PO_ROZHODNEM_DNI = (
 )
 DUVOD_NEZJISTENE_UMRTI_URAZU = (
     "U části úrazů není úmrtí v důsledku pracovního úrazu zjištěno."
+)
+DUVOD_ZAZNAM_UMRTI_URAZU_NEZJISTENO = (
+    "Stav úmrtí v důsledku pracovního úrazu: nezjištěno."
+)
+DUVOD_ROZPOR_UMRTI_SMRTELNY = (
+    "Smrtelný druh úrazu je v rozporu se stavem úmrtí v důsledku pracovního úrazu."
 )
 DUVOD_UMRTI_URAZU_BEZ_DATA = (
     "Úmrtí v důsledku pracovního úrazu nemá datum úmrtí."

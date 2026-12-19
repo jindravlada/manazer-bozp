@@ -15,8 +15,8 @@ from moduly.kniha_urazu.sluzby.accident_service import accident_service
 from moduly.nastaveni.sluzby.settings_service import settings_service
 from moduly.statistiky.jadro.dny_dpn import DUVOD_NEPLATNY_INTERVAL
 from moduly.statistiky.jadro.hospitalizace import (
+    DUVOD_HOSPITALIZACE_BEZ_DELKY,
     DUVOD_NEPLATNY_INTERVAL_HOSPITALIZACE,
-    DUVOD_NEZNAMA_HOSPITALIZACE,
     DUVOD_ROZPOR_HOSPITALIZACE,
     spocitat_hospitalizaci,
 )
@@ -37,23 +37,26 @@ from moduly.statistiky.jadro.kvalita_dat import (
     stav_z_duvodu,
 )
 from moduly.statistiky.jadro.modely import (
+    STAV_HOSPITALIZACE_ANO,
     ZDROJ_HISTORICKY,
     MesicniStatistickyVstup,
     RocniStatistickyVstup,
     SledovaneObdobi,
     SouhrnnyStatistickyUdaj,
 )
+from moduly.kniha_urazu.sluzby.accident_umrti_vazba import je_smrtelny_druh
+from moduly.kniha_urazu.sluzby.cz_isco_urazu import (
+    DUVOD_ROZPOR_CZ_ISCO,
+    cz_isco_v_rozporu_s_druhem,
+)
 from moduly.statistiky.jadro.nasledky_urazu import (
-    DUVOD_NEZJISTENE_UMRTI_URAZU,
-    DUVOD_NEZJISTENE_ZSU_URAZU,
+    DUVOD_ROZPOR_UMRTI_SMRTELNY,
     DUVOD_UMRTI_URAZU_BEZ_DATA,
     DUVOD_ZSU_URAZU_BEZ_DATA,
 )
 from moduly.statistiky.jadro.nemoci import (
     DUVOD_DPN_BEZ_OBDOBI,
     DUVOD_NEZJISTENA_DPN,
-    DUVOD_NEZJISTENE_UMRTI,
-    DUVOD_NEZJISTENE_ZSU,
     DUVOD_UMRTI_BEZ_DATA,
     DUVOD_ZSU_BEZ_DATA,
     STAV_ANO,
@@ -247,6 +250,14 @@ def _nalezy_nejednoznacne(
             rozpory.append(DUVOD_ROZPOR_KLASIFIKACE)
         elif klasifikace.metodicky_nejednoznacny:
             rozpory.append(DUVOD_ROZPOR_KLASIFIKACE)
+        if cz_isco_v_rozporu_s_druhem(
+            udaje.get("druh_prace"),
+            udaje.get("cz_isco_kod"),
+            udaje.get("cz_isco_nazev"),
+        ):
+            rozpory.append(DUVOD_ROZPOR_CZ_ISCO)
+        if je_smrtelny_druh(uraz.druh_urazu) and udaje.get("umrti_stav") != STAV_ANO:
+            rozpory.append(DUVOD_ROZPOR_UMRTI_SMRTELNY)
         nalezy.append(
             NalezKvality(
                 identifikace,
@@ -409,12 +420,8 @@ def _nalezy_nemoci(
             duvody.append(DUVOD_NEZJISTENA_DPN)
         if nemoc.dpn_stav == STAV_ANO and not nemoc.obdobi_dpn:
             duvody.append(DUVOD_DPN_BEZ_OBDOBI)
-        if nemoc.zsu_stav == STAV_NEZJISTENO:
-            duvody.append(DUVOD_NEZJISTENE_ZSU)
         if nemoc.zsu_stav == STAV_ANO and nemoc.zsu_datum is None:
             duvody.append(DUVOD_ZSU_BEZ_DATA)
-        if nemoc.umrti_stav == STAV_NEZJISTENO:
-            duvody.append(DUVOD_NEZJISTENE_UMRTI)
         if nemoc.umrti_stav == STAV_ANO and nemoc.umrti_datum is None:
             duvody.append(DUVOD_UMRTI_BEZ_DATA)
         nalezy.append(
@@ -503,6 +510,9 @@ def _urazy_v_obdobi(
                     {
                         "pracoviste": ulozeny.pracoviste,
                         "cz_isco": ulozeny.cz_isco_kod or ulozeny.cz_isco_nazev,
+                        "cz_isco_kod": ulozeny.cz_isco_kod,
+                        "cz_isco_nazev": ulozeny.cz_isco_nazev,
+                        "druh_prace": ulozeny.druh_vykonavane_prace,
                         "pohlavi": ulozeny.pohlavi,
                         "vek": ulozeny.vek_let,
                         "delka": ulozeny.delka_zamestnani_mesice,
@@ -548,6 +558,9 @@ def _pridat_zivy(vysledek, polozka, obdobi, rozhodny_den) -> None:
                 "pracoviste": polozka.charakteristika.pracoviste,
                 "cz_isco": polozka.charakteristika.cz_isco_kod
                 or polozka.charakteristika.cz_isco_nazev,
+                "cz_isco_kod": polozka.charakteristika.cz_isco_kod,
+                "cz_isco_nazev": polozka.charakteristika.cz_isco_nazev,
+                "druh_prace": polozka.charakteristika.druh_vykonavane_prace,
                 "pohlavi": polozka.charakteristika.pohlavi,
                 "vek": polozka.vek_let,
                 "delka": polozka.delka_zamestnani_mesice,
@@ -600,17 +613,30 @@ def _duvody_uplnosti_urazu(uraz, udaje: dict) -> tuple[str, ...]:
             duvody.append(DUVOD_CHYBI_MISTO)
         if not _text(udaje["cas"]):
             duvody.append(DUVOD_CHYBI_CAS)
-    if uraz.stav_hospitalizace is None:
-        duvody.append(DUVOD_NEZNAMA_HOSPITALIZACE)
-    if udaje["zsu_stav"] == STAV_NEZJISTENO:
-        duvody.append(DUVOD_NEZJISTENE_ZSU_URAZU)
+    if _hospitalizace_ano_bez_udaju(uraz):
+        duvody.append(DUVOD_HOSPITALIZACE_BEZ_DELKY)
     if udaje["zsu_stav"] == STAV_ANO and udaje["zsu_datum"] is None:
         duvody.append(DUVOD_ZSU_URAZU_BEZ_DATA)
-    if udaje["umrti_stav"] == STAV_NEZJISTENO:
-        duvody.append(DUVOD_NEZJISTENE_UMRTI_URAZU)
     if udaje["umrti_stav"] == STAV_ANO and udaje["umrti_datum"] is None:
         duvody.append(DUVOD_UMRTI_URAZU_BEZ_DATA)
     return tuple(duvody)
+
+
+def _hospitalizace_ano_bez_udaju(uraz) -> bool:
+    """Potvrzená hospitalizace bez období nebo známé délky je neúplná.
+
+    Neplatný interval se diagnostikuje jako rozpor, proto sem nepatří.
+    """
+    if uraz.stav_hospitalizace != STAV_HOSPITALIZACE_ANO:
+        return False
+    for epizoda in uraz.hospitalizace:
+        if (
+            epizoda.zahajeni is not None
+            or epizoda.ukonceni is not None
+            or epizoda.znama_delka is not None
+        ):
+            return False
+    return True
 
 
 def _souhrn_jadra(souhrn) -> SouhrnnyStatistickyUdaj:
@@ -644,20 +670,16 @@ def _nemoc_vstupuje_do_obdobi(nemoc, obdobi: SledovaneObdobi, rozhodny_den: date
 
     Uznání v období nestačí. Dříve uznaný případ se bere i tehdy, když
     jeho ZSU, úmrtí nebo DPN vstupují do ukazatelů sledovaného období,
-    nebo když nezjištěný následek činí tyto ukazatele neúplnými.
+    nebo když potvrzený následek nemá potřebné datum.
     """
     if nemoc.datum_uznani > rozhodny_den:
         return False
     if obdobi.obsahuje(nemoc.datum_uznani):
         return True
-    if nemoc.zsu_stav == STAV_NEZJISTENO:
-        return True
     if nemoc.zsu_stav == STAV_ANO and (
         nemoc.zsu_datum is None
         or (nemoc.zsu_datum <= rozhodny_den and obdobi.obsahuje(nemoc.zsu_datum))
     ):
-        return True
-    if nemoc.umrti_stav == STAV_NEZJISTENO:
         return True
     if nemoc.umrti_stav == STAV_ANO and (
         nemoc.umrti_datum is None

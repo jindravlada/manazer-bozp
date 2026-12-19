@@ -564,6 +564,15 @@ def needs_release_440_schema(db_path: Path) -> bool:
         connection.close()
 
 
+def needs_release_440_priprava(db_path: Path) -> bool:
+    """Schéma 4.4.0, nebo doplnění prázdného CZ-ISCO úrazu z druhu práce."""
+    if needs_release_440_schema(db_path):
+        return True
+    from moduly.kniha_urazu.sluzby.cz_isco_urazu import potrebuje_doplnit_cz_isco_urazu
+
+    return potrebuje_doplnit_cz_isco_urazu(db_path)
+
+
 def create_verified_pre_migration_backup(
     *,
     target_path: Path,
@@ -649,7 +658,7 @@ def prepare_database_for_startup(
     # které start spouští před initialize_database.
     backup_440_early: Path | None = None
     dokonceni_440: dict[str, Path | bool | None] = {"zaloha": None, "oznacit": False}
-    if database_path.is_file() and needs_release_440_schema(database_path):
+    if database_path.is_file() and needs_release_440_priprava(database_path):
         target = allocate_pre_migration_backup_path(
             backups_dir,
             transition_id=RELEASE_440_TRANSITION_ID,
@@ -1053,7 +1062,7 @@ def prepare_database_for_startup(
             and not needs_release_420_schema(database_path)
             and not needs_release_421_schema(database_path)
             and not needs_release_430_schema(database_path)
-            and needs_release_440_schema(database_path)
+            and needs_release_440_priprava(database_path)
         ):
             if is_migration_in_progress(workspace_root, RELEASE_440_TRANSITION_ID):
                 state = read_migration_state(workspace_root)
@@ -1157,7 +1166,7 @@ def prepare_database_for_startup(
                 "Obnovte data z předmigrační zálohy.\n\n"
                 f"Záloha: {backup_430}"
             )
-        if backup_440 is not None and needs_release_440_schema(database_path):
+        if backup_440 is not None and needs_release_440_priprava(database_path):
             raise MigrationGuardError(
                 "Migrace databáze na verzi 4.4.0 schéma nedokončila.\n\n"
                 "Další spuštění zálohu nepřepíše a v migraci nebude pokračovat. "
@@ -1168,7 +1177,7 @@ def prepare_database_for_startup(
         if (
             covered_backup is not None
             and backup_440 is None
-            and needs_release_440_schema(database_path)
+            and needs_release_440_priprava(database_path)
         ):
             raise MigrationGuardError(
                 "Migrace databáze na verzi 4.4.0 schéma nedokončila.\n\n"
@@ -1228,13 +1237,13 @@ def prepare_database_for_startup(
         if backup_440 is not None:
             dokonceni_440["zaloha"] = backup_440
             dokonceni_440["oznacit"] = True
-        elif backup_430 is not None and not needs_release_440_schema(database_path):
+        elif backup_430 is not None and not needs_release_440_priprava(database_path):
             dokonceni_440["zaloha"] = backup_430
             dokonceni_440["oznacit"] = True
-        elif backup_421 is not None and not needs_release_440_schema(database_path):
+        elif backup_421 is not None and not needs_release_440_priprava(database_path):
             dokonceni_440["zaloha"] = backup_421
             dokonceni_440["oznacit"] = True
-        elif backup_420 is not None and not needs_release_440_schema(database_path):
+        elif backup_420 is not None and not needs_release_440_priprava(database_path):
             dokonceni_440["zaloha"] = backup_420
             dokonceni_440["oznacit"] = True
 
@@ -1597,7 +1606,7 @@ def prepare_database_for_startup(
     run_kniha_urazu_release_4_3_1_updates()
 
     if is_migration_in_progress(workspace_root, RELEASE_440_TRANSITION_ID):
-        if database_path.is_file() and needs_release_440_schema(database_path):
+        if database_path.is_file() and needs_release_440_priprava(database_path):
             state = read_migration_state(workspace_root)
             backup = (state.get("in_progress") or {}).get("pre_migration_backup")
             raise MigrationGuardError(
@@ -1614,7 +1623,7 @@ def prepare_database_for_startup(
             transition_id=RELEASE_440_TRANSITION_ID,
         )
     elif dokonceni_440["oznacit"]:
-        if database_path.is_file() and needs_release_440_schema(database_path):
+        if database_path.is_file() and needs_release_440_priprava(database_path):
             raise MigrationGuardError(
                 "Migrace databáze na verzi 4.4.0 schéma nedokončila.\n\n"
                 "Další spuštění zálohu nepřepíše a v migraci nebude pokračovat. "

@@ -35,6 +35,7 @@ STAVY_NASLEDKU = (STAV_NEZJISTENO, STAV_NE, STAV_ANO)
 DUVOD_NEZJISTENE_ZSU = (
     "U části případů není ztížení společenského uplatnění zjištěno."
 )
+DUVOD_ZAZNAM_ZSU_NEMOCI_NEZJISTENO = "Stav ztížení společenského uplatnění: nezjištěno."
 DUVOD_ZSU_BEZ_DATA = (
     "Prokázané ztížení společenského uplatnění nemá datum prokázání."
 )
@@ -43,6 +44,9 @@ DUVOD_ZSU_AZ_PO_ROZHODNEM_DNI = (
 )
 DUVOD_NEZJISTENE_UMRTI = (
     "U části případů není úmrtí v důsledku nemoci zjištěno."
+)
+DUVOD_ZAZNAM_UMRTI_NEMOCI_NEZJISTENO = (
+    "Stav úmrtí v důsledku nemoci související s prací: nezjištěno."
 )
 DUVOD_UMRTI_BEZ_DATA = (
     "Úmrtí v důsledku nemoci související s prací nemá datum úmrtí."
