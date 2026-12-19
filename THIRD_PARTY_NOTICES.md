@@ -32,6 +32,12 @@ requests 2.34.2 slouží pro HTTP požadavky. Pole `License` v metadatech balí�
 
 Pillow 12.3.0 slouží pro práci s obrázky. Pole `License-Expression` v metadatech balíčku uvádí MIT-CMU. Projekt: <https://python-pillow.github.io>
 
+## openpyxl
+
+openpyxl 3.1.5 slouží pro zápis statistických tabulek do souborů XLSX. Pole `License` v metadatech balíčku uvádí MIT. Projekt: <https://openpyxl.readthedocs.io>
+
+Přímá závislost openpyxl je et-xmlfile 2.0.0. Pole `License` v metadatech tohoto balíčku uvádí MIT. Projekt: <https://foss.heptapod.net/openpyxl/et_xmlfile>
+
 ## PyInstaller
 
 PyInstaller 6.22.3 se používá jen při sestavení aplikace, ne za jejího běhu ze zdrojových kódů. Pole `License` v metadatech balíčku uvádí:

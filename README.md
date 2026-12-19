@@ -148,6 +148,7 @@ Informace o hlavních externích komponentách jsou v souboru [THIRD_PARTY_NOTIC
 - SQLAlchemy
 - requests
 - Pillow
+- openpyxl
 - PyInstaller
 - linuxdeploy
 

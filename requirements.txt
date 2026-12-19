@@ -3,3 +3,4 @@ SQLAlchemy==2.0.52
 requests==2.34.2
 Pillow==12.3.0
 tzdata==2026.6
+openpyxl==3.1.5

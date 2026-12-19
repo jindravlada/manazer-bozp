@@ -145,6 +145,8 @@ def pyinstaller_arguments(entries: list[tuple[Path, str]]) -> list[str]:
         "--add-data", f"zdroje{separator}zdroje",
         "--collect-all", "tzdata",
         "--hidden-import", "PySide6.QtCharts",
+        "--hidden-import", "openpyxl",
+        "--hidden-import", "et_xmlfile",
     ]
     for source, destination in entries:
         arguments.extend(("--add-binary", f"{source}{separator}{destination}"))

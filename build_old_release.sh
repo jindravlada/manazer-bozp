@@ -134,6 +134,8 @@ echo "== Vytvářím venv =="
       --add-data "/src/core:core" \
       --add-data "/src/ciselniky:ciselniky" \
       --add-data "/src/zdroje:zdroje" \
+      --hidden-import openpyxl \
+      --hidden-import et_xmlfile \
       "${ADD_THEME_BINARIES[@]}" \
       /src/main.py
 

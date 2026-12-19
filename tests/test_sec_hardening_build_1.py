@@ -24,6 +24,7 @@ _RUNTIME_PINS = {
     "requests": "2.34.2",
     "Pillow": "12.3.0",
     "tzdata": "2026.6",
+    "openpyxl": "3.1.5",
 }
 _PYINSTALLER_VERSION = "6.22.3"
 _APP_DATAS = ("moduly", "core", "ciselniky", "zdroje")

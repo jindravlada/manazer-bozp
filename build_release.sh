@@ -136,6 +136,8 @@ pyinstaller --onedir --windowed \
   --add-data "ciselniky:ciselniky" \
   --add-data "zdroje:zdroje" \
   --hidden-import PySide6.QtCharts \
+  --hidden-import openpyxl \
+  --hidden-import et_xmlfile \
   "${ADD_THEME_BINARIES[@]}" \
   main.py
 
