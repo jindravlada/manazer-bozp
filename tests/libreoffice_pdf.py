@@ -76,6 +76,19 @@ def pdf_page_count(odt_path: Path) -> int:
         return pages
 
 
+def pdf_bytes(odt_path: Path) -> bytes:
+    """Vrátí bajty skutečně převedeného PDF."""
+    with _converted_pdf(
+        odt_path,
+        missing_libreoffice="LibreOffice není k dispozici pro převod do PDF.",
+        convert_error="ODT se nepodařilo převést do PDF.",
+    ) as pdf_path:
+        data = pdf_path.read_bytes()
+        if not data:
+            raise LibreOfficePdfError("Převedené PDF je prázdné.")
+        return data
+
+
 def pdf_plain_text(odt_path: Path) -> str:
     """Vrátí text skutečně převedeného PDF."""
     pdftotext = shutil.which("pdftotext")

@@ -5,8 +5,6 @@ from __future__ import annotations
 import importlib
 import os
 import re
-import shutil
-import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -18,6 +16,8 @@ from xml.etree import ElementTree as ET
 from PIL import Image
 from PySide6.QtWidgets import QApplication
 from sqlalchemy import delete
+
+from tests.libreoffice_pdf import pdf_bytes
 
 _TMP = Path(tempfile.mkdtemp(prefix="audit-report-1a-"))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -86,17 +86,6 @@ def _app() -> QApplication:
 def _odt_content(path: Path) -> str:
     with zipfile.ZipFile(path) as archive:
         return archive.read("content.xml").decode("utf-8")
-
-
-def _find_libreoffice() -> str | None:
-    for candidate in ("soffice", "libreoffice"):
-        path = shutil.which(candidate)
-        if path:
-            return path
-    snap = Path("/snap/bin/libreoffice")
-    if snap.exists():
-        return str(snap)
-    return None
 
 
 class AudityDetailedReportFormattingTestCase(unittest.TestCase):
@@ -469,10 +458,6 @@ class AudityDetailedReportFormattingTestCase(unittest.TestCase):
         self.assertAlmostEqual(width / height, 600 / 2400, places=2)
 
     def test_pdf_export_contains_embedded_image_if_libreoffice_available(self) -> None:
-        lo = _find_libreoffice()
-        if lo is None:
-            self.skipTest("LibreOffice není v testovacím prostředí dostupný.")
-
         audit = self._create_finished_audit()
         relative, _ = self._attach_photo(audit.id, "pdf_photo", size=(640, 480))
         self._set_result(
@@ -483,49 +468,10 @@ class AudityDetailedReportFormattingTestCase(unittest.TestCase):
             photo_path=relative,
         )
         odt_path = protokol_audit_service.generate_detailed_report_for_audit(audit)
-
-        out_dir = Path(tempfile.mkdtemp(prefix="audit-report-1a-pdf-"))
-        env = os.environ.copy()
-        env["HOME"] = str(out_dir / "home")
-        (out_dir / "home").mkdir(parents=True, exist_ok=True)
-        # LibreOffice (snap) často neumí číst přímo z cizího TMP – použij kopii.
-        local_odt = out_dir / odt_path.name
-        shutil.copy2(odt_path, local_odt)
-        try:
-            result = subprocess.run(
-                [
-                    lo,
-                    "--headless",
-                    "--nologo",
-                    "--nolockcheck",
-                    "--nodefault",
-                    "--nofirststartwizard",
-                    "--convert-to",
-                    "pdf",
-                    "--outdir",
-                    str(out_dir),
-                    str(local_odt),
-                ],
-                capture_output=True,
-                text=True,
-                timeout=120,
-                env=env,
-                check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            self.skipTest(f"LibreOffice nelze spustit: {exc}")
-
-        pdf_path = out_dir / f"{local_odt.stem}.pdf"
-        if result.returncode != 0 or not pdf_path.exists():
-            self.skipTest(
-                "LibreOffice nepřipravil PDF "
-                f"(code={result.returncode}, stderr={result.stderr[-400:]})"
-            )
-
-        pdf_bytes = pdf_path.read_bytes()
+        converted = pdf_bytes(odt_path)
         # Rasterový obrázek v PDF z LO obvykle jako XObject / DCTDecode (JPEG).
         self.assertTrue(
-            b"/Subtype /Image" in pdf_bytes or b"/DCTDecode" in pdf_bytes,
+            b"/Subtype /Image" in converted or b"/DCTDecode" in converted,
             "PDF neobsahuje vložený rastrový obrázek",
         )
 

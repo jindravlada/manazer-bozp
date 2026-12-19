@@ -5,13 +5,14 @@ from __future__ import annotations
 import importlib
 import os
 import shutil
-import subprocess
 import tempfile
 import unittest
 import zipfile
 from datetime import date
 from pathlib import Path
 from unittest.mock import patch
+
+from tests.libreoffice_pdf import pdf_bytes
 
 _TMP = Path(tempfile.mkdtemp(prefix="control-report-strengths-heading-6-"))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -88,17 +89,6 @@ def _sync_templates() -> None:
             target = service.template_path(detailed="Podrobna" in name)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(bundled_root / name, target)
-
-
-def _find_libreoffice() -> str | None:
-    for candidate in ("soffice", "libreoffice"):
-        found = shutil.which(candidate)
-        if found:
-            return found
-    snap = Path("/snap/bin/libreoffice")
-    if snap.exists():
-        return str(snap)
-    return None
 
 
 class ControlReportStrengthsHeading6TestCase(unittest.TestCase):
@@ -213,52 +203,11 @@ class ControlReportStrengthsHeading6TestCase(unittest.TestCase):
             self.assertIn("Oblasti vyžadující pozornost", content, msg=path.name)
 
     def test_pdf_smoke_uses_odt_heading_if_libreoffice_available(self) -> None:
-        lo = _find_libreoffice()
-        if lo is None:
-            self.skipTest("LibreOffice není v testovacím prostředí dostupný.")
-
         inspection = self._create_inspection(silne_stranky=USER_LINE)
         odt_path = protokol_proverky_service.generate_for_inspection(inspection)
         self.assertIn(HEADING, _odt_content(odt_path))
         self.assertNotIn(OLD_HEADING, _odt_content(odt_path))
-
-        out_dir = Path(tempfile.mkdtemp(prefix="strengths-heading-6-pdf-"))
-        env = os.environ.copy()
-        env["HOME"] = str(out_dir / "home")
-        (out_dir / "home").mkdir(parents=True, exist_ok=True)
-        local_odt = out_dir / odt_path.name
-        shutil.copy2(odt_path, local_odt)
-        try:
-            result = subprocess.run(
-                [
-                    lo,
-                    "--headless",
-                    "--nologo",
-                    "--nolockcheck",
-                    "--nodefault",
-                    "--nofirststartwizard",
-                    "--convert-to",
-                    "pdf",
-                    "--outdir",
-                    str(out_dir),
-                    str(local_odt),
-                ],
-                capture_output=True,
-                text=True,
-                timeout=120,
-                env=env,
-                check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            self.skipTest(f"LibreOffice nelze spustit: {exc}")
-
-        pdf_path = out_dir / f"{local_odt.stem}.pdf"
-        if result.returncode != 0 or not pdf_path.exists():
-            self.skipTest(
-                "LibreOffice nepřipravil PDF "
-                f"(code={result.returncode}, stderr={result.stderr[-400:]})"
-            )
-        self.assertGreater(pdf_path.stat().st_size, 0)
+        self.assertGreater(len(pdf_bytes(odt_path)), 0)
 
 
 if __name__ == "__main__":

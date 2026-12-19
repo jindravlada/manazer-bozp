@@ -6,8 +6,6 @@ import hashlib
 import importlib
 import os
 import re
-import shutil
-import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -17,6 +15,8 @@ from unittest.mock import patch
 
 from PySide6.QtWidgets import QApplication
 from sqlalchemy import event
+
+from tests.libreoffice_pdf import pdf_bytes
 
 _TMP = Path(tempfile.mkdtemp(prefix="audit-program-odt-export-1-"))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -81,25 +81,6 @@ def _odt_plain_text(content: str) -> str:
 
 def _file_sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def _find_libreoffice() -> str | None:
-    candidates: list[str] = []
-    for name in ("soffice", "libreoffice"):
-        found = shutil.which(name)
-        if found:
-            candidates.append(found)
-    for extra in (
-        Path("/usr/bin/soffice"),
-        Path("/usr/bin/libreoffice"),
-        Path("/snap/bin/libreoffice"),
-    ):
-        if extra.exists():
-            candidates.append(str(extra))
-    for path in candidates:
-        if "/snap/" not in path:
-            return path
-    return candidates[0] if candidates else None
 
 
 class AuditProgramOdtExportTestCase(unittest.TestCase):
@@ -332,9 +313,6 @@ class AuditProgramOdtExportTestCase(unittest.TestCase):
         self.assertEqual(before, after)
 
     def test_libreoffice_opens_document_if_available(self) -> None:
-        lo = _find_libreoffice()
-        if lo is None:
-            self.skipTest("LibreOffice není dostupné")
         program = self._create_program()
         self._add_workplace(program.id, self._workplace_a)
         audit_program_service.add_visit(
@@ -344,42 +322,7 @@ class AuditProgramOdtExportTestCase(unittest.TestCase):
             planned_month=7,
         )
         path = self._export(program.id)
-        out_dir = Path(tempfile.mkdtemp(prefix="plan-odt-lo-"))
-        env = os.environ.copy()
-        env["HOME"] = str(out_dir / "home")
-        (out_dir / "home").mkdir(parents=True, exist_ok=True)
-        local_odt = out_dir / path.name
-        shutil.copy2(path, local_odt)
-        try:
-            result = subprocess.run(
-                [
-                    lo,
-                    "--headless",
-                    "--nologo",
-                    "--nolockcheck",
-                    "--nodefault",
-                    "--nofirststartwizard",
-                    "--convert-to",
-                    "pdf",
-                    "--outdir",
-                    str(out_dir),
-                    str(local_odt),
-                ],
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=120,
-                env=env,
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            self.skipTest(f"LibreOffice nelze spustit: {exc}")
-        pdfs = list(out_dir.glob("*.pdf"))
-        if result.returncode != 0 or not pdfs:
-            self.skipTest(
-                "LibreOffice nepřipravil PDF "
-                f"(code={result.returncode}, stderr={(result.stderr or '')[-400:]})"
-            )
-        self.assertTrue(pdfs)
+        self.assertTrue(pdf_bytes(path))
 
     def test_existing_audit_export_templates_unchanged(self) -> None:
         self.assertEqual(_file_sha256(PROTOCOL_TEMPLATE), self._protocol_hash)

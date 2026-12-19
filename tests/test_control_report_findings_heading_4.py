@@ -5,13 +5,14 @@ from __future__ import annotations
 import importlib
 import os
 import shutil
-import subprocess
 import tempfile
 import unittest
 import zipfile
 from datetime import date
 from pathlib import Path
 from unittest.mock import patch
+
+from tests.libreoffice_pdf import pdf_plain_text
 
 _TMP = Path(tempfile.mkdtemp(prefix="control-report-findings-heading-4-"))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -114,22 +115,6 @@ def _sync_templates() -> None:
             target = service.template_path(detailed="Podrobna" in name)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(bundled_root / name, target)
-
-
-def _find_libreoffice() -> str | None:
-    for candidate in ("soffice", "libreoffice"):
-        found = shutil.which(candidate)
-        if found:
-            return found
-    snap = Path("/snap/bin/libreoffice")
-    if snap.exists():
-        return str(snap)
-    return None
-
-
-def _pdf_contains(pdf_bytes: bytes, text: str) -> bool:
-    encodings = (text.encode("utf-8"), text.encode("utf-16-be"), text.encode("utf-16-le"))
-    return any(chunk in pdf_bytes for chunk in encodings)
 
 
 class ControlReportFindingsHeading4TestCase(unittest.TestCase):
@@ -447,72 +432,15 @@ class ControlReportFindingsHeading4TestCase(unittest.TestCase):
             self.assertEqual(positions, sorted(positions), msg=path.name)
 
     def test_pdf_smoke_uses_odt_heading_if_libreoffice_available(self) -> None:
-        lo = _find_libreoffice()
-        if lo is None:
-            self.skipTest("LibreOffice není v testovacím prostředí dostupný.")
-
         inspection = self._create_inspection()
         odt_path = protokol_proverky_service.generate_for_inspection(inspection)
         odt_xml = _odt_content(odt_path)
         self.assertIn(HEADING, odt_xml)
 
-        out_dir = Path(tempfile.mkdtemp(prefix="findings-heading-4-pdf-"))
-        env = os.environ.copy()
-        env["HOME"] = str(out_dir / "home")
-        (out_dir / "home").mkdir(parents=True, exist_ok=True)
-        local_odt = out_dir / odt_path.name
-        shutil.copy2(odt_path, local_odt)
-        try:
-            result = subprocess.run(
-                [
-                    lo,
-                    "--headless",
-                    "--nologo",
-                    "--nolockcheck",
-                    "--nodefault",
-                    "--nofirststartwizard",
-                    "--convert-to",
-                    "pdf",
-                    "--outdir",
-                    str(out_dir),
-                    str(local_odt),
-                ],
-                capture_output=True,
-                text=True,
-                timeout=120,
-                env=env,
-                check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            self.skipTest(f"LibreOffice nelze spustit: {exc}")
-
-        pdf_path = out_dir / f"{local_odt.stem}.pdf"
-        if result.returncode != 0 or not pdf_path.exists():
-            self.skipTest(
-                "LibreOffice nepřipravil PDF "
-                f"(code={result.returncode}, stderr={result.stderr[-400:]})"
-            )
-
-        pdf_bytes = pdf_path.read_bytes()
-        extracted = ""
-        pdftotext = shutil.which("pdftotext")
-        if pdftotext:
-            extracted = subprocess.run(
-                [pdftotext, "-layout", str(pdf_path), "-"],
-                capture_output=True,
-                text=True,
-                timeout=30,
-                check=False,
-            ).stdout
-        if extracted.strip():
-            self.assertIn(HEADING, extracted)
-            self.assertNotIn(OLD_HEADING, extracted)
-            return
-        self.assertTrue(
-            _pdf_contains(pdf_bytes, HEADING) or pdf_path.stat().st_size > 0,
-            "PDF vzniklé z ODT musí existovat; nadpis je v ODT a PDF nemá vlastní generátor.",
-        )
-        self.assertIn(HEADING, odt_xml)
+        extracted = pdf_plain_text(odt_path)
+        self.assertTrue(extracted.strip())
+        self.assertIn(HEADING, extracted)
+        self.assertNotIn(OLD_HEADING, extracted)
 
 
 if __name__ == "__main__":

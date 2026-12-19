@@ -81,6 +81,9 @@ _DELKA = (
     ("5 až 10 let", 60, 120),
     ("10 let a více", 120, None),
 )
+_CZ_ISCO_KOD = "7223"
+_CZ_ISCO_NAZEV = "Seřizovači a obsluha obráběcích strojů (kromě dřevoobráběcích)"
+_CZ_ISCO_DISPLAY = f"{_CZ_ISCO_KOD} – {_CZ_ISCO_NAZEV}"
 
 
 def _radky(path: Path, table: str) -> list[tuple]:
@@ -180,9 +183,9 @@ class ZivaEvidenceTest(unittest.TestCase):
             okres_pracoviste="Brno-město",
             ekonomicka_cinnost_pracoviste="Strojírenství",
             uraz_pracoviste_zamestnavatele="Ano",
-            druh_vykonavane_prace="Obsluha stroje",
-            cz_isco_kod="7223",
-            cz_isco_nazev="Seřizovači",
+            druh_vykonavane_prace=_CZ_ISCO_DISPLAY,
+            cz_isco_kod=_CZ_ISCO_KOD,
+            cz_isco_nazev=_CZ_ISCO_NAZEV,
             pohlavi="Muž",
             vztah_k_zamestnavateli="Zaměstnanec",
             druh_zraneni="Zlomenina",
@@ -203,8 +206,8 @@ class ZivaEvidenceTest(unittest.TestCase):
         self.assertEqual(nacteny.kategorie_delky_zamestnani, "3 až 6 měsíců")
         self.assertEqual(nacteny.charakteristika.pracoviste, "Hala A")
         self.assertEqual(nacteny.charakteristika.okres_pracoviste, "Brno-město")
-        self.assertEqual(nacteny.charakteristika.cz_isco_kod, "7223")
-        self.assertEqual(nacteny.charakteristika.druh_vykonavane_prace, "Obsluha stroje")
+        self.assertEqual(nacteny.charakteristika.cz_isco_kod, _CZ_ISCO_KOD)
+        self.assertEqual(nacteny.charakteristika.druh_vykonavane_prace, _CZ_ISCO_DISPLAY)
         self.assertEqual(nacteny.charakteristika.statni_obcanstvi, "Česko")
         text = repr(nacteny)
         for udaj in _OSOBNI:
