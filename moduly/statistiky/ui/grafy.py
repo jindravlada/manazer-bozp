@@ -19,7 +19,7 @@ from PySide6.QtCharts import (
     QValueAxis,
 )
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QCursor, QMouseEvent, QPainter, QPen
+from PySide6.QtGui import QBrush, QColor, QCursor, QMouseEvent, QPainter, QPen
 from PySide6.QtWidgets import QGraphicsLineItem, QSizePolicy, QWidget
 
 from core.widgets.info_tooltip import wrap_tooltip_text
@@ -183,6 +183,9 @@ class GrafPrehledu(QChartView):
         self._cele = False
         self._skupiny: tuple[tuple[str, int], ...] = ()
         self._skupiny_uplne = True
+        self._nazev_sloupcu = "Pracovní úrazy"
+        self._barvy_sloupcu: tuple[str, ...] = ()
+        self._sloupce_sestupne = False
         self._kolac: tuple[tuple[str, int], ...] = ()
         self._pareto: tuple[tuple[str, int], ...] = ()
         self._pareto_kumulace: tuple[float, ...] = ()
@@ -249,7 +252,13 @@ class GrafPrehledu(QChartView):
         elif self._rezim == "skupiny_rad" and self._skupiny_rad:
             kopie.nastavit_skupiny_rad(self._skupiny_rad)
         elif self._skupiny:
-            kopie.nastavit_sloupce(self._skupiny, uplne=self._skupiny_uplne)
+            kopie.nastavit_sloupce(
+                self._skupiny,
+                uplne=self._skupiny_uplne,
+                nazev_rady=self._nazev_sloupcu,
+                barvy=self._barvy_sloupcu or None,
+                sestupne=self._sloupce_sestupne,
+            )
         return kopie
 
     def leaveEvent(self, event) -> None:  # noqa: N802
@@ -264,6 +273,11 @@ class GrafPrehledu(QChartView):
             event.accept()
             return
         super().mousePressEvent(event)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if self._rezim == "sloupce":
+            self._obarvit_vodorovne_sloupce()
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
@@ -375,9 +389,32 @@ class GrafPrehledu(QChartView):
         self._nazev_rady = rady[0][0] if rady else ""
         self._vykreslit_rady()
 
-    def nastavit_sloupce(self, skupiny: tuple[tuple[str, int], ...], *, uplne: bool) -> None:
-        self._skupiny = skupiny
+    def nastavit_sloupce(
+        self,
+        skupiny: tuple[tuple[str, int], ...],
+        *,
+        uplne: bool,
+        nazev_rady: str = "Pracovní úrazy",
+        barvy: tuple[str, ...] | None = None,
+        sestupne: bool = False,
+    ) -> None:
+        polozky = list(skupiny)
+        barvy_polozek = list(barvy or ())
+        if barvy_polozek and len(barvy_polozek) != len(polozky):
+            barvy_polozek = []
+        if sestupne:
+            poradi = sorted(
+                range(len(polozky)),
+                key=lambda index: (-polozky[index][1], index),
+            )
+            polozky = [polozky[index] for index in poradi]
+            if barvy_polozek:
+                barvy_polozek = [barvy_polozek[index] for index in poradi]
+        self._skupiny = tuple(polozky)
         self._skupiny_uplne = uplne
+        self._nazev_sloupcu = nazev_rady
+        self._barvy_sloupcu = tuple(barvy_polozek)
+        self._sloupce_sestupne = sestupne
         self._vykreslit_sloupce()
 
     def nastavit_kolac(self, skupiny: tuple[tuple[str, int], ...]) -> None:
@@ -575,7 +612,7 @@ class GrafPrehledu(QChartView):
             return
         self._rezim = "sloupce"
         graf = self._pripravit()
-        sada = QBarSet("Pracovní úrazy")
+        sada = QBarSet(self._nazev_sloupcu)
         sada.setColor(
             _barva_stavu(
                 STAV_UPLNY_ZOBRAZENI if self._skupiny_uplne else STAV_NEUPLNY_ZOBRAZENI,
@@ -601,6 +638,35 @@ class GrafPrehledu(QChartView):
         rada.attachAxis(osa_x)
         self.setMinimumHeight(max(240, 48 + 28 * len(skupiny)))
         self.setChart(graf)
+        self._obarvit_vodorovne_sloupce()
+
+    def _obarvit_vodorovne_sloupce(self) -> None:
+        if not self._barvy_sloupcu or len(self._barvy_sloupcu) != len(self._skupiny):
+            return
+        chart = self.chart()
+        if chart is None:
+            return
+        sloupce = []
+        for item in chart.childItems():
+            self._najit_obdelniky_sloupcu(item, sloupce)
+        if len(sloupce) < len(self._skupiny):
+            return
+        sloupce.sort(key=lambda item: item.rect().y(), reverse=True)
+        barvy = tuple(reversed(self._barvy_sloupcu))
+        for item, barva in zip(sloupce[: len(barvy)], barvy):
+            item.setBrush(QBrush(QColor(barva)))
+
+    def _najit_obdelniky_sloupcu(self, item, nalezene: list) -> None:
+        deti = [
+            dite
+            for dite in item.childItems()
+            if type(dite).__name__ == "QGraphicsRectItem" and dite.rect().height() > 8
+        ]
+        if len(deti) == len(self._skupiny):
+            nalezene.extend(deti)
+            return
+        for dite in item.childItems():
+            self._najit_obdelniky_sloupcu(dite, nalezene)
 
     def _vykreslit_kolac(self) -> None:
         skupiny = tuple((nazev, pocet) for nazev, pocet in self._kolac if pocet > 0)
@@ -824,7 +890,7 @@ class GrafPrehledu(QChartView):
         nazev, pocet = _od_nejvyssi_nahore(self._skupiny)[index]
         text = (
             f"{nazev}\n"
-            f"Pracovní úrazy: {pocet}\n"
+            f"{self._nazev_sloupcu}: {pocet}\n"
             f"Stav: {'Úplný' if self._skupiny_uplne else 'Neúplný'}"
         )
         show_persistent_tooltip(QCursor.pos(), wrap_tooltip_text(text), self)

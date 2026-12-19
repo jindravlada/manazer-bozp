@@ -138,7 +138,13 @@ class StatistikyUi122Test(unittest.TestCase):
         self.assertEqual(page.tabs.tabText(0), "Souhrnný přehled")
         self.assertEqual(page._karty[0].nazev.text(), "Pracovní úrazy celkem")
         for index, nazev in enumerate(ZALOZKY):
-            if nazev in {"Souhrnný přehled", "Nastavení", "Časové analýzy", "Analýzy úrazovosti"}:
+            if nazev in {
+                "Souhrnný přehled",
+                "Nastavení",
+                "Časové analýzy",
+                "Analýzy úrazovosti",
+                "Vyšetřování a opatření",
+            }:
                 continue
             zalozka = page.tabs.widget(index)
             texty = [label.text() for label in zalozka.findChildren(QLabel)]
