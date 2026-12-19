@@ -224,6 +224,15 @@ class GrafPrehledu(QChartView):
         self._rozhodny_den = rozhodny_den
         self._profil = profil
 
+    def pripravit_pro_export(self) -> None:
+        """Připraví graf pro vykreslení mimo záložku. Vzhled záložek nemění."""
+        self._otevirat_okno = False
+        self._zkracovat_popisky = False
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+        self.setMinimumSize(0, 0)
+        self.setMaximumSize(16777215, 16777215)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+
     def vytvorit_kopii(self, parent: QWidget | None = None) -> GrafPrehledu:
         kopie = GrafPrehledu(self._nadpis, parent)
         kopie._otevirat_okno = False
