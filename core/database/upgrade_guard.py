@@ -31,6 +31,7 @@ TRANSITION_ID = f"{UPGRADE_FROM_VERSION}-to-{UPGRADE_TO_VERSION}"
 RELEASE_420_TRANSITION_ID = "4.1.3-to-4.2.0"
 RELEASE_421_TRANSITION_ID = "4.2.0-to-4.2.1"
 RELEASE_430_TRANSITION_ID = "4.2.1-to-4.3.0"
+RELEASE_440_TRANSITION_ID = "4.3.1-to-4.4.0"
 _RELEASE_420_CALENDAR_COLUMNS = (
     "calendar_start_year",
     "calendar_start_month",
@@ -58,6 +59,49 @@ _RELEASE_430_SETTLEMENT_COLUMNS = (
     "task_completion_captured",
     "task_assignment_captured",
 )
+# Tabulky a sloupce doplněné po veřejné 4.3.1.
+_RELEASE_440_TABLES = (
+    "accident_dpn_care_returns",
+    "accident_dpn_care_shared",
+    "accident_dpn_periods",
+    "accident_dpn_record_updates",
+    "accident_dpn_sickness_sends",
+    "accident_hospitalizations",
+    "accident_record_change_identities",
+    "accident_record_obligation_recipients",
+    "accident_record_obligations",
+    "accident_record_version_reasons",
+    "accident_record_versions",
+    "historicke_importni_davky",
+    "historicke_pracovni_urazy",
+    "historicke_souhrnne_udaje",
+    "historicke_statisticke_vstupy",
+    "historicke_uraz_dpn_obdobi",
+    "historicke_uraz_hospitalizace",
+    "nemoc_dpn_obdobi",
+    "nemoci_souvisejici_s_praci",
+    "statisticke_kategorie_delky_zamestnani",
+    "statisticke_mesicni_vstupy",
+    "statisticke_nastaveni",
+    "statisticke_profily",
+    "statisticke_rocni_cile",
+    "statisticke_vekove_kategorie",
+)
+_RELEASE_440_ACCIDENT_COLUMNS = (
+    "stav_hospitalizace",
+    "zsu_stav",
+    "zsu_datum",
+    "umrti_dusledek_stav",
+    "umrti_dusledek_datum",
+)
+_RELEASE_440_WORKER_COLUMNS = (
+    "employment_start_date",
+    "birth_date",
+    "pohlavi",
+    "cz_isco_kod",
+    "cz_isco_nazev",
+)
+_RELEASE_440_ROLE_COLUMNS = ("cz_isco_kod", "cz_isco_nazev")
 
 # Indikátor „pre-risk“ databáze z éry 3.1.0 (Registr rizik ještě neexistoval).
 LEGACY_MISSING_TABLE = "hazard_identifications"
@@ -148,6 +192,20 @@ def _owns_in_progress(active: object, transition_id: str) -> bool:
     return isinstance(raw, str) and raw.strip() == transition_id
 
 
+def _release_440_covers_nested_transition(state: dict, transition_id: str) -> bool:
+    """Dílčí startovní migrace smí běžet pod už označeným přechodem 4.4.0.
+
+    Cizí in_progress jiného přechodu dál blokuje. Krytí platí jen tehdy,
+    když aktivní marker patří přechodu 4.3.1 → 4.4.0.
+    """
+    if transition_id == RELEASE_440_TRANSITION_ID:
+        return False
+    return _owns_in_progress(
+        _active_in_progress_payload(state),
+        RELEASE_440_TRANSITION_ID,
+    )
+
+
 def require_no_active_in_progress(workspace_root: Path) -> None:
     """Odmítne start, pokud existuje jakýkoli nedokončený in_progress marker."""
     state = read_migration_state(workspace_root)
@@ -200,6 +258,8 @@ def mark_migration_in_progress(
     transition_id: str = TRANSITION_ID,
 ) -> None:
     state = read_migration_state(workspace_root)
+    if _release_440_covers_nested_transition(state, transition_id):
+        return
     _reject_foreign_in_progress(state, transition_id, completing=False)
     state["in_progress"] = {
         "transition_id": transition_id,
@@ -217,6 +277,8 @@ def mark_migration_complete(
 ) -> None:
     """Označí přechod completed. Cizí in_progress nesmaže ani nepřepíše."""
     state = read_migration_state(workspace_root)
+    if _release_440_covers_nested_transition(state, transition_id):
+        return
     _reject_foreign_in_progress(state, transition_id, completing=True)
     completed = list(state.get("completed_transitions") or [])
     if transition_id not in completed:
@@ -440,6 +502,58 @@ def needs_release_430_schema(db_path: Path) -> bool:
         connection.close()
 
 
+def needs_release_440_schema(db_path: Path) -> bool:
+    """Veřejná 4.3.1 ještě nemá schéma Knihy úrazů a statistik z přípravy 4.4.0.
+
+    Vlastní záloha patří jen databázi, která už má schéma 4.3.0. Starší
+    databáze kryje dřívější předmigrační záloha ve stejném startu. Čistá
+    instalace bez databáze tímto přechodem neprochází.
+    """
+    path = Path(db_path)
+    if not path.is_file():
+        return False
+    if needs_release_430_schema(path):
+        return False
+    connection = sqlite3.connect(f"file:{path.resolve()}?mode=ro", uri=True)
+    try:
+        tables = {
+            str(row[0])
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        if "accidents" not in tables or "thp_workers" not in tables:
+            return False
+        if not any(name in tables for name in _RELEASE_430_TABLES):
+            return False
+        if any(name not in tables for name in _RELEASE_440_TABLES):
+            return True
+        accident_columns = {
+            str(row[1])
+            for row in connection.execute("PRAGMA table_info(accidents)").fetchall()
+        }
+        if any(name not in accident_columns for name in _RELEASE_440_ACCIDENT_COLUMNS):
+            return True
+        worker_columns = {
+            str(row[1])
+            for row in connection.execute("PRAGMA table_info(thp_workers)").fetchall()
+        }
+        if any(name not in worker_columns for name in _RELEASE_440_WORKER_COLUMNS):
+            return True
+        if "responsibility_roles" in tables:
+            role_columns = {
+                str(row[1])
+                for row in connection.execute(
+                    "PRAGMA table_info(responsibility_roles)"
+                ).fetchall()
+            }
+            if any(name not in role_columns for name in _RELEASE_440_ROLE_COLUMNS):
+                return True
+        return False
+    finally:
+        connection.close()
+
+
 def create_verified_pre_migration_backup(
     *,
     target_path: Path,
@@ -520,6 +634,35 @@ def prepare_database_for_startup(
     init = initialize_fn or initialize_database
 
     require_no_active_in_progress(workspace_root)
+
+    # Veřejná 4.3.1 se zálohuje ještě před dílčími úpravami schématu,
+    # které start spouští před initialize_database.
+    backup_440_early: Path | None = None
+    dokonceni_440: dict[str, Path | bool | None] = {"zaloha": None, "oznacit": False}
+    if database_path.is_file() and needs_release_440_schema(database_path):
+        target = allocate_pre_migration_backup_path(
+            backups_dir,
+            transition_id=RELEASE_440_TRANSITION_ID,
+        )
+        try:
+            backup_440_early = create_verified_pre_migration_backup(
+                target_path=target,
+                workspace_root=workspace_root,
+                database_path=database_path,
+                settings_path=settings_path,
+            )
+        except PreMigrationBackupError as exc:
+            raise PreMigrationBackupError(
+                "Před změnou databáze na verzi 4.4.0 se nepodařilo vytvořit "
+                "nebo ověřit zálohu. Migrace nebyla spuštěna a původní databáze "
+                "zůstala na svém místě beze změny.\n\n"
+                f"{exc}"
+            ) from exc
+        mark_migration_in_progress(
+            workspace_root,
+            backup_path=backup_440_early,
+            transition_id=RELEASE_440_TRANSITION_ID,
+        )
 
     # AUDIT-SNAPSHOT-0 před create_all — zabrání vzniku tabulky bez zálohy.
     if needs_audit_snapshot_schema(database_path):
@@ -759,6 +902,7 @@ def prepare_database_for_startup(
         # Záloha 4.1.3 → 4.2.0 kryje i zápis 4.2.1 a 4.3.0 ve stejném startu.
         # Vlastní záloha 4.2.1 je jen pro databázi, která 4.2.0 už má.
         # Vlastní záloha 4.3.0 je jen pro databázi, která 4.2.1 už má.
+        # Vlastní záloha 4.4.0 je jen pro databázi, která 4.3.1 už má.
         backup_420: Path | None = None
         if (
             database_path.is_file()
@@ -881,11 +1025,71 @@ def prepare_database_for_startup(
                 backup_path=backup_430,
                 transition_id=RELEASE_430_TRANSITION_ID,
             )
+
+        backup_440: Path | None = backup_440_early
+        if backup_440 is not None:
+            if not is_migration_in_progress(workspace_root, RELEASE_440_TRANSITION_ID):
+                mark_migration_in_progress(
+                    workspace_root,
+                    backup_path=backup_440,
+                    transition_id=RELEASE_440_TRANSITION_ID,
+                )
+        elif (
+            database_path.is_file()
+            and backup_420 is None
+            and backup_421 is None
+            and backup_430 is None
+            and not needs_employee_central_413_schema(database_path)
+            and not needs_release_420_schema(database_path)
+            and not needs_release_421_schema(database_path)
+            and not needs_release_430_schema(database_path)
+            and needs_release_440_schema(database_path)
+        ):
+            if is_migration_in_progress(workspace_root, RELEASE_440_TRANSITION_ID):
+                state = read_migration_state(workspace_root)
+                backup = (state.get("in_progress") or {}).get("pre_migration_backup")
+                raise MigrationGuardError(
+                    "Předchozí migrace databáze na verzi 4.4.0 nebyla dokončena.\n\n"
+                    "Aplikace nespustí další změnu schématu a zálohu nepřepíše.\n"
+                    "Obnovte data z předmigrační zálohy.\n\n"
+                    f"Záloha: {backup or '(nenalezena)'}"
+                )
+            target = allocate_pre_migration_backup_path(
+                backups_dir,
+                transition_id=RELEASE_440_TRANSITION_ID,
+            )
+            try:
+                backup_440 = create_verified_pre_migration_backup(
+                    target_path=target,
+                    workspace_root=workspace_root,
+                    database_path=database_path,
+                    settings_path=settings_path,
+                )
+            except PreMigrationBackupError as exc:
+                raise PreMigrationBackupError(
+                    "Před změnou databáze na verzi 4.4.0 se nepodařilo vytvořit "
+                    "nebo ověřit zálohu. Migrace nebyla spuštěna a původní databáze "
+                    "zůstala na svém místě beze změny.\n\n"
+                    f"{exc}"
+                ) from exc
+            mark_migration_in_progress(
+                workspace_root,
+                backup_path=backup_440,
+                transition_id=RELEASE_440_TRANSITION_ID,
+            )
         try:
             init()
         except MigrationGuardError:
             raise
         except Exception as exc:
+            if backup_440 is not None:
+                raise MigrationGuardError(
+                    "Migrace databáze na verzi 4.4.0 selhala.\n\n"
+                    "Další spuštění zálohu nepřepíše a v migraci nebude pokračovat. "
+                    "Obnovte data z předmigrační zálohy.\n\n"
+                    f"Záloha: {backup_440}\n"
+                    f"Detail: {exc}"
+                ) from exc
             if backup_430 is not None:
                 raise MigrationGuardError(
                     "Migrace databáze na verzi 4.3.0 selhala.\n\n"
@@ -943,6 +1147,25 @@ def prepare_database_for_startup(
                 "Obnovte data z předmigrační zálohy.\n\n"
                 f"Záloha: {backup_430}"
             )
+        if backup_440 is not None and needs_release_440_schema(database_path):
+            raise MigrationGuardError(
+                "Migrace databáze na verzi 4.4.0 schéma nedokončila.\n\n"
+                "Další spuštění zálohu nepřepíše a v migraci nebude pokračovat. "
+                "Obnovte data z předmigrační zálohy.\n\n"
+                f"Záloha: {backup_440}"
+            )
+        covered_backup = backup_440 or backup_430 or backup_421 or backup_420
+        if (
+            covered_backup is not None
+            and backup_440 is None
+            and needs_release_440_schema(database_path)
+        ):
+            raise MigrationGuardError(
+                "Migrace databáze na verzi 4.4.0 schéma nedokončila.\n\n"
+                "Další spuštění zálohu nepřepíše a v migraci nebude pokračovat. "
+                "Obnovte data z předmigrační zálohy.\n\n"
+                f"Záloha: {covered_backup}"
+            )
         covered_backup = backup_430 or backup_421 or backup_420
         if (
             covered_backup is not None
@@ -991,6 +1214,19 @@ def prepare_database_for_startup(
                 backup_path=backup_420,
                 transition_id=RELEASE_430_TRANSITION_ID,
             )
+        # Hlavní přechod 4.4.0 se dokončí až po všech dílčích migracích startu.
+        if backup_440 is not None:
+            dokonceni_440["zaloha"] = backup_440
+            dokonceni_440["oznacit"] = True
+        elif backup_430 is not None and not needs_release_440_schema(database_path):
+            dokonceni_440["zaloha"] = backup_430
+            dokonceni_440["oznacit"] = True
+        elif backup_421 is not None and not needs_release_440_schema(database_path):
+            dokonceni_440["zaloha"] = backup_421
+            dokonceni_440["oznacit"] = True
+        elif backup_420 is not None and not needs_release_440_schema(database_path):
+            dokonceni_440["zaloha"] = backup_420
+            dokonceni_440["oznacit"] = True
 
     # Čistá instalace / už migrovaná DB. Schéma 4.1.3 se u existující
     # databáze zálohuje ještě před initialize_database.
@@ -1349,6 +1585,38 @@ def prepare_database_for_startup(
     from core.database.database_initializer import run_kniha_urazu_release_4_3_1_updates
 
     run_kniha_urazu_release_4_3_1_updates()
+
+    if is_migration_in_progress(workspace_root, RELEASE_440_TRANSITION_ID):
+        if database_path.is_file() and needs_release_440_schema(database_path):
+            state = read_migration_state(workspace_root)
+            backup = (state.get("in_progress") or {}).get("pre_migration_backup")
+            raise MigrationGuardError(
+                "Migrace databáze na verzi 4.4.0 schéma nedokončila.\n\n"
+                "Další spuštění zálohu nepřepíše a v migraci nebude pokračovat. "
+                "Obnovte data z předmigrační zálohy.\n\n"
+                f"Záloha: {backup or '(nenalezena)'}"
+            )
+        state = read_migration_state(workspace_root)
+        backup = (state.get("in_progress") or {}).get("pre_migration_backup")
+        mark_migration_complete(
+            workspace_root,
+            backup_path=Path(backup) if backup else backup_440_early,
+            transition_id=RELEASE_440_TRANSITION_ID,
+        )
+    elif dokonceni_440["oznacit"]:
+        if database_path.is_file() and needs_release_440_schema(database_path):
+            raise MigrationGuardError(
+                "Migrace databáze na verzi 4.4.0 schéma nedokončila.\n\n"
+                "Další spuštění zálohu nepřepíše a v migraci nebude pokračovat. "
+                "Obnovte data z předmigrační zálohy.\n\n"
+                f"Záloha: {dokonceni_440['zaloha'] or '(nenalezena)'}"
+            )
+        zaloha_440 = dokonceni_440["zaloha"]
+        mark_migration_complete(
+            workspace_root,
+            backup_path=zaloha_440 if isinstance(zaloha_440, Path) else None,
+            transition_id=RELEASE_440_TRANSITION_ID,
+        )
     return result
 
 
