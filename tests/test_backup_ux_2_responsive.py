@@ -598,9 +598,11 @@ class BackupUx2ResponsiveTestCase(unittest.TestCase):
             return _fake_restore_result()
 
         def try_second() -> None:
-            if not entered.wait(timeout=2):
-                proceed.set()
+            if second.get("observed"):
                 return
+            if not entered.is_set():
+                return
+            second["observed"] = True
             second["running"] = self.service._operation_running
             second["create_ok"] = self.service.create_instance_backup_ui(self.parent)
             second["restore_ok"] = self.service.restore_instance_backup_ui(self.parent)
@@ -609,18 +611,21 @@ class BackupUx2ResponsiveTestCase(unittest.TestCase):
             proceed.set()
 
         timer = QTimer(self.parent)
-        timer.setSingleShot(True)
+        timer.setInterval(15)
         timer.timeout.connect(try_second)
-        timer.start(20)
+        timer.start()
         try:
             ok = self._run_restore(
                 create_side_effect=fake_create,
                 restore_side_effect=fake_restore,
             )
         finally:
+            timer.stop()
             proceed.set()
 
         self.assertTrue(ok)
+        self.assertTrue(entered.is_set())
+        self.assertTrue(second.get("observed"))
         self.assertTrue(second.get("running"))
         self.assertFalse(second.get("create_ok"))
         self.assertFalse(second.get("restore_ok"))

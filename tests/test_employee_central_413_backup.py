@@ -14,9 +14,11 @@ from unittest.mock import patch
 
 from core.backup import inspect_backup_integrity
 from core.database.upgrade_guard import (
+    RELEASE_440_TRANSITION_ID,
     PreMigrationBackupError,
     is_migration_in_progress,
     is_transition_complete,
+    needs_release_440_schema,
     prepare_database_for_startup,
 )
 from moduly.nastaveni.sluzby.employee_central_413_schema_migration import (
@@ -218,28 +220,17 @@ class EmployeeCentral413BackupTestCase(unittest.TestCase):
     def _backups(self) -> list[Path]:
         return sorted((self.workspace / "zalohy").glob(f"pre-migration-{TRANSITION_ID}-*.mbbackup"))
 
-    def test_backup_is_complete_and_migration_keeps_original_rows(self) -> None:
-        self.assertTrue(needs_employee_central_413_schema(self.database))
-        original_path = self.database.resolve()
-
-        prepare_database_for_startup(
-            workspace_root=self.workspace,
-            database_path=self.database,
+    def _release_440_backups(self) -> list[Path]:
+        return sorted(
+            (self.workspace / "zalohy").glob(
+                f"pre-migration-{RELEASE_440_TRANSITION_ID}-*.mbbackup"
+            )
         )
 
-        self.assertEqual(self.database.resolve(), original_path)
-        self.assertTrue(self.database.is_file())
-        self.assertTrue(schema_is_present(self.database))
-        self.assertTrue(is_transition_complete(self.workspace, TRANSITION_ID))
-        self.assertFalse(is_migration_in_progress(self.workspace, TRANSITION_ID))
-
-        backups = self._backups()
-        self.assertEqual(len(backups), 1)
-        report = inspect_backup_integrity(backups[0])
+    def _assert_original_rows_in_backup(self, package: Path, snapshot: Path) -> None:
+        report = inspect_backup_integrity(package)
         self.assertTrue(report.ok, msg=getattr(report, "status", None))
-
-        snapshot = self.home / "snapshot.db"
-        _backup_database(backups[0], snapshot)
+        _backup_database(package, snapshot)
         connection = sqlite3.connect(f"file:{snapshot.resolve()}?mode=ro", uri=True)
         try:
             integrity = connection.execute("PRAGMA integrity_check").fetchone()[0]
@@ -266,6 +257,7 @@ class EmployeeCentral413BackupTestCase(unittest.TestCase):
         finally:
             connection.close()
 
+    def _assert_migrated_original_rows(self) -> None:
         self.assertIn("personal_number", _column_names(self.database, "thp_workers"))
         self.assertEqual(
             _cell(
@@ -297,6 +289,61 @@ class EmployeeCentral413BackupTestCase(unittest.TestCase):
             _cell(self.database, "SELECT COUNT(*) FROM test_employee_central_links"),
             0,
         )
+
+    def test_backup_is_complete_and_migration_keeps_original_rows(self) -> None:
+        self.assertTrue(needs_employee_central_413_schema(self.database))
+        self.assertTrue(needs_release_440_schema(self.database))
+        original_path = self.database.resolve()
+
+        prepare_database_for_startup(
+            workspace_root=self.workspace,
+            database_path=self.database,
+        )
+
+        self.assertEqual(self.database.resolve(), original_path)
+        self.assertTrue(self.database.is_file())
+        self.assertTrue(schema_is_present(self.database))
+        self.assertFalse(needs_employee_central_413_schema(self.database))
+        self.assertFalse(needs_release_440_schema(self.database))
+        self.assertTrue(is_transition_complete(self.workspace, RELEASE_440_TRANSITION_ID))
+        self.assertFalse(is_migration_in_progress(self.workspace, RELEASE_440_TRANSITION_ID))
+        self.assertFalse(is_transition_complete(self.workspace, TRANSITION_ID))
+        self.assertFalse(is_migration_in_progress(self.workspace, TRANSITION_ID))
+
+        backups = self._backups()
+        self.assertEqual(len(backups), 1)
+        self._assert_original_rows_in_backup(backups[0], self.home / "snapshot.db")
+        backups_440 = self._release_440_backups()
+        self.assertEqual(len(backups_440), 1)
+        self._assert_original_rows_in_backup(backups_440[0], self.home / "snapshot-440.db")
+        self._assert_migrated_original_rows()
+
+        fingerprint_413 = (backups[0].stat().st_ino, _sha256(backups[0]))
+        fingerprint_440 = (backups_440[0].stat().st_ino, _sha256(backups_440[0]))
+
+        prepare_database_for_startup(
+            workspace_root=self.workspace,
+            database_path=self.database,
+        )
+
+        self.assertEqual(self.database.resolve(), original_path)
+        self.assertTrue(schema_is_present(self.database))
+        self.assertTrue(is_transition_complete(self.workspace, TRANSITION_ID))
+        self.assertFalse(is_migration_in_progress(self.workspace, TRANSITION_ID))
+        self.assertTrue(is_transition_complete(self.workspace, RELEASE_440_TRANSITION_ID))
+        self.assertFalse(is_migration_in_progress(self.workspace, RELEASE_440_TRANSITION_ID))
+        self.assertFalse(needs_employee_central_413_schema(self.database))
+        self.assertFalse(needs_release_440_schema(self.database))
+
+        again_413 = self._backups()
+        again_440 = self._release_440_backups()
+        self.assertEqual(again_413, backups)
+        self.assertEqual(again_440, backups_440)
+        self.assertEqual((again_413[0].stat().st_ino, _sha256(again_413[0])), fingerprint_413)
+        self.assertEqual((again_440[0].stat().st_ino, _sha256(again_440[0])), fingerprint_440)
+        self._assert_original_rows_in_backup(again_413[0], self.home / "snapshot-second.db")
+        self._assert_original_rows_in_backup(again_440[0], self.home / "snapshot-440-second.db")
+        self._assert_migrated_original_rows()
 
     def test_second_start_does_not_create_another_backup(self) -> None:
         prepare_database_for_startup(

@@ -52,7 +52,9 @@ with patch.object(Path, "home", return_value=_TMP):
         POST_DPN_OBLIGATION_KEYS,
         applicable_obligations,
         dpn_record_update_overview_from_saved_data,
+        is_dpn_kind_mismatch,
         is_obligation_relevant,
+        pn_calendar_days,
         obligation_default_deadline,
         obligation_rows_for_summary,
         obligations_summary_state,
@@ -523,44 +525,104 @@ class PuDpn3TestCase(unittest.TestCase):
             self.assertEqual(portal.get("datum"), "2026-04-16")
             self.assertEqual(portal.get("upresneni"), "historické podání")
 
-    def test_later_ended_dpn_shows_update_section(self) -> None:
-        accident = self._create(
-            druh_urazu=KIND_NO_PN,
-            dpn_od=None,
-            dpn_do=None,
-            jmeno_prijmeni="DPN dodatečně",
-        )
+    def _write_portal_before_dpn(self, accident_id: int, note: str) -> None:
         self._write_saved(
-            accident.id,
+            accident_id,
             {
                 "admin_zaslani": [
                     {
                         "key": OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL,
                         "datum": "2026-04-16",
                         "zpusob": METHOD_PORTAL_SUIP,
-                        "upresneni": "podání před DPN",
+                        "upresneni": note,
                     }
                 ]
             },
         )
+
+    def _assert_hidden_update_section(self, accident) -> None:
         hidden = SetreniDialog(accident=accident)
         self.assertFalse(self._dpn_section_visible(hidden))
         hidden.close()
 
+    def _assert_saved_portal(self, accident_id: int, note: str) -> None:
+        portal = self._saved_portal_row(accident_id)
+        self.assertEqual(portal.get("datum"), "2026-04-16")
+        self.assertEqual(portal.get("upresneni"), note)
+
+    def test_later_ended_dpn_shows_update_section(self) -> None:
+        matching = self._create(
+            druh_urazu=KIND_OVER_3,
+            dpn_od=None,
+            dpn_do=None,
+            jmeno_prijmeni="DPN dodatečně",
+        )
+        self._write_portal_before_dpn(matching.id, "podání před DPN")
+        self._assert_hidden_update_section(matching)
+
         ended = accident_service.update_accident(
-            accident.id,
+            matching.id,
             dpn_od=date(2026, 4, 1),
             dpn_do=date(2026, 4, 15),
         )
+        self.assertEqual(ended.druh_urazu, KIND_OVER_3)
+        self.assertFalse(is_dpn_kind_mismatch(ended.druh_urazu, pn_calendar_days(ended)))
         self.assertTrue(is_obligation_relevant(ended, OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL))
         self.assertEqual(self._post_dpn_keys(ended), COMMON_POST_DPN)
         dialog = SetreniDialog(accident=ended)
         self.assertTrue(self._dpn_section_visible(dialog))
         self.assertEqual(set(self._visible_dpn_keys(dialog)), COMMON_POST_DPN)
         dialog.close()
-        portal = self._saved_portal_row(accident.id)
-        self.assertEqual(portal.get("datum"), "2026-04-16")
-        self.assertEqual(portal.get("upresneni"), "podání před DPN")
+        self._assert_saved_portal(matching.id, "podání před DPN")
+
+        mismatched = self._create(
+            druh_urazu=KIND_NO_PN,
+            dpn_od=None,
+            dpn_do=None,
+            jmeno_prijmeni="DPN při druhu bez PN",
+        )
+        self._write_portal_before_dpn(mismatched.id, "podání před opravou druhu")
+        self._assert_hidden_update_section(mismatched)
+
+        with_dpn = accident_service.update_accident(
+            mismatched.id,
+            dpn_od=date(2026, 4, 1),
+            dpn_do=date(2026, 4, 15),
+        )
+        self.assertEqual(with_dpn.druh_urazu, KIND_NO_PN)
+        self.assertTrue(
+            is_dpn_kind_mismatch(with_dpn.druh_urazu, pn_calendar_days(with_dpn))
+        )
+        self.assertFalse(
+            is_obligation_relevant(with_dpn, OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL)
+        )
+        self.assertFalse(self._post_dpn_keys(with_dpn))
+        mismatch_dialog = SetreniDialog(accident=with_dpn)
+        self.assertTrue(self._dpn_section_visible(mismatch_dialog))
+        self.assertEqual(
+            self._visible_dpn_keys(mismatch_dialog),
+            [OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL],
+        )
+        mismatch_dialog.close()
+        self._assert_saved_portal(mismatched.id, "podání před opravou druhu")
+
+        corrected = accident_service.update_accident(
+            mismatched.id,
+            druh_urazu=KIND_OVER_3,
+        )
+        self.assertEqual(corrected.druh_urazu, KIND_OVER_3)
+        self.assertFalse(
+            is_dpn_kind_mismatch(corrected.druh_urazu, pn_calendar_days(corrected))
+        )
+        self.assertTrue(
+            is_obligation_relevant(corrected, OBLIGATION_AKTUALIZACE_OIP_OBU_PORTAL)
+        )
+        self.assertEqual(self._post_dpn_keys(corrected), COMMON_POST_DPN)
+        corrected_dialog = SetreniDialog(accident=corrected)
+        self.assertTrue(self._dpn_section_visible(corrected_dialog))
+        self.assertEqual(set(self._visible_dpn_keys(corrected_dialog)), COMMON_POST_DPN)
+        corrected_dialog.close()
+        self._assert_saved_portal(mismatched.id, "podání před opravou druhu")
 
 
 if __name__ == "__main__":
