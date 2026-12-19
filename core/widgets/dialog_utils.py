@@ -2,6 +2,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QHBoxLayout,
@@ -156,6 +157,41 @@ def configure_resizable_form_dialog(
             height = min(height, max_height)
 
     dialog.resize(width, height)
+
+
+def configure_form_combo(combo: QComboBox, *, contents_length: int = 18) -> None:
+    """Rozbalovací pole ve formuláři: šířka podle dialogu, nabídka neširší než okno."""
+    current_text = combo.currentText()
+    current_index = combo.currentIndex()
+    combo.setSizeAdjustPolicy(
+        QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+    )
+    combo.setMinimumContentsLength(contents_length)
+    combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+    combo.setMaxVisibleItems(14)
+    view = combo.view()
+    view.setTextElideMode(Qt.TextElideMode.ElideRight)
+    for index in range(combo.count()):
+        combo.setItemData(index, combo.itemText(index), Qt.ItemDataRole.ToolTipRole)
+    if combo.isEditable():
+        combo.setEditText(current_text)
+    elif 0 <= current_index < combo.count():
+        combo.setCurrentIndex(current_index)
+
+    original = combo.showPopup
+
+    def show_popup() -> None:
+        original()
+        popup = combo.view().window()
+        width = max(combo.width(), 240)
+        window = combo.window()
+        if window is not None and window.width() > 0:
+            width = min(max(width, combo.width()), max(window.width() - 32, combo.width()))
+        popup.resize(width, popup.height())
+        combo.view().setMinimumWidth(min(combo.width(), width))
+        combo.view().setMaximumWidth(width)
+
+    combo.showPopup = show_popup  # type: ignore[method-assign]
 
 
 def wrap_in_scroll_area(content: QWidget) -> QScrollArea:

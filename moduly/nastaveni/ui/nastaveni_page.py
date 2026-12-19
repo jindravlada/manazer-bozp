@@ -463,9 +463,9 @@ class NastaveniPage(QWidget):
         toolbar.addWidget(self.responsibility_role_filter)
 
         self.responsibility_role_table = QTableWidget()
-        self.responsibility_role_table.setColumnCount(4)
+        self.responsibility_role_table.setColumnCount(5)
         self.responsibility_role_table.setHorizontalHeaderLabels(
-            ["ID", "Název", "Popis", "Aktivní"],
+            ["ID", "Název", "Popis", "CZ-ISCO", "Aktivní"],
         )
         self.responsibility_role_table.setSelectionBehavior(QTableWidget.SelectRows)
         self.responsibility_role_table.setSelectionMode(QTableWidget.ExtendedSelection)
@@ -1456,9 +1456,13 @@ class NastaveniPage(QWidget):
                 self.responsibility_role_table.setItem(
                     row, 2, create_typed_item(role.description, typed_text(role.description), stable_id=role.id)
                 )
+                cz_isco = getattr(role, "cz_isco_display", "") or ""
+                self.responsibility_role_table.setItem(
+                    row, 3, create_typed_item(cz_isco, typed_text(cz_isco), stable_id=role.id)
+                )
                 self.responsibility_role_table.setItem(
                     row,
-                    3,
+                    4,
                     create_typed_item(
                         "Ano" if role.active else "Ne", typed_bool(role.active), stable_id=role.id
                     ),

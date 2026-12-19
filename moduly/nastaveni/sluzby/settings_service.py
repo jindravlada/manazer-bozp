@@ -203,7 +203,34 @@ class SettingsService:
             normalized["birth_date"] = self._optional_birth_date(
                 normalized.get("birth_date")
             )
+        if "pohlavi" in normalized:
+            normalized["pohlavi"] = self._optional_pohlavi(normalized.get("pohlavi"))
+        try:
+            self._normalize_cz_isco(normalized)
+        except ValueError as error:
+            raise SettingsWorkerError(str(error)) from error
         return normalized
+
+    @staticmethod
+    def _optional_pohlavi(value: object) -> str | None:
+        if value is None:
+            return None
+        text = str(value).strip()
+        if not text:
+            return None
+        folded = text.casefold()
+        if folded in {"muž", "muz"}:
+            return "Muž"
+        if folded in {"žena", "zena"}:
+            return "Žena"
+        raise SettingsWorkerError("Pohlaví musí být Muž, Žena, nebo nevyplněné.")
+
+    def _normalize_cz_isco(self, normalized: dict) -> None:
+        from moduly.kniha_urazu.services.ciselnik_service import (
+            kniha_urazu_ciselnik_service,
+        )
+
+        kniha_urazu_ciselnik_service.normalizuj_volitelne_cz_isco(normalized)
 
     @staticmethod
     def _optional_date(value: object) -> date | None:

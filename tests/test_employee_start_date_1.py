@@ -235,7 +235,7 @@ class EmployeeStartDateTests(unittest.TestCase):
         self.assertEqual(tab.jmeno_prijmeni.text(), "Eva Nováková")
         self.assertEqual(tab.osobni_cislo.text(), "43")
         self.assertEqual(tab.den_vzniku_pravniho_vztahu.get_date(), date(2022, 8, 9))
-        self.assertEqual(tab._pohlavi(), "Žena")
+        self.assertEqual(tab._pohlavi(), "")
 
         tab._apply_selected_employee(self._label(tab, ordinary.id))
         self.assertEqual(tab.osobni_cislo.text(), "42")

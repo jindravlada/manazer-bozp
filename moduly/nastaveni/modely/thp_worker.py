@@ -50,6 +50,12 @@ class ThpWorker(Base):
     # Datum narození. Nevyplněné zůstává prázdné a do uloženého úrazu
     # se dostane jen při výběru zaměstnance, ne pozdější úpravou evidence.
     birth_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Volitelné pohlaví: Muž, Žena, nebo prázdné. Ze jména se neodvozuje.
+    pohlavi: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # Volitelné CZ-ISCO z číselníku Knihy úrazů. Kód i název zůstávají prázdné,
+    # dokud je uživatel nevyplní. Pozdější změna nemění už uložený úraz.
+    cz_isco_kod: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    cz_isco_nazev: Mapped[str | None] = mapped_column(String(250), nullable=True)
     workplace_id: Mapped[int | None] = mapped_column(
         Integer,
         ForeignKey("workplaces.id"),
@@ -97,3 +103,11 @@ class ThpWorker(Base):
     @property
     def display_name(self) -> str:
         return self.full_name
+
+    @property
+    def cz_isco_display(self) -> str:
+        kod = (self.cz_isco_kod or "").strip()
+        nazev = (self.cz_isco_nazev or "").strip()
+        if kod and nazev:
+            return f"{kod} – {nazev}"
+        return kod or nazev

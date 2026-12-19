@@ -262,6 +262,13 @@ class CodebookImportService:
             "description": str(record.get("description") or ""),
             "active": bool(record.get("active", True)),
         }
+        if any(key in record for key in ("cz_isco", "cz_isco_kod", "cz_isco_nazev")):
+            if "cz_isco" in record:
+                kwargs["cz_isco"] = record.get("cz_isco")
+            if "cz_isco_kod" in record:
+                kwargs["cz_isco_kod"] = record.get("cz_isco_kod")
+            if "cz_isco_nazev" in record:
+                kwargs["cz_isco_nazev"] = record.get("cz_isco_nazev")
         if role_id:
             updated = responsibility_role_service.update_role(role_id, **kwargs)
             if updated is None:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QListWidget,
@@ -22,6 +22,8 @@ from moduly.nastaveni.sluzby.responsibility_role_service import (
 
 class MultiResponsibilityRoleSelector(QWidget):
     """Výběr více rolí/profesí: vyhledávací selector + seznam + Přidat/Odebrat."""
+
+    selection_changed = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -57,20 +59,26 @@ class MultiResponsibilityRoleSelector(QWidget):
             return
         self._append_role_id(role_id)
         self._refresh_offer()
+        self.selection_changed.emit()
 
     def remove_selected(self) -> None:
         for item in self.list_widget.selectedItems():
             row = self.list_widget.row(item)
             self.list_widget.takeItem(row)
         self._refresh_offer()
+        self.selection_changed.emit()
 
     def selected_role_ids(self) -> list[int]:
         if self._suspend_commit:
             return self._list_role_ids()
         self._suspend_commit = True
         try:
+            before = self._list_role_ids()
             self._commit_pending_selector_role()
-            return self._list_role_ids()
+            after = self._list_role_ids()
+            if after != before:
+                self.selection_changed.emit()
+            return after
         finally:
             self._suspend_commit = False
 
@@ -79,6 +87,7 @@ class MultiResponsibilityRoleSelector(QWidget):
         for role_id in role_ids or ():
             self._append_role_id(int(role_id))
         self._refresh_offer()
+        self.selection_changed.emit()
 
     def reload(self, preserve_ids: list[int] | None = None) -> None:
         current = preserve_ids if preserve_ids is not None else self.selected_role_ids()
@@ -106,6 +115,7 @@ class MultiResponsibilityRoleSelector(QWidget):
             return
         self._append_role_id(role_id)
         self._refresh_offer()
+        self.selection_changed.emit()
 
     def _commit_pending_selector_role(self) -> None:
         role_id = self.selector.ensure_selected_role_id()

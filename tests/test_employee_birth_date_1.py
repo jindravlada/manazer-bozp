@@ -265,7 +265,7 @@ class EmployeeBirthDateTests(unittest.TestCase):
         tab._apply_selected_employee(self._label(tab, ordinary.id))
         self.assertEqual(tab.datum_narozeni.get_date(), date(1990, 1, 1))
         self.assertEqual(tab.den_vzniku_pravniho_vztahu.get_date(), date(2019, 4, 1))
-        self.assertEqual(tab._pohlavi(), "Žena")
+        self.assertEqual(tab._pohlavi(), "")
 
         tab.datum_narozeni.set_date_value(date(1980, 6, 6))
         tab.datum_narozeni.clear_date()

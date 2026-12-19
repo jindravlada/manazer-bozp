@@ -71,8 +71,8 @@ class ResponsibilityRolesManagementDialog(QDialog):
         layout.addLayout(toolbar)
 
         self.table = QTableWidget()
-        self.table.setColumnCount(3)
-        self.table.setHorizontalHeaderLabels(["Název", "Popis", "Aktivní"])
+        self.table.setColumnCount(4)
+        self.table.setHorizontalHeaderLabels(["Název", "Popis", "CZ-ISCO", "Aktivní"])
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setSelectionMode(QTableWidget.SingleSelection)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -112,9 +112,15 @@ class ResponsibilityRolesManagementDialog(QDialog):
                         stable_id=role.id,
                     ),
                 )
+                cz_isco = getattr(role, "cz_isco_display", "") or ""
                 self.table.setItem(
                     row_index,
                     2,
+                    create_typed_item(cz_isco, typed_text(cz_isco), stable_id=role.id),
+                )
+                self.table.setItem(
+                    row_index,
+                    3,
                     create_typed_item(
                         "Ano" if role.active else "Ne",
                         typed_bool(bool(role.active)),

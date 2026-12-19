@@ -327,6 +327,7 @@ def initialize_database() -> None:
     _ensure_thp_worker_central_columns()
     _ensure_thp_worker_employment_start()
     _ensure_thp_worker_birth_date()
+    _ensure_thp_worker_pohlavi_a_cz_isco()
     _ensure_test_employee_central_links()
     _ensure_ozo_person_title_columns()
     _ensure_ozo_person_period_notify_columns()
@@ -360,6 +361,7 @@ def initialize_database() -> None:
     _ensure_workplace_audit_columns()
     _ensure_workplace_hierarchy_columns()
     _ensure_responsibility_roles_table()
+    _ensure_responsibility_role_cz_isco()
     _ensure_test_employee_tables()
     _ensure_test_written_question_topics_table()
     _ensure_test_written_question_tables()
@@ -833,6 +835,23 @@ def _ensure_thp_worker_birth_date() -> None:
     if not columns or "birth_date" in columns:
         return
     _add_column("thp_workers", "birth_date DATE")
+
+
+def _ensure_thp_worker_pohlavi_a_cz_isco() -> None:
+    """Volitelné pohlaví a CZ-ISCO. U existujících zaměstnanců zůstávají prázdné.
+
+    Sloupce se jen doplní. Žádný řádek se nevyplňuje, neodvozuje ani nepřepisuje
+    a opakované spuštění už hotové sloupce nechá být.
+    """
+    columns = _table_columns("thp_workers")
+    if not columns:
+        return
+    if "pohlavi" not in columns:
+        _add_column("thp_workers", "pohlavi VARCHAR(20)")
+    if "cz_isco_kod" not in columns:
+        _add_column("thp_workers", "cz_isco_kod VARCHAR(50)")
+    if "cz_isco_nazev" not in columns:
+        _add_column("thp_workers", "cz_isco_nazev VARCHAR(250)")
 
 
 def _ensure_test_employee_central_links() -> None:
@@ -6875,6 +6894,21 @@ def _ensure_responsibility_roles_table() -> None:
 
         ResponsibilityRole.__table__.create(bind=_db_engine(), checkfirst=True)
     _seed_responsibility_roles()
+
+
+def _ensure_responsibility_role_cz_isco() -> None:
+    """Volitelné CZ-ISCO funkce / role. U existujících záznamů zůstává prázdné.
+
+    Sloupce se jen doplní. Žádný řádek se nevyplňuje ani nepřepisuje
+    a opakované spuštění už hotové sloupce nechá být.
+    """
+    columns = _table_columns("responsibility_roles")
+    if not columns:
+        return
+    if "cz_isco_kod" not in columns:
+        _add_column("responsibility_roles", "cz_isco_kod VARCHAR(50)")
+    if "cz_isco_nazev" not in columns:
+        _add_column("responsibility_roles", "cz_isco_nazev VARCHAR(250)")
 
 
 def _seed_responsibility_roles() -> None:

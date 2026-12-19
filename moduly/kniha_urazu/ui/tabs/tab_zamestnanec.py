@@ -134,6 +134,10 @@ class TabZamestnanec(QWidget):
         self.den_vzniku_pravniho_vztahu.set_date_value(
             getattr(worker, "employment_start_date", None)
         )
+        self._set_pohlavi(getattr(worker, "pohlavi", "") or "")
+        self.druh_vykonavane_prace.set_value(
+            getattr(worker, "cz_isco_display", "") or ""
+        )
 
     def _add_required_row(self, form: QFormLayout, label_text: str, widget_or_layout):
         label = QLabel(f"<b>{label_text}</b>")
@@ -148,8 +152,12 @@ class TabZamestnanec(QWidget):
 
     def _set_pohlavi(self, value: str):
         value = (value or "").strip().lower()
-        self.pohlavi_muz.setChecked(value in ["muž", "muz", "m"])
-        self.pohlavi_zena.setChecked(value in ["žena", "zena", "ž", "z"])
+        muz = value in ["muž", "muz", "m"]
+        zena = value in ["žena", "zena", "ž", "z"]
+        self.pohlavi_group.setExclusive(False)
+        self.pohlavi_muz.setChecked(muz)
+        self.pohlavi_zena.setChecked(zena)
+        self.pohlavi_group.setExclusive(True)
 
     def _is_empty(self, widget) -> bool:
         if isinstance(widget, QLineEdit):
