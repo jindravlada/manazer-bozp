@@ -87,6 +87,8 @@ class StatistickaCharakteristika:
     zdroj_urazu: str | None
     pricina_urazu: str | None
     hromadny_uraz: str | None
+    misto_urazu: str | None = None
+    cas_urazu: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -341,6 +343,8 @@ def _charakteristika(accident: Accident) -> StatistickaCharakteristika:
         zdroj_urazu=_text(accident.zdroj_urazu),
         pricina_urazu=_text(accident.pricina_urazu),
         hromadny_uraz=_text(accident.hromadny_uraz),
+        misto_urazu=_text(accident.misto_urazu),
+        cas_urazu=_text(accident.accident_time),
     )
 
 

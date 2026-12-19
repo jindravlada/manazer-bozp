@@ -7,12 +7,15 @@ from datetime import date
 
 from PySide6.QtCharts import (
     QBarCategoryAxis,
+    QBarSeries,
     QBarSet,
     QCategoryAxis,
     QChart,
     QChartView,
     QHorizontalBarSeries,
     QLineSeries,
+    QPieSeries,
+    QPieSlice,
     QValueAxis,
 )
 from PySide6.QtCore import QPointF, Qt
@@ -54,6 +57,46 @@ _BARVY_RAD = (
 
 def _tmavy(widget: QWidget) -> bool:
     return widget.palette().window().color().lightness() < 128
+
+
+def _krok_poctu(maximum: int) -> int:
+    if maximum <= 12:
+        return 1
+    if maximum <= 30:
+        return 2
+    if maximum <= 60:
+        return 5
+    if maximum <= 120:
+        return 10
+    return 10 ** max(1, len(str(maximum)) - 2)
+
+
+def _osa_poctu(maximum: int) -> QValueAxis:
+    """Celočíselná osa, jejíž dílky odpovídají skutečným hodnotám sloupců."""
+    osa = QValueAxis()
+    hodnota = max(0, int(maximum))
+    krok = _krok_poctu(max(hodnota, 1))
+    if hodnota <= 0:
+        horni = 1
+    else:
+        horni = ((hodnota + krok - 1) // krok) * krok
+        if horni == hodnota:
+            horni += krok
+    osa.setMin(0)
+    osa.setMax(horni)
+    osa.setTickType(QValueAxis.TickType.TicksDynamic)
+    osa.setTickAnchor(0)
+    osa.setTickInterval(krok)
+    osa.setLabelFormat("%d")
+    osa.setMinorTickCount(0)
+    return osa
+
+
+def _od_nejvyssi_nahore(
+    polozky: tuple[tuple[str, int], ...] | tuple[tuple[str, tuple[tuple[str, int], ...]], ...],
+):
+    """Qt kreslí první kategorii vodorovného grafu dole, tabulka začíná nahoře."""
+    return tuple(reversed(polozky))
 
 
 def _barva_stavu(stav: str, tmavy: bool) -> QColor:
@@ -140,6 +183,10 @@ class GrafPrehledu(QChartView):
         self._cele = False
         self._skupiny: tuple[tuple[str, int], ...] = ()
         self._skupiny_uplne = True
+        self._kolac: tuple[tuple[str, int], ...] = ()
+        self._pareto: tuple[tuple[str, int], ...] = ()
+        self._pareto_kumulace: tuple[float, ...] = ()
+        self._skupiny_rad: tuple[tuple[str, tuple[tuple[str, int], ...]], ...] = ()
         self._rady: tuple[tuple[str, tuple[BodGrafu, ...], str], ...] = ()
         self._popisky_osy: tuple[str, ...] = ()
         self._rezim = "prazdny"
@@ -195,6 +242,12 @@ class GrafPrehledu(QChartView):
                 popisky_osy=self._popisky_osy or None,
                 zkracovat_popisky=self._zkracovat_popisky,
             )
+        elif self._rezim == "kolac" and self._kolac:
+            kopie.nastavit_kolac(self._kolac)
+        elif self._rezim == "pareto" and self._pareto:
+            kopie.nastavit_pareto(self._pareto, self._pareto_kumulace)
+        elif self._rezim == "skupiny_rad" and self._skupiny_rad:
+            kopie.nastavit_skupiny_rad(self._skupiny_rad)
         elif self._skupiny:
             kopie.nastavit_sloupce(self._skupiny, uplne=self._skupiny_uplne)
         return kopie
@@ -220,6 +273,12 @@ class GrafPrehledu(QChartView):
             self._vykreslit_rady()
         elif self._rezim == "sloupce":
             self._vykreslit_sloupce()
+        elif self._rezim == "kolac":
+            self._vykreslit_kolac()
+        elif self._rezim == "pareto":
+            self._vykreslit_pareto()
+        elif self._rezim == "skupiny_rad":
+            self._vykreslit_skupiny_rad()
 
     def _pripojit_svislou_mrizku(self) -> None:
         """Svislá mřížka má procházet datovými body, ne hranicemi kategorií."""
@@ -320,6 +379,26 @@ class GrafPrehledu(QChartView):
         self._skupiny = skupiny
         self._skupiny_uplne = uplne
         self._vykreslit_sloupce()
+
+    def nastavit_kolac(self, skupiny: tuple[tuple[str, int], ...]) -> None:
+        self._kolac = skupiny
+        self._vykreslit_kolac()
+
+    def nastavit_pareto(
+        self,
+        skupiny: tuple[tuple[str, int], ...],
+        kumulativni: tuple[float, ...],
+    ) -> None:
+        self._pareto = skupiny
+        self._pareto_kumulace = kumulativni
+        self._vykreslit_pareto()
+
+    def nastavit_skupiny_rad(
+        self,
+        skupiny: tuple[tuple[str, tuple[tuple[str, int], ...]], ...],
+    ) -> None:
+        self._skupiny_rad = skupiny
+        self._vykreslit_skupiny_rad()
 
     def _vykreslit_caru(self) -> None:
         body = self._body
@@ -505,7 +584,7 @@ class GrafPrehledu(QChartView):
         )
         popisky = []
         maximum = 0
-        for nazev, pocet in skupiny:
+        for nazev, pocet in _od_nejvyssi_nahore(skupiny):
             popisky.append(nazev)
             sada.append(pocet)
             maximum = max(maximum, pocet)
@@ -515,18 +594,198 @@ class GrafPrehledu(QChartView):
         graf.addSeries(rada)
         osa_y = QBarCategoryAxis()
         osa_y.append(popisky)
-        osa_x = QValueAxis()
-        osa_x.setMin(0)
-        horni = max(1, math.ceil(maximum * 1.15) if maximum > 0 else 1)
-        osa_x.setMax(horni)
-        osa_x.setLabelFormat("%d")
-        osa_x.setTickCount(min(horni + 1, 6))
+        osa_x = _osa_poctu(maximum)
         graf.addAxis(osa_y, Qt.AlignmentFlag.AlignLeft)
         graf.addAxis(osa_x, Qt.AlignmentFlag.AlignBottom)
         rada.attachAxis(osa_y)
         rada.attachAxis(osa_x)
         self.setMinimumHeight(max(240, 48 + 28 * len(skupiny)))
         self.setChart(graf)
+
+    def _vykreslit_kolac(self) -> None:
+        skupiny = tuple((nazev, pocet) for nazev, pocet in self._kolac if pocet > 0)
+        if not skupiny:
+            self._prazdny()
+            return
+        self._rezim = "kolac"
+        graf = self._pripravit()
+        rada = QPieSeries()
+        rada.setPieSize(0.90)
+        rada.setHorizontalPosition(0.50)
+        rada.setVerticalPosition(0.48)
+        for index, (nazev, pocet) in enumerate(skupiny):
+            vysec = rada.append(nazev, float(pocet))
+            vysec.setColor(QColor(_BARVY_RAD[index % len(_BARVY_RAD)]))
+            vysec.hovered.connect(self._tooltip_kolace(nazev, pocet))
+        graf.addSeries(rada)
+        for vysec in rada.slices():
+            podil = vysec.percentage() * 100
+            if podil >= 8:
+                if abs(podil - round(podil)) < 0.05:
+                    text = f"{round(podil):.0f} %"
+                else:
+                    text = f"{podil:.1f} %".replace(".", ",")
+                vysec.setLabel(text)
+                vysec.setLabelVisible(True)
+                vysec.setLabelPosition(QPieSlice.LabelPosition.LabelInsideHorizontal)
+                vysec.setLabelColor(QColor("#ffffff"))
+            else:
+                vysec.setLabelVisible(False)
+        self.setChart(graf)
+
+    def _vykreslit_pareto(self) -> None:
+        skupiny = self._pareto
+        if not skupiny:
+            self._prazdny()
+            return
+        self._rezim = "pareto"
+        graf = self._pripravit()
+        sada = QBarSet("Počet")
+        sada.setColor(_barva_stavu(STAV_UPLNY_ZOBRAZENI, _tmavy(self)))
+        popisky = []
+        maximum = 0
+        for nazev, pocet in skupiny:
+            popisky.append(nazev)
+            sada.append(pocet)
+            maximum = max(maximum, pocet)
+        sloupce = QBarSeries()
+        sloupce.append(sada)
+        sloupce.hovered.connect(self._tooltip_pareto)
+        graf.addSeries(sloupce)
+        cara = QLineSeries()
+        cara.setName("Kumulativní podíl")
+        pero = QPen(QColor("#b45309"), _TLUSTKA_CARY)
+        cara.setPen(pero)
+        for index, hodnota in enumerate(self._pareto_kumulace):
+            cara.append(float(index), float(hodnota))
+        cara.hovered.connect(self._tooltip_kumulace)
+        graf.addSeries(cara)
+        osa_x = QBarCategoryAxis()
+        osa_x.append(popisky)
+        osa_y = _osa_poctu(maximum)
+        osa_podilu = QValueAxis()
+        osa_podilu.setMin(0)
+        osa_podilu.setMax(100)
+        osa_podilu.setLabelFormat("%d")
+        graf.addAxis(osa_x, Qt.AlignmentFlag.AlignBottom)
+        graf.addAxis(osa_y, Qt.AlignmentFlag.AlignLeft)
+        graf.addAxis(osa_podilu, Qt.AlignmentFlag.AlignRight)
+        sloupce.attachAxis(osa_x)
+        sloupce.attachAxis(osa_y)
+        cara.attachAxis(osa_x)
+        cara.attachAxis(osa_podilu)
+        self.setChart(graf)
+
+    def _vykreslit_skupiny_rad(self) -> None:
+        skupiny = self._skupiny_rad
+        if not skupiny:
+            self._prazdny()
+            return
+        self._rezim = "skupiny_rad"
+        graf = self._pripravit()
+        skupiny_grafu = _od_nejvyssi_nahore(skupiny)
+        kategorie = [nazev for nazev, _rady in skupiny_grafu]
+        soucty: dict[str, int] = {}
+        for _nazev, rady in skupiny:
+            for druha, pocet in rady:
+                soucty[druha] = soucty.get(druha, 0) + pocet
+        rady_nazvy = sorted(soucty, key=lambda nazev: (-soucty[nazev], nazev))
+        maximum = 0
+        rada = QHorizontalBarSeries()
+        # Qt kreslí první řadu dole; nejvýznamnější má být nahoře a stejně v legendě.
+        for druha in reversed(rady_nazvy):
+            sada = QBarSet(druha)
+            sada.setColor(QColor(_BARVY_RAD[rady_nazvy.index(druha) % len(_BARVY_RAD)]))
+            for _nazev, rady in skupiny_grafu:
+                pocet = next((hodnota for popisek, hodnota in rady if popisek == druha), 0)
+                sada.append(pocet)
+                maximum = max(maximum, pocet)
+            rada.append(sada)
+        rada.hovered.connect(self._tooltip_skupin)
+        graf.addSeries(rada)
+        graf.legend().setReverseMarkers(True)
+        osa_y = QBarCategoryAxis()
+        osa_y.append(kategorie)
+        osa_x = _osa_poctu(maximum)
+        graf.addAxis(osa_y, Qt.AlignmentFlag.AlignLeft)
+        graf.addAxis(osa_x, Qt.AlignmentFlag.AlignBottom)
+        rada.attachAxis(osa_y)
+        rada.attachAxis(osa_x)
+        self.setChart(graf)
+
+    def _tooltip_kolace(self, nazev: str, pocet: int):
+        def ukazat(stav: bool) -> None:
+            if not stav:
+                hide_persistent_tooltip()
+                return
+            soucet = sum(hodnota for _popisek, hodnota in self._kolac if hodnota > 0)
+            podil = (pocet * 100 / soucet) if soucet else 0
+            show_persistent_tooltip(
+                QCursor.pos(),
+                wrap_tooltip_text(
+                    f"{nazev}\nPracovní úrazy: {pocet}\nPodíl: {podil:.1f} %".replace(".", ",")
+                ),
+                self,
+            )
+
+        return ukazat
+
+    def _tooltip_pareto(self, stav: bool, index: int, _sada: QBarSet) -> None:
+        if not stav or index < 0 or index >= len(self._pareto):
+            hide_persistent_tooltip()
+            return
+        nazev, pocet = self._pareto[index]
+        kumulace = (
+            _text_hodnoty(self._pareto_kumulace[index], False)
+            if index < len(self._pareto_kumulace)
+            else "údaj není dostupný"
+        )
+        show_persistent_tooltip(
+            QCursor.pos(),
+            wrap_tooltip_text(
+                f"{nazev}\nPočet: {pocet}\nKumulativní podíl: {kumulace} %"
+                + (
+                    "\nKumulativní podíl vychází z celkového počtu zařazení."
+                    if "počtu zařazení" in self._nadpis
+                    else ""
+                )
+            ),
+            self,
+        )
+
+    def _tooltip_kumulace(self, bod: QPointF, stav: bool) -> None:
+        if not stav:
+            hide_persistent_tooltip()
+            return
+        index = int(round(bod.x()))
+        if index < 0 or index >= len(self._pareto):
+            hide_persistent_tooltip()
+            return
+        nazev, _pocet = self._pareto[index]
+        show_persistent_tooltip(
+            QCursor.pos(),
+            wrap_tooltip_text(
+                f"{nazev}\nKumulativní podíl: {_text_hodnoty(bod.y(), False)} %"
+                + (
+                    "\nKumulativní podíl vychází z celkového počtu zařazení."
+                    if "počtu zařazení" in self._nadpis
+                    else ""
+                )
+            ),
+            self,
+        )
+
+    def _tooltip_skupin(self, stav: bool, index: int, sada: QBarSet) -> None:
+        if not stav or index < 0 or index >= len(self._skupiny_rad):
+            hide_persistent_tooltip()
+            return
+        nazev, rady = _od_nejvyssi_nahore(self._skupiny_rad)[index]
+        pocet = next((hodnota for popisek, hodnota in rady if popisek == sada.label()), 0)
+        show_persistent_tooltip(
+            QCursor.pos(),
+            wrap_tooltip_text(f"{nazev}\n{sada.label()}: {pocet}"),
+            self,
+        )
 
     def _tooltip_bodu(self, bod: QPointF, stav: bool) -> None:
         if not stav:
@@ -562,7 +821,7 @@ class GrafPrehledu(QChartView):
         if not stav or index < 0 or index >= len(self._skupiny):
             hide_persistent_tooltip()
             return
-        nazev, pocet = self._skupiny[index]
+        nazev, pocet = _od_nejvyssi_nahore(self._skupiny)[index]
         text = (
             f"{nazev}\n"
             f"Pracovní úrazy: {pocet}\n"

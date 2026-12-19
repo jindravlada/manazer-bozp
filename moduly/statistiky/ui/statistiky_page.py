@@ -39,6 +39,7 @@ from moduly.statistiky.sluzby.spolecne_vyhodnoceni import (
     REZIM_SPOLECNA,
     REZIM_ZIVA,
 )
+from moduly.statistiky.ui.analyzy_urazovosti import AnalyzyUrazovostiPanel
 from moduly.statistiky.ui.casove_analyzy import CasoveAnalyzyPanel
 from moduly.statistiky.ui.nastaveni_statistik import NastaveniStatistikPanel
 from moduly.statistiky.ui.pripravena_zalozka import PripravenaZalozka
@@ -130,10 +131,12 @@ class StatistikyPage(QWidget):
         self.souhrn = SouhrnnyPrehledPanel(self._dnes)
         self.nastaveni = NastaveniStatistikPanel(self._dnes, po_ulozeni=self.refresh)
         self.casove = CasoveAnalyzyPanel()
+        self.analyzy = AnalyzyUrazovostiPanel()
         self.tabs.addTab(self.souhrn, ZALOZKY[0])
         self.tabs.addTab(self.nastaveni, ZALOZKY[1])
         self.tabs.addTab(self.casove, ZALOZKY[2])
-        for nazev in ZALOZKY[3:]:
+        self.tabs.addTab(self.analyzy, ZALOZKY[3])
+        for nazev in ZALOZKY[4:]:
             self.tabs.addTab(PripravenaZalozka(nazev), nazev)
         layout.addWidget(self.tabs, 1)
 
@@ -250,6 +253,7 @@ class StatistikyPage(QWidget):
         )
         self.souhrn.refresh(**parametry)
         self.casove.refresh(**parametry)
+        self.analyzy.refresh(**parametry)
 
     def _naplnit_profily(self) -> None:
         aktualni = self.profil.currentData()

@@ -12,5 +12,5 @@ verzovaný JSON a před zápisem ověří celou dávku. Společné vyhodnocení
 předá živou i historickou evidenci existujícímu výpočetnímu jádru.
 Uživatelské rozhraní má záložky modulu. Plně je dostupný Souhrnný přehled,
 záložka Nastavení včetně metodických profilů, ročních cílů, kategorií
-a historické evidence a záložka Časové analýzy.
+a historické evidence, záložka Časové analýzy a záložka Analýzy úrazovosti.
 """
