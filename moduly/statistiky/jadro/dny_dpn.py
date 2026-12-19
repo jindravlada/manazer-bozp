@@ -18,6 +18,15 @@ from moduly.statistiky.jadro.modely import (
     AnonymizovanyPracovniUraz,
     SledovaneObdobi,
 )
+from moduly.statistiky.jadro.obdobi_dpn import (
+    chybi_zacatek_dpn,
+    dny_dpn_pripadu,
+    dny_dpn_v_obdobi,
+    dpn_probiha_k_rozhodnemu_dni,
+    dpn_ukoncena_k_rozhodnemu_dni,
+    ma_zaznam_obdobi_dpn,
+    neplatny_interval_dpn,
+)
 from moduly.statistiky.jadro.vypocet import klasifikovat_pracovni_uraz
 
 
@@ -218,14 +227,14 @@ def _dny_ve_obdobi(
 ) -> tuple[int, tuple[str, ...], bool]:
     if _neplatny_interval(uraz) or _chybi_zacatek(uraz):
         return 0, (DUVOD_NEPLATNY_INTERVAL,), False
-    if uraz.dpn_od is not None:
+    if ma_zaznam_obdobi_dpn(uraz):
         if not _patri_do_rozsahu(uraz, rozhodny_den, rozsah):
             return 0, (), False
-        konec = rozhodny_den if _probiha_k_rozhodnemu_dni(uraz, rozhodny_den) else uraz.dpn_do
-        if konec is None:
-            return 0, (DUVOD_CHYBEJICI_UDAJE_DPN,), False
+        dny = dny_dpn_v_obdobi(uraz, obdobi, rozhodny_den)
+        if dny is None:
+            return 0, (DUVOD_NEPLATNY_INTERVAL,), False
         return (
-            _prunik(uraz.dpn_od, konec, obdobi),
+            len(dny),
             (),
             _pocet_ve_obdobi_muze_rust(uraz, obdobi, rozhodny_den),
         )
@@ -244,7 +253,7 @@ def _dny_podle_vzniku(
         return 0, (), False
     if _neplatny_interval(uraz) or _chybi_zacatek(uraz):
         return 0, (DUVOD_NEPLATNY_INTERVAL,), False
-    if uraz.dpn_od is not None:
+    if ma_zaznam_obdobi_dpn(uraz):
         if not _patri_do_rozsahu(uraz, rozhodny_den, rozsah):
             return 0, (), False
         if delka_k_dni is None:
@@ -319,7 +328,7 @@ def _kladna_znama_delka(uraz: AnonymizovanyPracovniUraz) -> bool:
 def _historicka_delka_bez_intervalu(uraz: AnonymizovanyPracovniUraz) -> int | None:
     if uraz.zdroj != ZDROJ_HISTORICKY:
         return None
-    if uraz.dpn_od is not None or uraz.dpn_do is not None:
+    if ma_zaznam_obdobi_dpn(uraz):
         return None
     return uraz.znama_delka_dpn
 
@@ -332,35 +341,21 @@ def _historicka_delka_je_pouzitelna(uraz: AnonymizovanyPracovniUraz) -> bool:
 
 
 def _neplatny_interval(uraz: AnonymizovanyPracovniUraz) -> bool:
-    return (
-        uraz.dpn_od is not None
-        and uraz.dpn_do is not None
-        and uraz.dpn_do < uraz.dpn_od
-    )
+    return neplatny_interval_dpn(uraz)
 
 
 def _chybi_zacatek(uraz: AnonymizovanyPracovniUraz) -> bool:
-    return uraz.dpn_od is None and uraz.dpn_do is not None
+    return chybi_zacatek_dpn(uraz)
 
 
 def _ukoncena_k_rozhodnemu_dni(uraz: AnonymizovanyPracovniUraz, rozhodny_den: date) -> bool:
     """Stejné pravidlo jako u průměrné délky ukončené DPN."""
-    return (
-        uraz.dpn_od is not None
-        and uraz.dpn_do is not None
-        and uraz.dpn_od <= uraz.dpn_do <= rozhodny_den
-    )
+    return dpn_ukoncena_k_rozhodnemu_dni(uraz, rozhodny_den)
 
 
 def _probiha_k_rozhodnemu_dni(uraz: AnonymizovanyPracovniUraz, rozhodny_den: date) -> bool:
     """Stejné pravidlo jako u počtu probíhající DPN v základních ukazatelích."""
-    if uraz.dpn_od is None or uraz.dpn_od > rozhodny_den:
-        return False
-    if uraz.dpn_do is None:
-        return True
-    if uraz.dpn_do < uraz.dpn_od:
-        return False
-    return uraz.dpn_do > rozhodny_den
+    return dpn_probiha_k_rozhodnemu_dni(uraz, rozhodny_den)
 
 
 def _patri_do_rozsahu(
@@ -383,16 +378,16 @@ def _pocet_ve_obdobi_muze_rust(
     rozhodny_den: date,
 ) -> bool:
     """Metoda A je průběžná jen tehdy, když ve sledovaném období mohou přibýt dny."""
-    if not _probiha_k_rozhodnemu_dni(uraz, rozhodny_den) or uraz.dpn_od is None:
+    if not _probiha_k_rozhodnemu_dni(uraz, rozhodny_den):
         return False
     prvni = rozhodny_den + timedelta(days=1)
     if prvni < obdobi.zacatek:
         prvni = obdobi.zacatek
-    if uraz.dpn_do is None:
-        posledni = obdobi.konec
-    else:
-        posledni = uraz.dpn_do if uraz.dpn_do < obdobi.konec else obdobi.konec
-    return prvni <= posledni
+    posledni = obdobi.konec
+    dalsi = dny_dpn_pripadu(uraz, rozhodny_den, otevrena_do=posledni)
+    if dalsi is None:
+        return False
+    return any(prvni <= den <= posledni for den in dalsi)
 
 
 def _prunik(zacatek: date, konec: date, obdobi: SledovaneObdobi) -> int:

@@ -2,7 +2,9 @@
 
 Výpočetní jádro je v ``moduly.statistiky.jadro`` a nemá vazbu na Qt,
 SQLAlchemy ani na Knihu úrazů. Trvalá evidence ukládá měsíční vstupy,
-metodické profily a nastavení výpočtu. Vypočtené ukazatele ani pracovní
-úrazy se jako zdrojová data neukládají. Evidence nemocí souvisejících
-s prací sídlí ve vlastních tabulkách a na Knihu úrazů nenavazuje.
+metodické profily a nastavení výpočtu. Služba živé evidence jen čte
+Knihu úrazů a předává jádru anonymizované údaje. Vypočtené ukazatele
+ani pracovní úrazy se jako zdrojová data neukládají. Evidence nemocí
+souvisejících s prací sídlí ve vlastních tabulkách a na Knihu úrazů
+nenavazuje.
 """

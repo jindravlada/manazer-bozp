@@ -19,6 +19,7 @@ from moduly.statistiky.jadro.modely import (
     AnonymizovanyPracovniUraz,
     Hospitalizace,
     MesicniStatistickyVstup,
+    ObdobiDpn,
     SledovaneObdobi,
 )
 from moduly.statistiky.jadro.relativni import (
@@ -83,6 +84,17 @@ from moduly.statistiky.jadro.ltif import (
     UkazateleLtif,
     spocitat_ltif,
 )
+from moduly.statistiky.jadro.nasledky_urazu import (
+    DUVOD_NEZJISTENE_UMRTI_URAZU,
+    DUVOD_NEZJISTENE_ZSU_URAZU,
+    DUVOD_UMRTI_URAZU_BEZ_DATA,
+    DUVOD_UMRTI_URAZU_PO_ROZHODNEM_DNI,
+    DUVOD_ZSU_URAZU_BEZ_DATA,
+    DUVOD_ZSU_URAZU_PO_ROZHODNEM_DNI,
+    NasledkyPracovnihoUrazu,
+    UkazateleNasledkuUrazu,
+    spocitat_nasledky_urazu,
+)
 from moduly.statistiky.jadro.nemoci import (
     DUVOD_DPN_BEZ_OBDOBI,
     DUVOD_NEZJISTENA_DPN,
@@ -128,6 +140,7 @@ __all__ = [
     "AbsolutniUkazateleUrazovosti",
     "AnonymizovanyPracovniUraz",
     "Hospitalizace",
+    "ObdobiDpn",
     "STAV_HOSPITALIZACE_ANO",
     "STAV_HOSPITALIZACE_NE",
     "DRUH_BEZ_PRACOVNI_NESCHOPNOSTI",
@@ -226,4 +239,13 @@ __all__ = [
     "UkazateleNemoci",
     "VysledekPoctu",
     "spocitat_nemoci",
+    "DUVOD_NEZJISTENE_UMRTI_URAZU",
+    "DUVOD_NEZJISTENE_ZSU_URAZU",
+    "DUVOD_UMRTI_URAZU_BEZ_DATA",
+    "DUVOD_UMRTI_URAZU_PO_ROZHODNEM_DNI",
+    "DUVOD_ZSU_URAZU_BEZ_DATA",
+    "DUVOD_ZSU_URAZU_PO_ROZHODNEM_DNI",
+    "NasledkyPracovnihoUrazu",
+    "UkazateleNasledkuUrazu",
+    "spocitat_nasledky_urazu",
 ]

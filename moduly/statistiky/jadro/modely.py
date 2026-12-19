@@ -148,6 +148,21 @@ def _prumerny_pocet_zamestnancu(value: Decimal | int | str) -> Decimal:
 
 
 @dataclass(frozen=True, slots=True)
+class ObdobiDpn:
+    """Jedno období pracovní neschopnosti jednoho úrazu.
+
+    Obě data mohou chybět. Chybějící údaj se nedoplňuje.
+    """
+
+    zahajeni: date | None = None
+    ukonceni: date | None = None
+
+    def __post_init__(self) -> None:
+        _volitelne_datum(self.zahajeni, "Začátek DPN")
+        _volitelne_datum(self.ukonceni, "Konec DPN")
+
+
+@dataclass(frozen=True, slots=True)
 class Hospitalizace:
     """Jedna hospitalizace v důsledku jednoho pracovního úrazu.
 
@@ -191,8 +206,10 @@ class AnonymizovanyPracovniUraz:
     ``zdroj`` rozlišuje současnou Knihu úrazů a historickou evidenci.
     None znamená neznámý zdroj a nepokládá se za Knihu úrazů.
 
-    Datum vzniku a obě data DPN zůstávají v původní podobě pro pozdější
-    výpočty. Základní klasifikace z nich nečte uživatelské nastavení.
+    Datum vzniku a data DPN zůstávají v původní podobě pro pozdější
+    výpočty. ``dpn_od`` a ``dpn_do`` jsou prvotní interval. Další období
+    téhož úrazu jsou v ``dalsi_obdobi_dpn``. Základní klasifikace z nich
+    nečte uživatelské nastavení.
 
     ``znama_delka_dpn`` je délka bez časového intervalu. Sama o sobě
     neříká, že platí k rozhodnému dni. To se označuje jen kladně.
@@ -213,6 +230,7 @@ class AnonymizovanyPracovniUraz:
     znama_delka_dpn_plati_k_rozhodnemu_dni: bool | None = None
     stav_hospitalizace: str | None = None
     hospitalizace: tuple[Hospitalizace, ...] = ()
+    dalsi_obdobi_dpn: tuple[ObdobiDpn, ...] = ()
 
     def __post_init__(self) -> None:
         _volitelne_datum(self.datum_vzniku, "Datum vzniku")
@@ -242,6 +260,7 @@ class AnonymizovanyPracovniUraz:
             raise ValueError("Použitelnost známé délky DPN vyžaduje samotnou délku.")
         object.__setattr__(self, "stav_hospitalizace", _stav_hospitalizace(self.stav_hospitalizace))
         object.__setattr__(self, "hospitalizace", _seznam_hospitalizaci(self.hospitalizace))
+        object.__setattr__(self, "dalsi_obdobi_dpn", _seznam_obdobi_dpn(self.dalsi_obdobi_dpn))
 
 
 def _stav_hospitalizace(value: str | None) -> str | None:
@@ -253,6 +272,17 @@ def _stav_hospitalizace(value: str | None) -> str | None:
             "potvrzená absence, nebo None pro neznámý stav."
         )
     return value
+
+
+def _seznam_obdobi_dpn(
+    value: tuple[ObdobiDpn, ...] | list[ObdobiDpn],
+) -> tuple[ObdobiDpn, ...]:
+    if type(value) not in (tuple, list):
+        raise TypeError("Další období DPN musí být seznam záznamů.")
+    for polozka in value:
+        if type(polozka) is not ObdobiDpn:
+            raise TypeError("Položka dalšího období DPN musí být ObdobiDpn.")
+    return tuple(value)
 
 
 def _seznam_hospitalizaci(

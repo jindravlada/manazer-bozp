@@ -67,6 +67,10 @@ from moduly.statistiky.jadro.relativni import (
     sestavit_vstupy_obdobi,
     spocitat_zakladni_ukazatele,
 )
+from moduly.statistiky.jadro.obdobi_dpn import (
+    dny_dpn_pripadu,
+    ma_zaznam_obdobi_dpn,
+)
 from moduly.statistiky.jadro.vypocet import klasifikovat_pracovni_uraz
 
 
@@ -359,7 +363,7 @@ def _metodicke_dny_urazu(
     klasifikace = klasifikovat_pracovni_uraz(uraz, obdobi, rozhodny_den=rozhodny_den)
     if _neplatny_interval(uraz) or _chybi_zacatek(uraz):
         return 0, (DUVOD_NEPLATNY_INTERVAL,), False
-    if uraz.dpn_od is not None:
+    if ma_zaznam_obdobi_dpn(uraz):
         return _dny_z_intervalu(uraz, obdobi, rozhodny_den, otisk, klasifikace.zapocten)
     potvrzene_bez = klasifikace.bez_dpn and not klasifikace.metodicky_nejednoznacny
     return _historie_s_profilem(uraz, rozhodny_den, otisk, potvrzene_bez, klasifikace.zapocten)
@@ -465,7 +469,7 @@ def _ltifr_splnuje_delku(
     minimum = otisk.minimalni_delka_dpn_ltifr
     if otisk.zahrnout_den_vzniku_urazu and minimum == 1:
         return s_dpn, False
-    if uraz.dpn_od is None or _neplatny_interval(uraz) or _chybi_zacatek(uraz):
+    if not ma_zaznam_obdobi_dpn(uraz) or _neplatny_interval(uraz) or _chybi_zacatek(uraz):
         return False, False
     if not otisk.zahrnout_den_vzniku_urazu and uraz.datum_vzniku is None:
         return False, False
@@ -476,9 +480,10 @@ def _ltifr_splnuje_delku(
         return True, False
     if not probiha:
         return False, False
-    if uraz.dpn_do is None:
+    konec = _konec_probihajicich_obdobi(uraz, rozhodny_den)
+    if konec is None:
         return False, True
-    konecne = _dny_od_do(uraz.dpn_od, uraz.dpn_do, uraz.datum_vzniku, otisk)
+    konecne = _dny_pripadu_s_profilem(uraz, konec, otisk)
     return False, konecne is not None and len(konecne) >= minimum
 
 
@@ -499,7 +504,7 @@ def _doplnit_prubeznost_rozsahu(
     for uraz in urazy:
         if type(uraz) is not AnonymizovanyPracovniUraz:
             raise TypeError("Úraz musí být AnonymizovanyPracovniUraz.")
-        if uraz.dpn_od is None or _neplatny_interval(uraz) or _chybi_zacatek(uraz):
+        if not ma_zaznam_obdobi_dpn(uraz) or _neplatny_interval(uraz) or _chybi_zacatek(uraz):
             continue
         klasifikace = klasifikovat_pracovni_uraz(uraz, obdobi, rozhodny_den=rozhodny_den)
         dny, probiha = _dny_k_rozhodnemu_dni(uraz, rozhodny_den, otisk)
@@ -516,16 +521,15 @@ def _dny_k_rozhodnemu_dni(
     rozhodny_den: date,
     otisk: OtiskStatistickehoProfilu,
 ) -> tuple[list[date] | None, bool]:
-    if uraz.dpn_od is None or uraz.dpn_od > rozhodny_den:
+    if not ma_zaznam_obdobi_dpn(uraz):
         return [], False
     probiha = _probiha_k_rozhodnemu_dni(uraz, rozhodny_den)
-    if probiha:
-        konec = rozhodny_den
-    elif _ukoncena_k_rozhodnemu_dni(uraz, rozhodny_den) and uraz.dpn_do is not None:
-        konec = uraz.dpn_do
-    else:
+    if not probiha and not _ukoncena_k_rozhodnemu_dni(uraz, rozhodny_den):
         return [], False
-    return _dny_od_do(uraz.dpn_od, konec, uraz.datum_vzniku, otisk), probiha
+    dny = _dny_pripadu_s_profilem(uraz, rozhodny_den, otisk)
+    if dny is None:
+        return None, probiha
+    return dny, probiha
 
 
 def _dny_od_do(
@@ -576,13 +580,13 @@ def _soucet_se_muze_zmenit(
     aktualni: int,
 ) -> bool:
     """Rozliší, zda další trvání nebo ukončení DPN může změnit metodický součet."""
-    if uraz.dpn_od is None or not _probiha_k_rozhodnemu_dni(uraz, rozhodny_den):
+    if not ma_zaznam_obdobi_dpn(uraz) or not _probiha_k_rozhodnemu_dni(uraz, rozhodny_den):
         return False
     if not otisk.zahrnout_den_vzniku_urazu and uraz.datum_vzniku is None:
         return False
     if otisk.rozsah_dpn == ROZSAH_POUZE_PROBIHAJICI_DPN and aktualni != 0:
         return True
-    if uraz.dpn_do is not None:
+    if _konec_probihajicich_obdobi(uraz, rozhodny_den) is not None:
         return _znamy_konec_meni_soucet(uraz, obdobi, rozhodny_den, otisk, ve_obdobi, aktualni)
     return _neznamy_konec_meni_soucet(uraz, obdobi, rozhodny_den, otisk, ve_obdobi, aktualni)
 
@@ -595,7 +599,7 @@ def _znamy_konec_meni_soucet(
     ve_obdobi: bool,
     aktualni: int,
 ) -> bool:
-    konec = uraz.dpn_do
+    konec = _konec_probihajicich_obdobi(uraz, rozhodny_den)
     if konec is None:
         return False
     if otisk.rozsah_dpn == ROZSAH_POUZE_PROBIHAJICI_DPN:
@@ -619,7 +623,7 @@ def _neznamy_konec_meni_soucet(
     if type(otisk.maximalni_delka_dpn) is int:
         cile.append(otisk.maximalni_delka_dpn)
     for cil in cile:
-        mezniky.append(_datum_dosazeni_delky(uraz.dpn_od, uraz.datum_vzniku, otisk, cil))
+        mezniky.append(_datum_dosazeni_delky(uraz, rozhodny_den, otisk, cil))
     if otisk.metoda_dnu_dpn == METODA_DNU_DPN_A and obdobi.konec > rozhodny_den:
         mezniky.append(obdobi.konec)
     for den in mezniky:
@@ -643,30 +647,76 @@ def _prispevek_ke_dni(
     otisk: OtiskStatistickehoProfilu,
     ve_obdobi: bool,
 ) -> int:
-    if uraz.dpn_od is None:
+    if not ma_zaznam_obdobi_dpn(uraz):
         return 0
-    dny = _dny_od_do(uraz.dpn_od, konec, uraz.datum_vzniku, otisk)
+    dny = _dny_pripadu_s_profilem(uraz, konec, otisk)
     if dny is None:
         return 0
     return _prispevek_dnu(dny, probiha, obdobi, otisk, ve_obdobi)
 
 
+def _dny_pripadu_s_profilem(
+    uraz: AnonymizovanyPracovniUraz,
+    rozhodny_den: date,
+    otisk: OtiskStatistickehoProfilu,
+) -> list[date] | None:
+    if not otisk.zahrnout_den_vzniku_urazu and uraz.datum_vzniku is None:
+        return None
+    dny = dny_dpn_pripadu(uraz, rozhodny_den, otevrena_do=rozhodny_den)
+    if dny is None:
+        return None
+    if otisk.zahrnout_den_vzniku_urazu or uraz.datum_vzniku is None:
+        return list(dny)
+    return [den for den in dny if den != uraz.datum_vzniku]
+
+
+def _konec_uzavrenych_obdobi(uraz: AnonymizovanyPracovniUraz) -> date:
+    konce = [
+        obdobi.ukonceni
+        for obdobi in uraz.dalsi_obdobi_dpn
+        if obdobi.ukonceni is not None
+    ]
+    if uraz.dpn_do is not None:
+        konce.append(uraz.dpn_do)
+    if not konce:
+        raise ValueError("Uzavřená období DPN nemají konec.")
+    return max(konce)
+
+
+def _konec_probihajicich_obdobi(
+    uraz: AnonymizovanyPracovniUraz,
+    rozhodny_den: date,
+) -> date | None:
+    konce: list[date] = []
+    kandidati = []
+    if uraz.dpn_od is not None or uraz.dpn_do is not None:
+        kandidati.append((uraz.dpn_od, uraz.dpn_do))
+    kandidati.extend((obdobi.zahajeni, obdobi.ukonceni) for obdobi in uraz.dalsi_obdobi_dpn)
+    for zacatek, konec in kandidati:
+        if zacatek is None or zacatek > rozhodny_den:
+            continue
+        if konec is None:
+            return None
+        if konec > rozhodny_den:
+            konce.append(konec)
+    if not konce:
+        return None
+    return max(konce)
+
+
 def _datum_dosazeni_delky(
-    zacatek: date | None,
-    datum_vzniku: date | None,
+    uraz: AnonymizovanyPracovniUraz,
+    rozhodny_den: date,
     otisk: OtiskStatistickehoProfilu,
     cil: int,
 ) -> date:
-    if zacatek is None:
-        raise ValueError("Délku DPN nelze vztáhnout k chybějícímu začátku.")
-    konec = zacatek + timedelta(days=cil - 1)
-    if (
-        not otisk.zahrnout_den_vzniku_urazu
-        and datum_vzniku is not None
-        and zacatek <= datum_vzniku <= konec
-    ):
-        return konec + timedelta(days=1)
-    return konec
+    den = rozhodny_den
+    for _ in range(3660):
+        den += timedelta(days=1)
+        dny = _dny_pripadu_s_profilem(uraz, den, otisk)
+        if dny is not None and len(dny) >= cil:
+            return den
+    return den
 
 
 def _orez_od_prvniho_dne(

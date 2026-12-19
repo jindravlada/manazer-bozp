@@ -17,6 +17,10 @@ from moduly.statistiky.jadro.modely import (
     MesicniStatistickyVstup,
     SledovaneObdobi,
 )
+from moduly.statistiky.jadro.obdobi_dpn import (
+    dpn_probiha_k_rozhodnemu_dni,
+    dpn_ukoncena_k_rozhodnemu_dni,
+)
 from moduly.statistiky.jadro.vypocet import (
     AbsolutniUkazateleUrazovosti,
     klasifikovat_pracovni_uraz,
@@ -255,24 +259,14 @@ def _ukoncena_k_rozhodnemu_dni(
     uraz: AnonymizovanyPracovniUraz,
     rozhodny_den: date,
 ) -> bool:
-    return (
-        uraz.dpn_od is not None
-        and uraz.dpn_do is not None
-        and uraz.dpn_od <= uraz.dpn_do <= rozhodny_den
-    )
+    return dpn_ukoncena_k_rozhodnemu_dni(uraz, rozhodny_den)
 
 
 def _probiha_k_rozhodnemu_dni(
     uraz: AnonymizovanyPracovniUraz,
     rozhodny_den: date,
 ) -> bool:
-    if uraz.dpn_od is None or uraz.dpn_od > rozhodny_den:
-        return False
-    if uraz.dpn_do is None:
-        return True
-    if uraz.dpn_do < uraz.dpn_od:
-        return False
-    return uraz.dpn_do > rozhodny_den
+    return dpn_probiha_k_rozhodnemu_dni(uraz, rozhodny_den)
 
 
 def _prumer_zamestnancu(

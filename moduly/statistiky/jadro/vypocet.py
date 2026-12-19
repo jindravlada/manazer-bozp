@@ -37,6 +37,15 @@ from moduly.statistiky.jadro.modely import (
     AnonymizovanyPracovniUraz,
     SledovaneObdobi,
 )
+from moduly.statistiky.jadro.obdobi_dpn import (
+    celkova_delka_ukoncenych_obdobi,
+    chybi_zacatek_dpn,
+    delka_dpn_k_rozhodnemu_dni,
+    dpn_vznikla_k_dni,
+    ma_zaznam_obdobi_dpn,
+    neplatny_interval_dpn,
+    zacatek_dpn_po_rozhodnem_dni,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,7 +160,7 @@ def _klasifikovat(
     )
     druh_do_3 = druh_rika_dpn_nepresahujici_3(uraz.druh_urazu)
     druh_nad_3 = druh_rika_dpn_delsi_nez_3(uraz.druh_urazu)
-    obe_data_prazdna = uraz.dpn_od is None and uraz.dpn_do is None
+    obe_data_prazdna = not ma_zaznam_obdobi_dpn(uraz)
     # Pravidlo Knihy se nevztahuje na historický ani neznámý zdroj.
     bez_z_knihy = (
         uraz.zdroj == ZDROJ_KNIHA_URAZU and druh_do_3 and obe_data_prazdna
@@ -168,12 +177,8 @@ def _klasifikovat(
     nad3_k_dni = delka_k_dni is not None and delka_k_dni > 3
     nad3_pro_rozpor = delka_pro_rozpor is not None and delka_pro_rozpor > 3
     ne_nad3_pro_rozpor = delka_pro_rozpor is not None and delka_pro_rozpor <= 3
-    neplatny_interval = (
-        uraz.dpn_od is not None
-        and uraz.dpn_do is not None
-        and uraz.dpn_do < uraz.dpn_od
-    )
-    chybi_zacatek = uraz.dpn_od is None and uraz.dpn_do is not None
+    neplatny_interval = neplatny_interval_dpn(uraz)
+    chybi_zacatek = chybi_zacatek_dpn(uraz)
 
     spor_bez_a_s = bez_narok and (s_narok or zacatek_po_rozhodnem or druh_nad_3)
     druh_nad_3_bez_vznikle_dpn = druh_nad_3 and not s_narok
@@ -230,24 +235,20 @@ def _datova_dpn(
     """Vrátí vznik, začátek po rozhodném dni, délku k němu a celkovou délku.
 
     Délka k rozhodnému dni končí tímto dnem i u už ukončené DPN. Celková
-    délka je platný uzavřený interval a na rozhodném dni nezávisí. Začátek
-    až po rozhodném dni není vzniklá DPN. Neplatný nebo neúplný interval
-    délku k rozhodnému dni nemá.
+    délka je součet jedinečných dnů všech uzavřených období a na rozhodném
+    dni nezávisí. Začátek až po rozhodném dni není vzniklá DPN. Neplatné
+    nebo neúplné období délku k rozhodnému dni nemá. Mezera mezi obdobími
+    se nezapočítá a stejný den se započte jen jednou.
     """
-    celkova = None
-    if (
-        uraz.dpn_od is not None
-        and uraz.dpn_do is not None
-        and uraz.dpn_do >= uraz.dpn_od
-    ):
-        celkova = (uraz.dpn_do - uraz.dpn_od).days + 1
-    if uraz.dpn_od is None:
+    celkova = celkova_delka_ukoncenych_obdobi(uraz)
+    if chybi_zacatek_dpn(uraz):
         return False, False, None, None
-    if uraz.dpn_od > rozhodny_den:
+    if not ma_zaznam_obdobi_dpn(uraz):
+        return False, False, None, None
+    if zacatek_dpn_po_rozhodnem_dni(uraz, rozhodny_den):
         return False, True, None, celkova
-    if uraz.dpn_do is None:
-        return True, False, (rozhodny_den - uraz.dpn_od).days + 1, None
-    if uraz.dpn_do < uraz.dpn_od:
+    if not dpn_vznikla_k_dni(uraz, rozhodny_den):
+        return False, False, None, celkova
+    if neplatny_interval_dpn(uraz):
         return True, False, None, None
-    konec = uraz.dpn_do if uraz.dpn_do <= rozhodny_den else rozhodny_den
-    return True, False, (konec - uraz.dpn_od).days + 1, celkova
+    return True, False, delka_dpn_k_rozhodnemu_dni(uraz, rozhodny_den), celkova
