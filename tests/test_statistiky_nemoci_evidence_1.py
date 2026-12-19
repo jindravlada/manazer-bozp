@@ -208,6 +208,7 @@ class NemociEvidenceTest(unittest.TestCase):
             zsu_stav=STAV_ANO,
             zsu_datum=date(2024, 6, 18),
             umrti_stav=STAV_ANO,
+            umrti_datum=date(2024, 6, 20),
             obdobi_dpn=(ObdobiDpnNemoci(date(2024, 5, 28), date(2024, 6, 2)),),
         )
         self.assertEqual(_pocet(self.database, "tasks"), ukoly)

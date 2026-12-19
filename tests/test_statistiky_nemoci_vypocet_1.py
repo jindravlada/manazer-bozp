@@ -19,7 +19,9 @@ from moduly.statistiky.jadro.nemoci import (
     DUVOD_NEZJISTENE_UMRTI,
     DUVOD_NEZJISTENE_ZSU,
     DUVOD_UMRTI_AZ_PO_ROZHODNEM_DNI,
+    DUVOD_UMRTI_BEZ_DATA,
     DUVOD_ZSU_AZ_PO_ROZHODNEM_DNI,
+    DUVOD_ZSU_BEZ_DATA,
     STAV_ANO,
     STAV_NE,
     STAV_NEZJISTENO,
@@ -67,7 +69,7 @@ class NemociVypocetTest(unittest.TestCase):
         self.assertEqual(vysledek.pocet_uznanych.hodnota, 1)
         self.assertEqual(vysledek.pocet_uznanych.stav, STAV_UPLNY)
 
-    def test_nezjistene_zsu_neni_potvrzena_nula_a_ano_bez_data_se_pocita(self) -> None:
+    def test_nezjistene_zsu_a_ano_bez_data_nejsou_potvrzena_nula(self) -> None:
         vysledek = _spocitat(
             _nemoc(zsu_stav=STAV_ANO),
             _nemoc(datum_uznani=date(2024, 6, 16), zsu_stav=STAV_NE),
@@ -75,9 +77,10 @@ class NemociVypocetTest(unittest.TestCase):
         )
         self.assertEqual(vysledek.pocet_uznanych.hodnota, 3)
         self.assertEqual(vysledek.pocet_uznanych.stav, STAV_UPLNY)
-        self.assertEqual(vysledek.pocet_zsu.hodnota, 1)
+        self.assertEqual(vysledek.pocet_zsu.hodnota, 0)
         self.assertEqual(vysledek.pocet_zsu.stav, STAV_NEUPLNY)
-        self.assertEqual(vysledek.pocet_zsu.duvod, DUVOD_NEZJISTENE_ZSU)
+        self.assertIn(DUVOD_ZSU_BEZ_DATA, vysledek.pocet_zsu.duvod or "")
+        self.assertIn(DUVOD_NEZJISTENE_ZSU, vysledek.pocet_zsu.duvod or "")
         self.assertEqual(vysledek.pocet_umrti.hodnota, 0)
         self.assertEqual(vysledek.pocet_umrti.stav, STAV_NEUPLNY)
         self.assertEqual(vysledek.pocet_umrti.duvod, DUVOD_NEZJISTENE_UMRTI)
@@ -113,7 +116,7 @@ class NemociVypocetTest(unittest.TestCase):
         self.assertEqual(vysledek.pocet_umrti.stav, STAV_NEUPLNY)
         self.assertEqual(vysledek.pocet_umrti.duvod, DUVOD_UMRTI_AZ_PO_ROZHODNEM_DNI)
 
-    def test_prokazane_ano_vcetne_data_pred_uznanim_se_pocita(self) -> None:
+    def test_zsu_a_umrti_se_radi_podle_sveho_data(self) -> None:
         vysledek = _spocitat(
             _nemoc(
                 zsu_stav=STAV_ANO,
@@ -122,10 +125,49 @@ class NemociVypocetTest(unittest.TestCase):
                 umrti_datum=date(2024, 6, 20),
             )
         )
-        self.assertEqual(vysledek.pocet_zsu.hodnota, 1)
+        self.assertEqual(vysledek.pocet_uznanych.hodnota, 1)
+        self.assertEqual(vysledek.pocet_zsu.hodnota, 0)
         self.assertEqual(vysledek.pocet_zsu.stav, STAV_UPLNY)
         self.assertEqual(vysledek.pocet_umrti.hodnota, 1)
         self.assertEqual(vysledek.pocet_umrti.stav, STAV_UPLNY)
+        kveten = _spocitat(
+            _nemoc(
+                zsu_stav=STAV_ANO,
+                zsu_datum=date(2024, 5, 2),
+                umrti_stav=STAV_NE,
+            ),
+            obdobi=SledovaneObdobi(date(2024, 5, 1), date(2024, 5, 31)),
+        )
+        self.assertEqual(kveten.pocet_uznanych.hodnota, 0)
+        self.assertEqual(kveten.pocet_zsu.hodnota, 1)
+        self.assertEqual(kveten.pocet_zsu.stav, STAV_UPLNY)
+
+    def test_zsu_a_umrti_drive_uznaneho_pripadu_patri_do_obdobi_sveho_data(self) -> None:
+        nemoc = _nemoc(
+            datum_uznani=date(2023, 11, 10),
+            zsu_stav=STAV_ANO,
+            zsu_datum=date(2024, 6, 8),
+            umrti_stav=STAV_ANO,
+            umrti_datum=date(2024, 6, 18),
+        )
+        vysledek = _spocitat(nemoc)
+        self.assertEqual(vysledek.pocet_uznanych.hodnota, 0)
+        self.assertEqual(vysledek.pocet_zsu.hodnota, 1)
+        self.assertEqual(vysledek.pocet_umrti.hodnota, 1)
+        rok_uznani = _spocitat(
+            nemoc,
+            obdobi=SledovaneObdobi(date(2023, 1, 1), date(2023, 12, 31)),
+            rozhodny_den=date(2024, 6, 30),
+        )
+        self.assertEqual(rok_uznani.pocet_uznanych.hodnota, 1)
+        self.assertEqual(rok_uznani.pocet_zsu.hodnota, 0)
+        self.assertEqual(rok_uznani.pocet_umrti.hodnota, 0)
+
+    def test_umrti_bez_data_zustane_neurcene(self) -> None:
+        vysledek = _spocitat(_nemoc(umrti_stav=STAV_ANO, zsu_stav=STAV_NE))
+        self.assertEqual(vysledek.pocet_umrti.hodnota, 0)
+        self.assertEqual(vysledek.pocet_umrti.stav, STAV_NEUPLNY)
+        self.assertEqual(vysledek.pocet_umrti.duvod, DUVOD_UMRTI_BEZ_DATA)
 
     def test_nezjistene_umrti_nemeni_uplnost_zsu(self) -> None:
         vysledek = _spocitat(

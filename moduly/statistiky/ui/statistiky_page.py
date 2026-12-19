@@ -41,6 +41,7 @@ from moduly.statistiky.sluzby.spolecne_vyhodnoceni import (
 )
 from moduly.statistiky.ui.analyzy_urazovosti import AnalyzyUrazovostiPanel
 from moduly.statistiky.ui.casove_analyzy import CasoveAnalyzyPanel
+from moduly.statistiky.ui.nemoci_souvisejici import NemociSouvisejiciPanel
 from moduly.statistiky.ui.vysetrovani_opatreni import VysetrovaniOpatreniPanel
 from moduly.statistiky.ui.nastaveni_statistik import NastaveniStatistikPanel
 from moduly.statistiky.ui.pripravena_zalozka import PripravenaZalozka
@@ -134,12 +135,14 @@ class StatistikyPage(QWidget):
         self.casove = CasoveAnalyzyPanel()
         self.analyzy = AnalyzyUrazovostiPanel()
         self.vysetrovani = VysetrovaniOpatreniPanel()
+        self.nemoci = NemociSouvisejiciPanel(po_ulozeni=self.refresh)
         self.tabs.addTab(self.souhrn, ZALOZKY[0])
         self.tabs.addTab(self.nastaveni, ZALOZKY[1])
         self.tabs.addTab(self.casove, ZALOZKY[2])
         self.tabs.addTab(self.analyzy, ZALOZKY[3])
         self.tabs.addTab(self.vysetrovani, ZALOZKY[4])
-        for nazev in ZALOZKY[5:]:
+        self.tabs.addTab(self.nemoci, ZALOZKY[5])
+        for nazev in ZALOZKY[6:]:
             self.tabs.addTab(PripravenaZalozka(nazev), nazev)
         layout.addWidget(self.tabs, 1)
 
@@ -239,10 +242,10 @@ class StatistikyPage(QWidget):
             self.tabs.setMaximumHeight(cil)
 
     def has_unsaved_changes(self) -> bool:
-        return self.nastaveni.has_unsaved_changes()
+        return self.nastaveni.has_unsaved_changes() or self.nemoci.has_unsaved_changes()
 
     def confirm_leave(self) -> bool:
-        return self.nastaveni.confirm_leave()
+        return self.nastaveni.confirm_leave() and self.nemoci.confirm_leave()
 
     def refresh(self) -> None:
         self._naplnit_profily()
@@ -258,6 +261,7 @@ class StatistikyPage(QWidget):
         self.casove.refresh(**parametry)
         self.analyzy.refresh(**parametry)
         self.vysetrovani.refresh(**parametry)
+        self.nemoci.refresh(**parametry)
 
     def _naplnit_profily(self) -> None:
         aktualni = self.profil.currentData()
@@ -293,6 +297,15 @@ class StatistikyPage(QWidget):
             ZALOZKY[self._prijata_zalozka] == "Nastavení"
             and index != self._prijata_zalozka
             and not self.nastaveni.confirm_leave()
+        ):
+            self.tabs.blockSignals(True)
+            self.tabs.setCurrentIndex(self._prijata_zalozka)
+            self.tabs.blockSignals(False)
+            return
+        if (
+            ZALOZKY[self._prijata_zalozka] == "Nemoci související s prací"
+            and index != self._prijata_zalozka
+            and not self.nemoci.confirm_leave()
         ):
             self.tabs.blockSignals(True)
             self.tabs.setCurrentIndex(self._prijata_zalozka)

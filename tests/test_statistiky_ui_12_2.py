@@ -144,6 +144,7 @@ class StatistikyUi122Test(unittest.TestCase):
                 "Časové analýzy",
                 "Analýzy úrazovosti",
                 "Vyšetřování a opatření",
+                "Nemoci související s prací",
             }:
                 continue
             zalozka = page.tabs.widget(index)

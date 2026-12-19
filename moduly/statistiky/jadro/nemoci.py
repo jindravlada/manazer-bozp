@@ -1,11 +1,14 @@
 """Ukazatele anonymní evidence nemocí souvisejících s prací.
 
-Případ se počítá jen tehdy, když datum uznání už nastalo k rozhodnému dni.
-Nezjištěný stav není potvrzená nula a chybějící datum se nedoplňuje.
-Dny DPN jsou kalendářní, včetně obou krajů. Stejný den jednoho případu
-se započte jednou i při překryvu období. Dny různých případů se sčítají.
-DPN smí začít před uznáním nemoci a tyto dny se z data uznání neořezávají.
-Prázdný seznam období není potvrzená nepřítomnost DPN. Tu určuje jen stav Ne.
+Případ se bere jen tehdy, když datum uznání už nastalo k rozhodnému dni.
+Uznané případy se do období řadí podle data uznání. Ztížení společenského
+uplatnění se řadí podle data prokázání a úmrtí podle data úmrtí, i když
+byl případ uznán v předchozím období. Nezjištěný stav není potvrzená nula
+a chybějící datum se nedoplňuje. Dny DPN jsou kalendářní, včetně obou
+krajů. Stejný den jednoho případu se započte jednou i při překryvu období.
+Dny různých případů se sčítají. DPN smí začít před uznáním nemoci a tyto
+dny se z data uznání neořezávají. Prázdný seznam období není potvrzená
+nepřítomnost DPN. Tu určuje jen stav Ne.
 
 Výpočet nečte databázi, systémové datum ani Knihu úrazů.
 """
@@ -32,11 +35,17 @@ STAVY_NASLEDKU = (STAV_NEZJISTENO, STAV_NE, STAV_ANO)
 DUVOD_NEZJISTENE_ZSU = (
     "U části případů není ztížení společenského uplatnění zjištěno."
 )
+DUVOD_ZSU_BEZ_DATA = (
+    "Prokázané ztížení společenského uplatnění nemá datum prokázání."
+)
 DUVOD_ZSU_AZ_PO_ROZHODNEM_DNI = (
     "K rozhodnému dni ještě není prokázáno ztížení společenského uplatnění."
 )
 DUVOD_NEZJISTENE_UMRTI = (
     "U části případů není úmrtí v důsledku nemoci zjištěno."
+)
+DUVOD_UMRTI_BEZ_DATA = (
+    "Úmrtí v důsledku nemoci související s prací nemá datum úmrtí."
 )
 DUVOD_UMRTI_AZ_PO_ROZHODNEM_DNI = (
     "K rozhodnému dni ještě není doloženo úmrtí v důsledku nemoci."
@@ -155,6 +164,7 @@ def spocitat_nemoci(
     """Spočítá ukazatele k předanému rozhodnému dni.
 
     Případ s uznáním po rozhodném dni se do žádného ukazatele nebere.
+    ZSU a úmrtí případů uznaných dříve se zařadí podle svého data.
     """
     if type(obdobi) is not SledovaneObdobi:
         raise TypeError("Sledované období musí být SledovaneObdobi.")
@@ -171,19 +181,23 @@ def spocitat_nemoci(
     return UkazateleNemoci(
         pocet_uznanych=_uplny(len(v_obdobi)),
         pocet_zsu=_pocet_ano(
-            v_obdobi,
+            uznane_k_dni,
+            obdobi,
             stav=lambda nemoc: nemoc.zsu_stav,
             datum=lambda nemoc: nemoc.zsu_datum,
             rozhodny_den=rozhodny_den,
             nezjisteno=DUVOD_NEZJISTENE_ZSU,
+            bez_data=DUVOD_ZSU_BEZ_DATA,
             az_pote=DUVOD_ZSU_AZ_PO_ROZHODNEM_DNI,
         ),
         pocet_umrti=_pocet_ano(
-            v_obdobi,
+            uznane_k_dni,
+            obdobi,
             stav=lambda nemoc: nemoc.umrti_stav,
             datum=lambda nemoc: nemoc.umrti_datum,
             rozhodny_den=rozhodny_den,
             nezjisteno=DUVOD_NEZJISTENE_UMRTI,
+            bez_data=DUVOD_UMRTI_BEZ_DATA,
             az_pote=DUVOD_UMRTI_AZ_PO_ROZHODNEM_DNI,
         ),
         dny_dpn_ve_sledovanem_obdobi=_dny(
@@ -201,11 +215,13 @@ def spocitat_nemoci(
 
 def _pocet_ano(
     nemoci: list[NemocSouvisejiciSPraci],
+    obdobi: SledovaneObdobi,
     *,
     stav,
     datum,
     rozhodny_den: date,
     nezjisteno: str,
+    bez_data: str,
     az_pote: str,
 ) -> VysledekPoctu:
     pocet = 0
@@ -217,10 +233,14 @@ def _pocet_ano(
             duvody.append(nezjisteno)
             continue
         den = datum(nemoc)
-        if den is not None and den > rozhodny_den:
+        if den is None:
+            duvody.append(bez_data)
+            continue
+        if den > rozhodny_den:
             duvody.append(az_pote)
             continue
-        pocet += 1
+        if obdobi.obsahuje(den):
+            pocet += 1
     return _vysledek(pocet, duvody, False)
 
 
