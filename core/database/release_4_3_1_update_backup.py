@@ -66,6 +66,12 @@ _HISTORICAL_USER_TABLES = (
     "statisticke_vekove_kategorie",
     "statisticke_kategorie_delky_zamestnani",
     "statisticke_nastaveni",
+    "historicke_importni_davky",
+    "historicke_pracovni_urazy",
+    "historicke_uraz_dpn_obdobi",
+    "historicke_uraz_hospitalizace",
+    "historicke_souhrnne_udaje",
+    "historicke_statisticke_vstupy",
 )
 
 _CREATE_FAILED = (

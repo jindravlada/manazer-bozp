@@ -301,6 +301,14 @@ def initialize_database() -> None:
     )
     from core.ai_oponentni.modely.ai_unassigned_proposal import AiUnassignedProposal  # noqa: F401
     from core.ai_oponentni.modely.ai_proposal_package import AiProposalPackageRecord  # noqa: F401
+    from moduly.statistiky.modely.historicka_evidence import (  # noqa: F401
+        HistorickaHospitalizace,
+        HistorickaImportniDavka,
+        HistorickeDpnObdobi,
+        HistorickyPracovniUraz,
+        HistorickySouhrnnyUdaj,
+        HistorickyStatistickyVstup,
+    )
     from moduly.statistiky.modely.nemoc_souvisejici import (  # noqa: F401
         NemocDpnObdobi,
         NemocSouvisejiciSPraci,
@@ -329,6 +337,7 @@ def initialize_database() -> None:
     _ensure_accident_columns()
     _ensure_nemoci_souvisejici_s_praci()
     _ensure_statisticke_zazemi()
+    _ensure_historicka_evidence()
     _ensure_investigation_columns()
     _ensure_control_columns()
     _ensure_person_columns()
@@ -1369,6 +1378,189 @@ def _ensure_nemoci_guards(allowed_states: tuple[str, ...]) -> None:
                     "ON nemoc_dpn_obdobi(nemoc_id, poradi)"
                 )
             )
+        connection.commit()
+
+
+def _ensure_historicka_evidence() -> None:
+    """Doplní historickou evidenci. Datum ani nulu nedoplňuje a číselníky nepřevádí."""
+    from moduly.statistiky.jadro.nemoci import STAVY_NASLEDKU
+    from moduly.statistiky.modely.historicka_evidence import (
+        HistorickaHospitalizace,
+        HistorickaImportniDavka,
+        HistorickeDpnObdobi,
+        HistorickyPracovniUraz,
+        HistorickySouhrnnyUdaj,
+        HistorickyStatistickyVstup,
+    )
+
+    models = (
+        HistorickaImportniDavka,
+        HistorickyPracovniUraz,
+        HistorickeDpnObdobi,
+        HistorickaHospitalizace,
+        HistorickySouhrnnyUdaj,
+        HistorickyStatistickyVstup,
+    )
+    if not any(_table_exists(model.__tablename__) for model in models):
+        return
+    for model in models:
+        if _table_exists(model.__tablename__):
+            _ensure_mapped_columns(model)
+    allowed = ", ".join(f"'{value}'" for value in STAVY_NASLEDKU)
+    statements: list[str] = []
+    if _table_exists(HistorickaImportniDavka.__tablename__):
+        statements.append(
+            """
+            CREATE TRIGGER IF NOT EXISTS historicke_importni_davky_delete
+            BEFORE DELETE ON historicke_importni_davky
+            FOR EACH ROW
+            BEGIN
+                DELETE FROM historicke_uraz_dpn_obdobi
+                WHERE uraz_id IN (
+                    SELECT id FROM historicke_pracovni_urazy WHERE davka_id = OLD.id
+                );
+                DELETE FROM historicke_uraz_hospitalizace
+                WHERE uraz_id IN (
+                    SELECT id FROM historicke_pracovni_urazy WHERE davka_id = OLD.id
+                );
+                DELETE FROM historicke_pracovni_urazy WHERE davka_id = OLD.id;
+                DELETE FROM historicke_souhrnne_udaje WHERE davka_id = OLD.id;
+                DELETE FROM historicke_statisticke_vstupy WHERE davka_id = OLD.id;
+            END
+            """
+        )
+        statements.append(
+            _episode_guard_trigger(
+                "historicke_davky_oznaceni_insert",
+                "INSERT",
+                "historicke_importni_davky",
+                "NEW.oznaceni IS NULL OR length(trim(NEW.oznaceni)) = 0",
+                "Označení importní dávky musí být neprázdný text.",
+            )
+        )
+    if _table_exists(HistorickyPracovniUraz.__tablename__):
+        statements.append(
+            """
+            CREATE TRIGGER IF NOT EXISTS historicke_pracovni_urazy_delete
+            BEFORE DELETE ON historicke_pracovni_urazy
+            FOR EACH ROW
+            BEGIN
+                DELETE FROM historicke_uraz_dpn_obdobi WHERE uraz_id = OLD.id;
+                DELETE FROM historicke_uraz_hospitalizace WHERE uraz_id = OLD.id;
+            END
+            """
+        )
+        for column in ("dpn_stav", "stav_hospitalizace", "zsu_stav", "umrti_stav"):
+            statements.append(
+                _episode_guard_trigger(
+                    f"historicke_urazy_{column}_insert",
+                    "INSERT",
+                    "historicke_pracovni_urazy",
+                    f"NEW.{column} IS NULL OR NEW.{column} NOT IN ({allowed})",
+                    "Stav musí být Nezjištěno, Ne, nebo Ano.",
+                )
+            )
+            statements.append(
+                _episode_guard_trigger(
+                    f"historicke_urazy_{column}_update",
+                    "UPDATE",
+                    "historicke_pracovni_urazy",
+                    f"NEW.{column} IS NULL OR NEW.{column} NOT IN ({allowed})",
+                    "Stav musí být Nezjištěno, Ne, nebo Ano.",
+                )
+            )
+        statements.append(
+            _episode_guard_trigger(
+                "historicke_urazy_rok_insert",
+                "INSERT",
+                "historicke_pracovni_urazy",
+                "NEW.rok_vzniku IS NULL OR NEW.rok_vzniku < 1 OR NEW.rok_vzniku > 9999",
+                "Rok vzniku úrazu je povinný a musí být v rozsahu 1 až 9999.",
+            )
+        )
+        statements.append(
+            _episode_guard_trigger(
+                "historicke_urazy_datum_rok_insert",
+                "INSERT",
+                "historicke_pracovni_urazy",
+                "NEW.datum_vzniku IS NOT NULL AND CAST(strftime('%Y', NEW.datum_vzniku) AS INTEGER) != NEW.rok_vzniku",
+                "Datum vzniku úrazu musí patřit do uvedeného roku.",
+            )
+        )
+        statements.append(
+            _episode_guard_trigger(
+                "historicke_urazy_zsu_datum_insert",
+                "INSERT",
+                "historicke_pracovni_urazy",
+                "NEW.zsu_datum IS NOT NULL AND NEW.zsu_stav != 'Ano'",
+                "Datum následku lze uložit jen při stavu Ano.",
+            )
+        )
+        statements.append(
+            _episode_guard_trigger(
+                "historicke_urazy_umrti_datum_insert",
+                "INSERT",
+                "historicke_pracovni_urazy",
+                "NEW.umrti_datum IS NOT NULL AND NEW.umrti_stav != 'Ano'",
+                "Datum následku lze uložit jen při stavu Ano.",
+            )
+        )
+        statements.append(
+            _episode_guard_trigger(
+                "historicke_urazy_davka_insert",
+                "INSERT",
+                "historicke_pracovni_urazy",
+                "NEW.davka_id IS NULL OR NOT EXISTS ("
+                "SELECT 1 FROM historicke_importni_davky WHERE id = NEW.davka_id)",
+                "Importní dávka nebyla nalezena.",
+            )
+        )
+    if _table_exists(HistorickySouhrnnyUdaj.__tablename__):
+        statements.append(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_historicke_souhrny_obdobi
+            ON historicke_souhrnne_udaje(rok, IFNULL(mesic, 0))
+            """
+        )
+        statements.append(
+            _episode_guard_trigger(
+                "historicke_souhrny_davka_insert",
+                "INSERT",
+                "historicke_souhrnne_udaje",
+                "NEW.davka_id IS NULL OR NOT EXISTS ("
+                "SELECT 1 FROM historicke_importni_davky WHERE id = NEW.davka_id)",
+                "Importní dávka nebyla nalezena.",
+            )
+        )
+    if _table_exists(HistorickyStatistickyVstup.__tablename__):
+        statements.append(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_historicke_vstupy_obdobi
+            ON historicke_statisticke_vstupy(rok, IFNULL(mesic, 0))
+            """
+        )
+        statements.append(
+            _episode_guard_trigger(
+                "historicke_vstupy_udaj_insert",
+                "INSERT",
+                "historicke_statisticke_vstupy",
+                "NEW.prumerny_pocet_zamestnancu IS NULL AND NEW.odpracovane_hodiny IS NULL",
+                "Historický statistický vstup musí obsahovat aspoň jeden údaj.",
+            )
+        )
+        statements.append(
+            _episode_guard_trigger(
+                "historicke_vstupy_davka_insert",
+                "INSERT",
+                "historicke_statisticke_vstupy",
+                "NEW.davka_id IS NULL OR NOT EXISTS ("
+                "SELECT 1 FROM historicke_importni_davky WHERE id = NEW.davka_id)",
+                "Importní dávka nebyla nalezena.",
+            )
+        )
+    with _db_engine().connect() as connection:
+        for statement in statements:
+            connection.execute(text(statement))
         connection.commit()
 
 

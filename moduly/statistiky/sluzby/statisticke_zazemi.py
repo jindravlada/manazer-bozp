@@ -128,6 +128,15 @@ def ulozit_mesicni_vstup(
     if prumerny_pocet_zamestnancu is _NEZADANO and odpracovane_hodiny is _NEZADANO:
         raise ZazemiChyba(CHYBA_NIC_K_ULOZENI)
     from core.database.session import transaction
+    from moduly.statistiky.sluzby.historicka_evidence import (
+        HistorickaEvidenceChyba,
+        overit_zivy_mesicni_vstup,
+    )
+
+    try:
+        overit_zivy_mesicni_vstup(rok, mesic)
+    except HistorickaEvidenceChyba as exc:
+        raise ZazemiChyba(str(exc)) from exc
 
     try:
         with transaction() as session:
@@ -394,6 +403,15 @@ def ulozit_hranici_zive_evidence(den: date | None) -> None:
     if den is not None and type(den) is not date:
         raise ZazemiChyba(CHYBA_HRANICE_DATUM)
     from core.database.session import transaction
+    from moduly.statistiky.sluzby.historicka_evidence import (
+        HistorickaEvidenceChyba,
+        overit_hranici_proti_historicke_evidenci,
+    )
+
+    try:
+        overit_hranici_proti_historicke_evidenci(den)
+    except HistorickaEvidenceChyba as exc:
+        raise ZazemiChyba(str(exc)) from exc
 
     with transaction() as session:
         row = session.get(UlozenaHraniceEvidence, 1)

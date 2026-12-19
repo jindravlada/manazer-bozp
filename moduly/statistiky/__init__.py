@@ -6,5 +6,7 @@ metodické profily a nastavení výpočtu. Služba živé evidence jen čte
 Knihu úrazů a předává jádru anonymizované údaje. Vypočtené ukazatele
 ani pracovní úrazy se jako zdrojová data neukládají. Evidence nemocí
 souvisejících s prací sídlí ve vlastních tabulkách a na Knihu úrazů
-nenavazuje.
+nenavazuje. Historická evidence pracovních úrazů je oddělená od Knihy
+úrazů, ukládá jen anonymizované údaje a do společného výpočtu zatím
+nevstupuje.
 """
