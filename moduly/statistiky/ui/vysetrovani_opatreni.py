@@ -60,6 +60,7 @@ class VysetrovaniOpatreniPanel(QWidget):
         self._rozhodny: date | None = None
         self._rezim = ""
         self._profil: StatistickyProfil | None = None
+        self._hotovy_prehled = None
 
         layout = QVBoxLayout(self)
         layout.setAlignment(Qt.AlignmentFlag.AlignTop)
@@ -113,6 +114,25 @@ class VysetrovaniOpatreniPanel(QWidget):
         self._rozhodny = rozhodny_den
         self._rezim = rezim
         self._profil = profil
+        self._hotovy_prehled = None
+        self._prekreslit()
+
+    def pouzit_vypocet(
+        self,
+        prehled,
+        *,
+        zacatek: date,
+        konec: date,
+        rozhodny_den: date,
+        rezim: str,
+        profil: StatistickyProfil,
+    ) -> None:
+        self._zacatek = zacatek
+        self._konec = konec
+        self._rozhodny = rozhodny_den
+        self._rezim = rezim
+        self._profil = profil
+        self._hotovy_prehled = prehled
         self._prekreslit()
 
     def zneplatnit(self) -> None:
@@ -136,13 +156,16 @@ class VysetrovaniOpatreniPanel(QWidget):
             self.stav.setText("Začátek sledovaného období nesmí být po jeho konci.")
             self.tabulka.setRowCount(0)
             return
-        prehled = sestavit_prehled_vysetrovani_opatreni(
-            SledovaneObdobi(self._zacatek, self._konec),
-            rozhodny_den=self._rozhodny,
-            rezim=self._rezim,
-            profil=self._profil,
-            zobrazeni=self.zobrazeni.currentData() or ZOBRAZENI_VYSETROVANI,
-        )
+        prehled = self._hotovy_prehled
+        self._hotovy_prehled = None
+        if prehled is None:
+            prehled = sestavit_prehled_vysetrovani_opatreni(
+                SledovaneObdobi(self._zacatek, self._konec),
+                rozhodny_den=self._rozhodny,
+                rezim=self._rezim,
+                profil=self._profil,
+                zobrazeni=self.zobrazeni.currentData() or ZOBRAZENI_VYSETROVANI,
+            )
         self.stav.setText(prehled.informace)
         self.graf._nadpis = prehled.nazev_grafu
         self.graf.nastavit_kontext(

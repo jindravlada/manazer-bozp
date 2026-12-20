@@ -50,6 +50,7 @@ class NemociPrehledPanel(QWidget):
         self._konec: date | None = None
         self._rozhodny: date | None = None
         self._profil: StatistickyProfil | None = None
+        self._hotovy_prehled = None
 
         layout = QVBoxLayout(self)
         layout.setAlignment(Qt.AlignmentFlag.AlignTop)
@@ -122,6 +123,23 @@ class NemociPrehledPanel(QWidget):
         self._konec = konec
         self._rozhodny = rozhodny_den
         self._profil = profil
+        self._hotovy_prehled = None
+        self._prekreslit()
+
+    def pouzit_vypocet(
+        self,
+        prehled,
+        *,
+        zacatek: date,
+        konec: date,
+        rozhodny_den: date,
+        profil: StatistickyProfil,
+    ) -> None:
+        self._zacatek = zacatek
+        self._konec = konec
+        self._rozhodny = rozhodny_den
+        self._profil = profil
+        self._hotovy_prehled = prehled
         self._prekreslit()
 
     def zneplatnit(self) -> None:
@@ -156,13 +174,16 @@ class NemociPrehledPanel(QWidget):
             self.graf.setVisible(False)
             self.tabulka.setRowCount(0)
             return
-        prehled = sestavit_prehled_nemoci(
-            SledovaneObdobi(self._zacatek, self._konec),
-            rozhodny_den=self._rozhodny,
-            profil=self._profil,
-            zobrazeni=self.zobrazeni.currentData() or ZOBRAZENI_PREHLED,
-            ukazatel=self.ukazatel.currentData() or UKAZATEL_UZNANE,
-        )
+        prehled = self._hotovy_prehled
+        self._hotovy_prehled = None
+        if prehled is None:
+            prehled = sestavit_prehled_nemoci(
+                SledovaneObdobi(self._zacatek, self._konec),
+                rozhodny_den=self._rozhodny,
+                profil=self._profil,
+                zobrazeni=self.zobrazeni.currentData() or ZOBRAZENI_PREHLED,
+                ukazatel=self.ukazatel.currentData() or UKAZATEL_UZNANE,
+            )
         self.stav.setText(prehled.informace)
         self.graf._nadpis = prehled.nazev_grafu
         self.graf.nastavit_kontext(
@@ -311,6 +332,28 @@ class NemociSouvisejiciPanel(QWidget):
         if not self.evidence.has_unsaved_changes():
             self.evidence.nacist()
         self.prehled.refresh(
+            zacatek=zacatek,
+            konec=konec,
+            rozhodny_den=rozhodny_den,
+            profil=profil,
+        )
+
+    def pouzit_vypocet(
+        self,
+        prehled,
+        *,
+        zacatek: date,
+        konec: date,
+        rozhodny_den: date,
+        rezim: str,
+        profil: StatistickyProfil,
+    ) -> None:
+        del rezim
+        self.evidence.nastavit_rozhodny_den(rozhodny_den)
+        if not self.evidence.has_unsaved_changes():
+            self.evidence.nacist()
+        self.prehled.pouzit_vypocet(
+            prehled,
             zacatek=zacatek,
             konec=konec,
             rozhodny_den=rozhodny_den,

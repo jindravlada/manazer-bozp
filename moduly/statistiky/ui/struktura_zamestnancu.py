@@ -155,6 +155,10 @@ class StrukturaZamestnancuPanel(QWidget):
         self._prehled = sestavit_strukturu_zamestnancu(self._dnes)
         self._prekreslit()
 
+    def pouzit_vypocet(self, prehled) -> None:
+        self._prehled = prehled
+        self._prekreslit()
+
     def zneplatnit(self) -> None:
         self._prehled = None
         self.stav.setText("")

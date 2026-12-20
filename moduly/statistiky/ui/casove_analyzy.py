@@ -164,6 +164,30 @@ class CasoveAnalyzyPanel(QWidget):
             ukazatel=self.ukazatel.currentData() or UKAZATEL_CELKEM,
             zobrazeni=self.zobrazeni.currentData() or ZOBRAZENI_VYVOJ,
         )
+        self.zobrazit_analyzu(analyza)
+
+    def pouzit_vypocet(
+        self,
+        analyza,
+        *,
+        zacatek: date,
+        konec: date,
+        rozhodny_den: date,
+        rezim: str,
+        profil: StatistickyProfil,
+    ) -> None:
+        self._zacatek = zacatek
+        self._konec = konec
+        self._rozhodny = rozhodny_den
+        self._rezim = rezim
+        self._profil = profil
+        if zacatek > konec:
+            self.stav.setText("Začátek sledovaného období nesmí být po jeho konci.")
+            self.tabulka.setRowCount(0)
+            return
+        self.zobrazit_analyzu(analyza)
+
+    def zobrazit_analyzu(self, analyza) -> None:
         self.stav.setText(analyza.informace)
         self.graf._nadpis = analyza.nazev_ukazatele
         self.graf.nastavit_kontext(

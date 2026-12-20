@@ -146,6 +146,16 @@ class SouhrnnyPrehledPanel(QWidget):
             rezim=rezim,
             profil=profil,
         )
+        self.zobrazit_vysledek(prehled, zacatek, konec, rozhodny_den, profil)
+
+    def zobrazit_vysledek(
+        self,
+        prehled: SouhrnnyPrehled,
+        zacatek: date,
+        konec: date,
+        rozhodny_den: date,
+        profil: StatistickyProfil,
+    ) -> None:
         self._zobrazit(prehled, zacatek, konec, rozhodny_den, profil)
 
     def zneplatnit(self) -> None:

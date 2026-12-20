@@ -207,7 +207,15 @@ class KvalitaDatPanel(QWidget):
             karta.stav.setText("")
 
     def _zmena_oblasti(self) -> None:
-        self._prekreslit()
+        if (
+            self._prehled is not None
+            and self._zacatek is not None
+            and self._konec is not None
+            and self._zacatek <= self._konec
+        ):
+            self._zobrazit(self._prehled.oblast(self.oblast.currentData() or OBLASTI[0][0]))
+        else:
+            self._prekreslit()
         if self._po_zmene_oblasti is not None:
             self._po_zmene_oblasti()
 
@@ -238,6 +246,31 @@ class KvalitaDatPanel(QWidget):
             dnes=self._dnes,
         )
         oblast = self._prehled.oblast(self.oblast.currentData() or OBLASTI[0][0])
+        self._zobrazit(oblast)
+
+    def pouzit_vypocet(
+        self,
+        prehled,
+        *,
+        zacatek: date,
+        konec: date,
+        rozhodny_den: date,
+        rezim: str,
+        profil: StatistickyProfil,
+    ) -> None:
+        self._zacatek = zacatek
+        self._konec = konec
+        self._rozhodny = rozhodny_den
+        self._rezim = rezim
+        self._profil = profil
+        self._prehled = prehled
+        if zacatek > konec:
+            self.stav.setText("Začátek sledovaného období nesmí být po jeho konci.")
+            self.graf.setVisible(False)
+            self.tabulka.setRowCount(0)
+            self.prazdna_tabulka.setVisible(False)
+            return
+        oblast = prehled.oblast(self.oblast.currentData() or OBLASTI[0][0])
         self._zobrazit(oblast)
 
     def _zobrazit(self, oblast: OblastKvality) -> None:

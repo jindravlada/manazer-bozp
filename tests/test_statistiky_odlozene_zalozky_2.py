@@ -129,10 +129,10 @@ class OdlozeneZalozkyTest(unittest.TestCase):
     def test_otevreni_spocita_jen_aktivni_zalozku(self) -> None:
         self._create()
         with patch(
-            "moduly.statistiky.ui.casove_analyzy.sestavit_casovou_analyzu",
+            "moduly.statistiky.sluzby.casove_analyzy.sestavit_casovou_analyzu",
             wraps=self.casove.sestavit_casovou_analyzu,
         ) as casova_sestava, patch(
-            "moduly.statistiky.ui.kvalita_dat.sestavit_prehled_kvality_dat",
+            "moduly.statistiky.sluzby.kvalita_dat.sestavit_prehled_kvality_dat",
         ) as kvalita_sestava:
             page = self._page()
             self.assertEqual(page._karty[0].hodnota.text(), "1")
@@ -205,7 +205,7 @@ class OdlozeneZalozkyTest(unittest.TestCase):
         self._create()
         page = self._page()
         with patch(
-            "moduly.statistiky.ui.casove_analyzy.sestavit_casovou_analyzu",
+            "moduly.statistiky.sluzby.casove_analyzy.sestavit_casovou_analyzu",
             wraps=self.casove.sestavit_casovou_analyzu,
         ) as casove_zalozka, patch.object(
             self.page_module.ExportStatistikDialog,

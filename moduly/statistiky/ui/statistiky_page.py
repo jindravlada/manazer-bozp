@@ -6,23 +6,24 @@ zaměstnanců je nezobrazují. Souhrnný přehled zůstává z etapy 12.1.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
 from datetime import date
 
-from PySide6.QtCore import QDate
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QDate, QEventLoop, Qt
 from PySide6.QtWidgets import (
     QComboBox,
     QDateEdit,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
+
+from core.widgets.long_operation_dialog import DEFAULT_DELAY_MS, LongOperationDialog
+from core.widgets.long_operation_runner import LongOperationRunner
 
 from moduly.audity.ui.wrapping_toolbar import WrappingToolbar, follow_visible_width
 from moduly.statistiky.jadro.profil import StatistickyProfil
@@ -39,7 +40,11 @@ from moduly.statistiky.sluzby.prehled import (
 from moduly.statistiky.sluzby.snimek_evidence import (
     drzet_snimek_evidence,
     drzeny_snimek_evidence,
-    nacti_snimek_evidence,
+)
+from moduly.statistiky.sluzby.vypocet_zalozky import (
+    PozadavekVypoctuZalozky,
+    VysledekVypoctuZalozky,
+    spocitat_zalozku_ve_vlakne,
 )
 from moduly.statistiky.sluzby.spolecne_vyhodnoceni import (
     REZIM_HISTORICKA,
@@ -88,6 +93,8 @@ _VYPOCITANE_ZALOZKY = (
     "Struktura zaměstnanců",
     "Kvalita dat",
 )
+_NAZEV_PREPOCTU = "Přepočet statistik"
+_ZPRAVA_NEPLATNE_OBDOBI = "Začátek sledovaného období nesmí být po jeho konci."
 
 
 def _qdate(den: date) -> QDate:
@@ -195,6 +202,14 @@ class StatistikyPage(QWidget):
         self._snimek = None
         self._parametry: dict[str, object] | None = None
         self._aktualni_zalozky: set[str] = set()
+        self._generace = 0
+        self._zobrazuji_vysledek = False
+        self._posledni_stav = ""
+        self._runner = LongOperationRunner(self)
+        self._dialog: LongOperationDialog | None = None
+        self._runner.succeeded.connect(self._po_vypoctu)
+        self._runner.cancelled.connect(self._po_zruseni)
+        self._runner.failed.connect(self._po_chybe)
         self._napojit_prekresleni()
         self._prizpusobit_rezim()
         self.refresh()
@@ -257,6 +272,10 @@ class StatistikyPage(QWidget):
         self._upravit_vysku_nastaveni()
         self._rozmistnit()
 
+    def hideEvent(self, event) -> None:  # noqa: N802
+        self._zrusit_vypocet()
+        super().hideEvent(event)
+
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         self._upravit_vysku_nastaveni()
@@ -290,7 +309,10 @@ class StatistikyPage(QWidget):
         return self.nastaveni.has_unsaved_changes() or self.nemoci.has_unsaved_changes()
 
     def confirm_leave(self) -> bool:
-        return self.nastaveni.confirm_leave() and self.nemoci.confirm_leave()
+        if not (self.nastaveni.confirm_leave() and self.nemoci.confirm_leave()):
+            return False
+        self._zrusit_vypocet()
+        return True
 
     def otevrit_export(self) -> None:
         self.refresh()
@@ -338,6 +360,7 @@ class StatistikyPage(QWidget):
         }
 
     def refresh(self) -> None:
+        self._zastavit_vypocet()
         self._zneplatnit_vysledky()
         self._naplnit_profily()
         self.nastaveni.nacist()
@@ -348,14 +371,10 @@ class StatistikyPage(QWidget):
             rezim=self.zdroj.currentData(),
             profil=self._vybrany_profil(),
         )
-        self._snimek = nacti_snimek_evidence()
         self._zajistit_zalozku(ZALOZKY[self.tabs.currentIndex()], vzdy=True)
 
-    def _zneplatnit_vysledky(self) -> None:
-        self._aktualni_zalozky.clear()
-        self._uvolnit_snimek()
-        aktivni = ZALOZKY[self.tabs.currentIndex()]
-        panely = {
+    def _panely_vypoctu(self) -> dict[str, QWidget]:
+        return {
             "Souhrnný přehled": self.souhrn,
             "Časové analýzy": self.casove,
             "Analýzy úrazovosti": self.analyzy,
@@ -364,8 +383,15 @@ class StatistikyPage(QWidget):
             "Struktura zaměstnanců": self.struktura,
             "Kvalita dat": self.kvalita,
         }
-        for nazev, panel in panely.items():
-            if nazev != aktivni:
+
+    def _zneplatnit_vysledky(self) -> None:
+        self._aktualni_zalozky.clear()
+        self._uvolnit_snimek()
+        aktivni = ZALOZKY[self.tabs.currentIndex()]
+        for nazev, panel in self._panely_vypoctu().items():
+            if nazev == "Nemoci související s prací" and nazev == aktivni:
+                self.nemoci.prehled.zneplatnit()
+            else:
                 panel.zneplatnit()
 
     def _zajistit_zalozku(self, nazev: str, *, vzdy: bool = False) -> None:
@@ -378,56 +404,218 @@ class StatistikyPage(QWidget):
             return
         if self._parametry is None:
             return
-        if self._snimek is None:
-            self._snimek = nacti_snimek_evidence()
-        with self._pouzit_snimek():
-            if nazev == "Souhrnný přehled":
-                self.souhrn.refresh(**self._parametry)
-            elif nazev == "Časové analýzy":
-                self.casove.refresh(**self._parametry)
-            elif nazev == "Analýzy úrazovosti":
-                self.analyzy.refresh(**self._parametry)
-            elif nazev == "Vyšetřování a opatření":
-                self.vysetrovani.refresh(**self._parametry)
-            elif nazev == "Nemoci související s prací":
-                self.nemoci.refresh(**self._parametry)
-            elif nazev == "Struktura zaměstnanců":
-                self.struktura.refresh()
-            elif nazev == "Kvalita dat":
-                self.kvalita.refresh(**self._parametry)
-        self._aktualni_zalozky.add(nazev)
+        self._spustit_vypocet(nazev)
+        self._cekat_na_dokonceni()
+        aktualni = ZALOZKY[self.tabs.currentIndex()]
+        if (
+            self._posledni_stav == "succeeded"
+            and aktualni != nazev
+            and aktualni in _VYPOCITANE_ZALOZKY
+        ):
+            self._zajistit_zalozku(aktualni)
+
+    def _spustit_vypocet(self, nazev: str) -> None:
+        if self._parametry is None:
+            return
+        if self._runner.is_running():
+            self._zastavit_vypocet()
+        if nazev == "Nemoci související s prací":
+            self.nemoci.prehled.zneplatnit()
+        else:
+            panel = self._panely_vypoctu().get(nazev)
+            if panel is not None:
+                panel.zneplatnit()
+        self._aktualni_zalozky.discard(nazev)
+        self._generace += 1
+        self._posledni_stav = ""
+        pozadavek = PozadavekVypoctuZalozky(
+            generace=self._generace,
+            zalozka=nazev,
+            zacatek=self._parametry["zacatek"],
+            konec=self._parametry["konec"],
+            rozhodny_den=self._parametry["rozhodny_den"],
+            rezim=str(self._parametry["rezim"]),
+            profil=self._parametry["profil"],
+            dnes=self._dnes,
+            snimek=self._snimek,
+            casove_cleneni=self.casove.cleneni.currentData() or "",
+            casove_ukazatel=self.casove.ukazatel.currentData() or "",
+            casove_zobrazeni=self.casove.zobrazeni.currentData() or "",
+            analyzy_cleneni=self.analyzy.cleneni.currentData() or "",
+            analyzy_ukazatel=self.analyzy.ukazatel.currentData() or "",
+            analyzy_zobrazeni=self.analyzy.zobrazeni.currentData() or "",
+            analyzy_druhe_cleneni=self.analyzy.druhe_cleneni.currentData(),
+            vysetrovani_zobrazeni=self.vysetrovani.zobrazeni.currentData() or "",
+            nemoci_zobrazeni=self.nemoci.prehled.zobrazeni.currentData() or "",
+            nemoci_ukazatel=self.nemoci.prehled.ukazatel.currentData() or "",
+            kvalita_oblast=self.kvalita.oblast.currentData() or "",
+        )
+        self._zajistit_dialog()
+        self._runner.start(spocitat_zalozku_ve_vlakne, pozadavek)
+
+    def _zajistit_dialog(self) -> LongOperationDialog:
+        if self._dialog is None:
+            self._dialog = LongOperationDialog(
+                self,
+                title=_NAZEV_PREPOCTU,
+                runner=self._runner,
+                delay_ms=DEFAULT_DELAY_MS,
+                close_on_success=False,
+            )
+        return self._dialog
+
+    def _cekat_na_dokonceni(self) -> None:
+        if not self._runner.is_running():
+            return
+        loop = QEventLoop()
+        self._runner.finished.connect(loop.quit)
+        if self._runner.is_running():
+            loop.exec()
+        self._runner.finished.disconnect(loop.quit)
+
+    def _zastavit_vypocet(self) -> None:
+        self._generace += 1
+        if self._runner.is_running():
+            self._runner.request_cancel()
+            self._cekat_na_dokonceni()
+        self._dokoncit_dialog()
+
+    def _zrusit_vypocet(self) -> None:
+        self._generace += 1
+        if self._runner.is_running():
+            self._runner.request_cancel()
+        self._dokoncit_dialog()
+
+    def _dokoncit_dialog(self) -> None:
+        if self._dialog is not None:
+            self._dialog.complete()
+
+    def _po_vypoctu(self, vysledek: object) -> None:
+        if not isinstance(vysledek, VysledekVypoctuZalozky):
+            self._posledni_stav = "failed"
+            self._dokoncit_dialog()
+            return
+        if vysledek.generace != self._generace:
+            self._posledni_stav = "stale"
+            self._dokoncit_dialog()
+            return
+        if ZALOZKY[self.tabs.currentIndex()] != vysledek.zalozka:
+            self._posledni_stav = "stale"
+            self._dokoncit_dialog()
+            return
+        self._snimek = vysledek.snimek
+        self._zobrazit_vysledek(vysledek)
+        self._aktualni_zalozky.add(vysledek.zalozka)
+        self._posledni_stav = "succeeded"
+        self._dokoncit_dialog()
+        if vysledek.zalozka == "Souhrnný přehled":
+            self._rozmistnit()
+
+    def _po_zruseni(self) -> None:
+        self._posledni_stav = "cancelled"
+        self._dokoncit_dialog()
+
+    def _po_chybe(self, zprava: str) -> None:
+        self._posledni_stav = "failed"
+        self._dokoncit_dialog()
+        QMessageBox.warning(self, _NAZEV_PREPOCTU, zprava)
+
+    def _zobrazit_vysledek(self, vysledek: VysledekVypoctuZalozky) -> None:
+        parametry = self._parametry or {}
+        zacatek = parametry["zacatek"]
+        konec = parametry["konec"]
+        rozhodny_den = parametry["rozhodny_den"]
+        rezim = parametry["rezim"]
+        profil = parametry["profil"]
+        self._zobrazuji_vysledek = True
+        try:
+            if vysledek.zalozka == "Souhrnný přehled":
+                if zacatek > konec or vysledek.data is None:
+                    self.souhrn.stav_prehledu.setText(_ZPRAVA_NEPLATNE_OBDOBI)
+                    return
+                self.souhrn.zobrazit_vysledek(
+                    vysledek.data,
+                    zacatek,
+                    konec,
+                    rozhodny_den,
+                    profil,
+                )
+            elif vysledek.zalozka == "Časové analýzy":
+                self.casove.pouzit_vypocet(
+                    vysledek.data,
+                    zacatek=zacatek,
+                    konec=konec,
+                    rozhodny_den=rozhodny_den,
+                    rezim=rezim,
+                    profil=profil,
+                )
+            elif vysledek.zalozka == "Analýzy úrazovosti":
+                self.analyzy.pouzit_vypocet(
+                    vysledek.data,
+                    zacatek=zacatek,
+                    konec=konec,
+                    rozhodny_den=rozhodny_den,
+                    rezim=rezim,
+                    profil=profil,
+                )
+            elif vysledek.zalozka == "Vyšetřování a opatření":
+                self.vysetrovani.pouzit_vypocet(
+                    vysledek.data,
+                    zacatek=zacatek,
+                    konec=konec,
+                    rozhodny_den=rozhodny_den,
+                    rezim=rezim,
+                    profil=profil,
+                )
+            elif vysledek.zalozka == "Nemoci související s prací":
+                self.nemoci.pouzit_vypocet(
+                    vysledek.data,
+                    zacatek=zacatek,
+                    konec=konec,
+                    rozhodny_den=rozhodny_den,
+                    rezim=rezim,
+                    profil=profil,
+                )
+            elif vysledek.zalozka == "Struktura zaměstnanců":
+                self.struktura.pouzit_vypocet(vysledek.data)
+            elif vysledek.zalozka == "Kvalita dat":
+                self.kvalita.pouzit_vypocet(
+                    vysledek.data,
+                    zacatek=zacatek,
+                    konec=konec,
+                    rozhodny_den=rozhodny_den,
+                    rezim=rezim,
+                    profil=profil,
+                )
+        finally:
+            self._zobrazuji_vysledek = False
 
     def _uvolnit_snimek(self) -> None:
         if drzeny_snimek_evidence() is self._snimek:
             drzet_snimek_evidence(None)
         self._snimek = None
 
-    @contextmanager
-    def _pouzit_snimek(self) -> Iterator[None]:
-        if self._snimek is None:
-            yield
-            return
-        predchozi = drzeny_snimek_evidence()
-        drzet_snimek_evidence(self._snimek)
-        try:
-            yield
-        finally:
-            drzet_snimek_evidence(predchozi)
-
     def _napojit_prekresleni(self) -> None:
-        for panel in (
-            self.casove,
-            self.analyzy,
-            self.vysetrovani,
-            self.nemoci.prehled,
-            self.kvalita,
-            self.struktura,
-        ):
+        napojeni = (
+            (self.casove, "Časové analýzy"),
+            (self.analyzy, "Analýzy úrazovosti"),
+            (self.vysetrovani, "Vyšetřování a opatření"),
+            (self.nemoci.prehled, "Nemoci související s prací"),
+        )
+        for panel, zalozka in napojeni:
             puvodni = panel._prekreslit
 
-            def _obal(*args, _puvodni=puvodni, **kwargs):
-                with self._pouzit_snimek():
+            def _obal(*args, _puvodni=puvodni, _panel=panel, _zalozka=zalozka, **kwargs):
+                if self._zobrazuji_vysledek:
                     return _puvodni(*args, **kwargs)
+                if getattr(_panel, "_hotova_analyza", None) is not None:
+                    return _puvodni(*args, **kwargs)
+                if getattr(_panel, "_hotovy_prehled", None) is not None:
+                    return _puvodni(*args, **kwargs)
+                if self._parametry is None:
+                    return _puvodni(*args, **kwargs)
+                self._zajistit_zalozku(_zalozka, vzdy=True)
+                return None
 
             panel._prekreslit = _obal
 

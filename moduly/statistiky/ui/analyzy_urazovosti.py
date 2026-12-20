@@ -53,6 +53,7 @@ class AnalyzyUrazovostiPanel(QWidget):
         self._rozhodny: date | None = None
         self._rezim = ""
         self._profil: StatistickyProfil | None = None
+        self._hotova_analyza = None
 
         layout = QVBoxLayout(self)
         layout.setAlignment(Qt.AlignmentFlag.AlignTop)
@@ -126,6 +127,25 @@ class AnalyzyUrazovostiPanel(QWidget):
         self._rozhodny = rozhodny_den
         self._rezim = rezim
         self._profil = profil
+        self._hotova_analyza = None
+        self._prekreslit()
+
+    def pouzit_vypocet(
+        self,
+        analyza,
+        *,
+        zacatek: date,
+        konec: date,
+        rozhodny_den: date,
+        rezim: str,
+        profil: StatistickyProfil,
+    ) -> None:
+        self._zacatek = zacatek
+        self._konec = konec
+        self._rozhodny = rozhodny_den
+        self._rezim = rezim
+        self._profil = profil
+        self._hotova_analyza = analyza
         self._prekreslit()
 
     def zneplatnit(self) -> None:
@@ -178,16 +198,19 @@ class AnalyzyUrazovostiPanel(QWidget):
             self.stav.setText("Začátek sledovaného období nesmí být po jeho konci.")
             self.tabulka.setRowCount(0)
             return
-        analyza = sestavit_analyzu_urazovosti(
-            SledovaneObdobi(self._zacatek, self._konec),
-            rozhodny_den=self._rozhodny,
-            rezim=self._rezim,
-            profil=self._profil,
-            cleneni=self.cleneni.currentData() or CLENENI_ORGANIZACE,
-            ukazatel=self.ukazatel.currentData() or UKAZATEL_CELKEM,
-            zobrazeni=self.zobrazeni.currentData() or ZOBRAZENI_SLOUPCE,
-            druhe_cleneni=self.druhe_cleneni.currentData(),
-        )
+        analyza = self._hotova_analyza
+        self._hotova_analyza = None
+        if analyza is None:
+            analyza = sestavit_analyzu_urazovosti(
+                SledovaneObdobi(self._zacatek, self._konec),
+                rozhodny_den=self._rozhodny,
+                rezim=self._rezim,
+                profil=self._profil,
+                cleneni=self.cleneni.currentData() or CLENENI_ORGANIZACE,
+                ukazatel=self.ukazatel.currentData() or UKAZATEL_CELKEM,
+                zobrazeni=self.zobrazeni.currentData() or ZOBRAZENI_SLOUPCE,
+                druhe_cleneni=self.druhe_cleneni.currentData(),
+            )
         self.stav.setText(analyza.informace)
         self.graf._nadpis = analyza.nazev_grafu
         self.graf.nastavit_kontext(

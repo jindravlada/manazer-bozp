@@ -152,6 +152,9 @@ def spocitat_spolecne_vyhodnoceni(
         if ulozeny is not None:
             return ulozeny
 
+    from moduly.statistiky.sluzby.prubeh_vypoctu import hlasit_krok_vypoctu
+
+    hlasit_krok_vypoctu()
     hranice = nacti_hranici_zive_evidence()
     zive = nacti_urazy(obdobi, rozhodny_den=rozhodny_den)
     historicke = nacti_historicke_urazy()
