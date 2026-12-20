@@ -23,10 +23,13 @@ from PySide6.QtGui import QBrush, QColor, QCursor, QFont, QFontMetrics, QMouseEv
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QFrame,
     QGraphicsLineItem,
     QGraphicsSimpleTextItem,
     QGraphicsTextItem,
+    QScrollArea,
     QSizePolicy,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -52,6 +55,9 @@ _STAV_TEXT = {
 _SIRKA_POPISKU = 72
 _TLUSTKA_CARY = 3
 _VELIKOST_PISMA_HODNOT = 11
+_VELIKOST_PISMA_KATEGORII = 9
+_MAX_SIRKA_POPISKU_KATEGORIE = 320
+_MIN_VYSKA_RADKU_KATEGORIE = 26
 _PRAH_MALE_VYSECE = 8.0
 _POZNAMKA_NEUPLNY_KOLAC = (
     "Procenta vyjadřují podíl ze známých údajů, nikoli ze všech evidovaných případů."
@@ -212,6 +218,45 @@ def _obdelniky_koliduji(prvni: QRectF, druhy: QRectF) -> bool:
     return prvni.adjusted(-2, -2, 2, 2).intersects(druhy)
 
 
+def _pismo_kategorii(zaklad: QFont, velikost: int = _VELIKOST_PISMA_KATEGORII) -> QFont:
+    pismo = QFont(zaklad)
+    pismo.setPointSize(max(_VELIKOST_PISMA_KATEGORII, int(velikost)))
+    return pismo
+
+
+def _zalomit_popisek(text: str, metriky: QFontMetrics, max_sirka: int) -> tuple[str, ...]:
+    if not text:
+        return ("",)
+    if metriky.horizontalAdvance(text) <= max_sirka:
+        return (text,)
+    slova = text.split()
+    if not slova:
+        return (text,)
+    radky: list[str] = []
+    aktualni = slova[0]
+    for slovo in slova[1:]:
+        kandidat = f"{aktualni} {slovo}"
+        if metriky.horizontalAdvance(kandidat) <= max_sirka:
+            aktualni = kandidat
+            continue
+        radky.append(aktualni)
+        aktualni = slovo
+    radky.append(aktualni)
+    upravene: list[str] = []
+    for radek in radky:
+        if metriky.horizontalAdvance(radek) <= max_sirka:
+            upravene.append(radek)
+            continue
+        zbytek = radek
+        while zbytek:
+            rez = len(zbytek)
+            while rez > 1 and metriky.horizontalAdvance(zbytek[:rez]) > max_sirka:
+                rez -= 1
+            upravene.append(zbytek[:rez])
+            zbytek = zbytek[rez:]
+    return tuple(upravene) or (text,)
+
+
 def _pismo_hodnot(zaklad: QFont, velikost: int = _VELIKOST_PISMA_HODNOT) -> QFont:
     pismo = QFont(zaklad)
     pismo.setPointSize(max(_VELIKOST_PISMA_HODNOT, int(velikost)))
@@ -235,7 +280,7 @@ def _usecka_protina_obdelnik(zacatek: QPointF, konec: QPointF, rect: QRectF) -> 
     return False
 
 
-class GrafPrehledu(QChartView):
+class _PohledGrafuPrehledu(QChartView):
     def __init__(self, nadpis: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._nadpis = nadpis
@@ -267,11 +312,15 @@ class GrafPrehledu(QChartView):
         self._vsechny_popisky = False
         self._zobrazit_hodnoty = True
         self._velikost_pisma_hodnot = _VELIKOST_PISMA_HODNOT
+        self._velikost_pisma_kategorii = _VELIKOST_PISMA_KATEGORII
         self._kolac_uplne = True
         self._mrizka_cary: list[QGraphicsLineItem] = []
         self._popisky_hodnot: list[QGraphicsSimpleTextItem] = []
         self._odkazove_cary: list[QGraphicsLineItem] = []
         self._poznamka_kolace: QGraphicsTextItem | None = None
+        self._popisky_kategorii: list[QGraphicsTextItem] = []
+        self._prekresleni = False
+        self._obnova_kategorii = False
         self._hodnoty_prepinac = QCheckBox("Hodnoty", self)
         self._hodnoty_prepinac.setChecked(True)
         self._hodnoty_prepinac.setToolTip("Zobrazit hodnoty v grafu")
@@ -308,8 +357,8 @@ class GrafPrehledu(QChartView):
         self.setMaximumSize(16777215, 16777215)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
 
-    def vytvorit_kopii(self, parent: QWidget | None = None) -> GrafPrehledu:
-        kopie = GrafPrehledu(self._nadpis, parent)
+    def vytvorit_kopii(self, parent: QWidget | None = None) -> _PohledGrafuPrehledu:
+        kopie = _PohledGrafuPrehledu(self._nadpis, parent)
         kopie._otevirat_okno = False
         kopie.setCursor(Qt.CursorShape.ArrowCursor)
         kopie._zacatek = self._zacatek
@@ -320,6 +369,7 @@ class GrafPrehledu(QChartView):
         kopie._vsechny_popisky = self._vsechny_popisky
         kopie._zobrazit_hodnoty = self._zobrazit_hodnoty
         kopie._velikost_pisma_hodnot = self._velikost_pisma_hodnot
+        kopie._velikost_pisma_kategorii = self._velikost_pisma_kategorii
         kopie._hodnoty_prepinac.blockSignals(True)
         kopie._hodnoty_prepinac.setChecked(self._zobrazit_hodnoty)
         kopie._hodnoty_prepinac.blockSignals(False)
@@ -381,7 +431,7 @@ class GrafPrehledu(QChartView):
         if self._otevirat_okno and event.button() == Qt.MouseButton.LeftButton:
             from moduly.statistiky.ui.okno_grafu import otevrit_maximalizovany_graf
 
-            self._okno = otevrit_maximalizovany_graf(self)
+            self._okno = otevrit_maximalizovany_graf(self._zdroj_maximalizace())
             event.accept()
             return
         super().mousePressEvent(event)
@@ -397,6 +447,19 @@ class GrafPrehledu(QChartView):
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         self._umistit_prepinac_hodnot()
+        if self.height() < self.minimumHeight() or self.width() < max(self.minimumWidth(), 1):
+            return
+        if self._prekresleni:
+            return
+        self._prekresleni = True
+        try:
+            self._prekreslit_podle_rezimu()
+            self._obnovit_popisky_hodnot()
+            self._obnovit_popisky_kategorii()
+        finally:
+            self._prekresleni = False
+
+    def _prekreslit_podle_rezimu(self) -> None:
         if self._rezim == "cara":
             self._vykreslit_caru()
         elif self._rezim == "rady":
@@ -483,6 +546,9 @@ class GrafPrehledu(QChartView):
         self._popisky_hodnot = []
         self._odkazove_cary = []
         self._poznamka_kolace = None
+        self._popisky_kategorii = []
+        self.setMinimumHeight(240)
+        self.setMinimumWidth(0)
         graf = self._pripravit()
         graf.setTitle(f"{self._nadpis} — údaje nejsou dostupné")
         self.setChart(graf)
@@ -806,6 +872,7 @@ class GrafPrehledu(QChartView):
         graf.addSeries(rada)
         osa_y = QBarCategoryAxis()
         osa_y.append(popisky)
+        osa_y.setLabelsVisible(False)
         if self._sloupce_cele:
             osa_x = _osa_poctu(int(maximum))
         else:
@@ -816,11 +883,12 @@ class GrafPrehledu(QChartView):
         graf.addAxis(osa_x, Qt.AlignmentFlag.AlignBottom)
         rada.attachAxis(osa_y)
         rada.attachAxis(osa_x)
-        self.setMinimumHeight(max(240, 48 + 28 * len(skupiny)))
+        self._pripravit_rozmer_vodorovnych_kategorii(graf, popisky)
         self.setChart(graf)
         self._obarvit_vodorovne_sloupce()
         self._obarvit_nezjisteno_ve_sloupcich()
         self._pripojit_popisky_hodnot()
+        self._pripojit_popisky_kategorii()
 
     def _vykreslit_svisle_sloupce(self) -> None:
         skupiny = self._skupiny
@@ -848,6 +916,7 @@ class GrafPrehledu(QChartView):
         graf.addSeries(rada)
         osa_x = QBarCategoryAxis()
         osa_x.append(popisky)
+        osa_x.setLabelsVisible(False)
         if self._sloupce_cele:
             osa_y = _osa_poctu(int(maximum))
         else:
@@ -858,10 +927,11 @@ class GrafPrehledu(QChartView):
         graf.addAxis(osa_y, Qt.AlignmentFlag.AlignLeft)
         rada.attachAxis(osa_x)
         rada.attachAxis(osa_y)
-        self.setMinimumHeight(240)
+        self._pripravit_rozmer_svislych_kategorii(graf, popisky)
         self.setChart(graf)
         self._obarvit_nezjisteno_ve_svislych_sloupcich()
         self._pripojit_popisky_hodnot()
+        self._pripojit_popisky_kategorii()
 
     def _obarvit_vodorovne_sloupce(self) -> None:
         if not self._barvy_sloupcu or len(self._barvy_sloupcu) != len(self._skupiny):
@@ -1008,6 +1078,7 @@ class GrafPrehledu(QChartView):
         graf.addSeries(cara)
         osa_x = QBarCategoryAxis()
         osa_x.append(popisky)
+        osa_x.setLabelsVisible(False)
         osa_y = _osa_poctu(maximum)
         osa_podilu = QValueAxis()
         osa_podilu.setMin(0)
@@ -1020,8 +1091,10 @@ class GrafPrehledu(QChartView):
         sloupce.attachAxis(osa_y)
         cara.attachAxis(osa_x)
         cara.attachAxis(osa_podilu)
+        self._pripravit_rozmer_svislych_kategorii(graf, popisky)
         self.setChart(graf)
         self._pripojit_popisky_hodnot()
+        self._pripojit_popisky_kategorii()
 
     def _vykreslit_skupiny_rad(self) -> None:
         skupiny = self._skupiny_rad
@@ -1053,13 +1126,16 @@ class GrafPrehledu(QChartView):
         graf.legend().setReverseMarkers(True)
         osa_y = QBarCategoryAxis()
         osa_y.append(kategorie)
+        osa_y.setLabelsVisible(False)
         osa_x = _osa_poctu(maximum)
         graf.addAxis(osa_y, Qt.AlignmentFlag.AlignLeft)
         graf.addAxis(osa_x, Qt.AlignmentFlag.AlignBottom)
         rada.attachAxis(osa_y)
         rada.attachAxis(osa_x)
+        self._pripravit_rozmer_vodorovnych_kategorii(graf, kategorie)
         self.setChart(graf)
         self._pripojit_popisky_hodnot()
+        self._pripojit_popisky_kategorii()
 
     def _tooltip_kolace(self, nazev: str, pocet: int):
         def ukazat(stav: bool) -> None:
@@ -1214,8 +1290,8 @@ class GrafPrehledu(QChartView):
         self._poznamka_kolace = None
         if chart is None:
             return
-        chart.plotAreaChanged.connect(self._obnovit_popisky_hodnot)
         self._obnovit_popisky_hodnot()
+        self._obnovit_popisky_kategorii()
 
     def _barva_popisku_hodnot(self) -> QColor:
         if _tmavy(self):
@@ -1667,3 +1743,464 @@ class GrafPrehledu(QChartView):
         if barva.lightness() < 160:
             return QColor("#ffffff")
         return QColor("#111827")
+
+    def _zdroj_maximalizace(self) -> QWidget:
+        rodic = self.parentWidget()
+        while rodic is not None:
+            if isinstance(rodic, GrafPrehledu):
+                return rodic
+            rodic = rodic.parentWidget()
+        return self
+
+    def _rozvrh_vodorovnych_kategorii(
+        self,
+        popisky: list[str] | tuple[str, ...],
+    ) -> tuple[int, int, tuple[tuple[str, ...], ...]]:
+        metriky = QFontMetrics(self._pismo_popisku_kategorii())
+        max_sirka = self._max_sirka_popisku_kategorie()
+        zalomene = tuple(
+            _zalomit_popisek(text, metriky, max_sirka) for text in popisky
+        )
+        sirka = 48
+        vyska_radku = _MIN_VYSKA_RADKU_KATEGORIE
+        for radky in zalomene:
+            sirka = max(sirka, max(metriky.horizontalAdvance(radek) for radek in radky) + 16)
+            vyska_radku = max(vyska_radku, len(radky) * metriky.height() + 8)
+        return sirka, vyska_radku, zalomene
+
+    def _pripravit_rozmer_vodorovnych_kategorii(
+        self,
+        graf: QChart,
+        popisky: list[str] | tuple[str, ...],
+    ) -> None:
+        sirka, vyska_radku, _zalomene = self._rozvrh_vodorovnych_kategorii(popisky)
+        graf.setMargins(QMargins(sirka + 8, 12, 16, 28))
+        self.setMinimumWidth(0)
+        self.setMinimumHeight(max(180, 78 + vyska_radku * max(len(popisky), 1)))
+
+    def _pripravit_rozmer_svislych_kategorii(
+        self,
+        graf: QChart,
+        popisky: list[str] | tuple[str, ...],
+    ) -> None:
+        metriky = QFontMetrics(self._pismo_popisku_kategorii())
+        nejdelsi = max((metriky.horizontalAdvance(text) for text in popisky), default=40)
+        dole = max(56, nejdelsi + 20)
+        krok = max(54, metriky.height() + 28)
+        graf.setMargins(QMargins(16, 12, 36, dole))
+        self.setMinimumHeight(max(280, 240 + dole))
+        self.setMinimumWidth(max(320, 72 + krok * max(len(popisky), 1)))
+
+    def _pismo_popisku_kategorii(self) -> QFont:
+        return _pismo_kategorii(self.font(), self._velikost_pisma_kategorii)
+
+    def _max_sirka_popisku_kategorie(self) -> int:
+        return max(
+            _MAX_SIRKA_POPISKU_KATEGORIE,
+            int(_MAX_SIRKA_POPISKU_KATEGORIE * self._velikost_pisma_kategorii / _VELIKOST_PISMA_KATEGORII),
+        )
+
+    def nastavit_velikost_pisma_kategorii(self, velikost: int) -> None:
+        self._velikost_pisma_kategorii = max(_VELIKOST_PISMA_KATEGORII, int(velikost))
+        self._obnovit_kategorie_po_exportu()
+
+    def _obnovit_kategorie_po_exportu(self) -> None:
+        chart = self.chart()
+        if chart is None or self._rezim not in {"sloupce", "sloupce_svisle", "pareto", "skupiny_rad"}:
+            return
+        for osa in chart.axes():
+            if isinstance(osa, QBarCategoryAxis):
+                osa.setLabelsVisible(False)
+        if self._rezim in {"sloupce", "skupiny_rad"}:
+            if self._rezim == "skupiny_rad":
+                popisky = [nazev for nazev, _rady in _od_nejvyssi_nahore(self._skupiny_rad)]
+            else:
+                popisky = [nazev for nazev, _hodnota in _od_nejvyssi_nahore(self._skupiny)]
+            self._pripravit_rozmer_vodorovnych_kategorii(chart, popisky)
+        else:
+            popisky = (
+                [nazev for nazev, _hodnota in self._pareto]
+                if self._rezim == "pareto"
+                else [nazev for nazev, _hodnota in self._skupiny]
+            )
+            self._pripravit_rozmer_svislych_kategorii(chart, popisky)
+        self._obnovit_popisky_kategorii()
+
+    def _pripojit_popisky_kategorii(self) -> None:
+        chart = self.chart()
+        self._popisky_kategorii = []
+        if chart is None:
+            return
+        self._obnovit_popisky_kategorii()
+
+    def _obnovit_popisky_kategorii(self, *_args) -> None:
+        if self._obnova_kategorii:
+            return
+        chart = self.chart()
+        if chart is None:
+            return
+        self._obnova_kategorii = True
+        try:
+            for popisek in self._popisky_kategorii:
+                try:
+                    if popisek.scene() is not None:
+                        popisek.scene().removeItem(popisek)
+                except RuntimeError:
+                    pass
+            self._popisky_kategorii = []
+            if self._rezim not in {"sloupce", "sloupce_svisle", "pareto", "skupiny_rad"}:
+                return
+            plot = chart.plotArea()
+            if plot.width() <= 0 or plot.height() <= 0:
+                return
+            if self._rezim in {"sloupce", "skupiny_rad"}:
+                self._nakreslit_vodorovne_popisky_kategorii(chart, plot)
+                return
+            self._nakreslit_svisle_popisky_kategorii(chart, plot)
+        finally:
+            self._obnova_kategorii = False
+
+    def _nakreslit_vodorovne_popisky_kategorii(self, chart: QChart, plot: QRectF) -> None:
+        rada = next(
+            (
+                series
+                for series in chart.series()
+                if isinstance(series, QHorizontalBarSeries)
+            ),
+            None,
+        )
+        osa = next(
+            (osa for osa in chart.axes() if isinstance(osa, QBarCategoryAxis)),
+            None,
+        )
+        if rada is None or osa is None:
+            return
+        popisky = list(osa.categories())
+        sirka, _vyska_radku, zalomene = self._rozvrh_vodorovnych_kategorii(popisky)
+        pismo = self._pismo_popisku_kategorii()
+        for index, radky in enumerate(zalomene):
+            kotva = chart.mapToPosition(QPointF(0.0, float(index)), rada)
+            polozka = QGraphicsTextItem("\n".join(radky), chart)
+            polozka.setFont(pismo)
+            polozka.setDefaultTextColor(self._barva_popisku_hodnot())
+            polozka.setTextWidth(sirka)
+            vyska = polozka.boundingRect().height()
+            polozka.setPos(max(4.0, plot.left() - sirka - 6), kotva.y() - vyska / 2)
+            polozka.setZValue(8)
+            self._popisky_kategorii.append(polozka)
+
+    def _nakreslit_svisle_popisky_kategorii(self, chart: QChart, plot: QRectF) -> None:
+        rada = next(
+            (
+                series
+                for series in chart.series()
+                if isinstance(series, QBarSeries)
+            ),
+            None,
+        )
+        osa = next(
+            (
+                osa
+                for osa in chart.axes()
+                if isinstance(osa, QBarCategoryAxis)
+                and osa.orientation() == Qt.Orientation.Horizontal
+            ),
+            None,
+        )
+        if rada is None or osa is None:
+            return
+        pismo = self._pismo_popisku_kategorii()
+        for index, text in enumerate(osa.categories()):
+            kotva = chart.mapToPosition(QPointF(float(index), 0.0), rada)
+            polozka = QGraphicsTextItem(text, chart)
+            polozka.setFont(pismo)
+            polozka.setDefaultTextColor(self._barva_popisku_hodnot())
+            polozka.setTextWidth(-1)
+            sirka_textu = polozka.boundingRect().width()
+            vyska_textu = polozka.boundingRect().height()
+            polozka.setTransformOriginPoint(0, 0)
+            polozka.setRotation(-90)
+            polozka.setPos(kotva.x() + vyska_textu / 2, plot.bottom() + sirka_textu + 8)
+            polozka.setZValue(8)
+            self._popisky_kategorii.append(polozka)
+
+
+class GrafPrehledu(QWidget):
+    """Společný graf s posuvem při velkém počtu kategorií."""
+
+    def __init__(self, nadpis: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._pohled = _PohledGrafuPrehledu(nadpis)
+        self._pohled._hodnoty_prepinac.hide()
+        self._hodnoty_prepinac = QCheckBox("Hodnoty", self)
+        self._hodnoty_prepinac.setChecked(True)
+        self._hodnoty_prepinac.setToolTip("Zobrazit hodnoty v grafu")
+        self._hodnoty_prepinac.toggled.connect(
+            lambda zapnuto, graf=self: graf._prepnout_hodnoty(zapnuto)
+        )
+        self._scroll = QScrollArea(self)
+        self._scroll.setWidgetResizable(False)
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._scroll.setWidget(self._pohled)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self._scroll)
+        self.setMinimumHeight(180)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        self._export = False
+        self._sync_pohledu = False
+
+    def __getattr__(self, name: str):
+        pohled = self.__dict__.get("_pohled")
+        if pohled is not None and (
+            name.startswith("_") or name in {"mapFromScene", "mapToScene"}
+        ):
+            return getattr(pohled, name)
+        raise AttributeError(name)
+
+    def __setattr__(self, name: str, value) -> None:
+        pohled = self.__dict__.get("_pohled")
+        if (
+            pohled is not None
+            and name.startswith("_")
+            and name not in {"_pohled", "_hodnoty_prepinac", "_scroll", "_export"}
+            and hasattr(pohled, name)
+        ):
+            setattr(pohled, name, value)
+            return
+        super().__setattr__(name, value)
+
+    def chart(self):
+        return self._pohled.chart()
+
+    def scene(self):
+        return self._pohled.scene()
+
+    def nastavit_kontext(self, **kwargs) -> None:
+        self._pohled.nastavit_kontext(**kwargs)
+
+    def nastavit_caru(self, *args, **kwargs) -> None:
+        self._pohled.nastavit_caru(*args, **kwargs)
+        self._obnovit_rozmer()
+
+    def nastavit_rady(self, *args, **kwargs) -> None:
+        self._pohled.nastavit_rady(*args, **kwargs)
+        self._obnovit_rozmer()
+
+    def nastavit_sloupce(self, *args, **kwargs) -> None:
+        self._pohled.nastavit_sloupce(*args, **kwargs)
+        self._obnovit_rozmer()
+
+    def nastavit_svisle_sloupce(self, *args, **kwargs) -> None:
+        self._pohled.nastavit_svisle_sloupce(*args, **kwargs)
+        self._obnovit_rozmer()
+
+    def nastavit_kolac(self, *args, **kwargs) -> None:
+        self._pohled.nastavit_kolac(*args, **kwargs)
+        self._obnovit_rozmer()
+
+    def nastavit_pareto(self, *args, **kwargs) -> None:
+        self._pohled.nastavit_pareto(*args, **kwargs)
+        self._obnovit_rozmer()
+
+    def nastavit_skupiny_rad(self, *args, **kwargs) -> None:
+        self._pohled.nastavit_skupiny_rad(*args, **kwargs)
+        self._obnovit_rozmer()
+
+    def nastavit_velikost_pisma_hodnot(self, velikost: int) -> None:
+        self._pohled.nastavit_velikost_pisma_hodnot(velikost)
+
+    def nastavit_velikost_pisma_kategorii(self, velikost: int) -> None:
+        self._pohled.nastavit_velikost_pisma_kategorii(velikost)
+
+    def pripravit_pro_export(self) -> None:
+        self._export = True
+        self._pohled.pripravit_pro_export()
+        self._hodnoty_prepinac.hide()
+        self._scroll.setWidgetResizable(False)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setMinimumSize(0, 0)
+        self.setMaximumSize(16777215, 16777215)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+
+    def pripravit_rozmer_exportu(self, sirka: int, vyska: int) -> None:
+        """Nastaví celý graf na rozměr exportu bez ořezu posuvem."""
+        self.setMinimumSize(0, 0)
+        self.setMaximumSize(16777215, 16777215)
+        self.resize(sirka, vyska)
+        self._scroll.setWidgetResizable(False)
+        self._pohled.setMinimumSize(0, 0)
+        self._pohled._obnovit_kategorie_po_exportu()
+        sirka = max(sirka, self._pohled.minimumWidth(), 1)
+        vyska = max(vyska, self._pohled.minimumHeight(), 1)
+        self.resize(sirka, vyska)
+        self._pohled.resize(sirka, vyska)
+        self._pohled._obnovit_kategorie_po_exportu()
+        QApplication.processEvents()
+
+    def vytvorit_kopii(self, parent: QWidget | None = None) -> GrafPrehledu:
+        kopie = GrafPrehledu(self._pohled._nadpis, parent)
+        kopie._pohled._otevirat_okno = False
+        kopie._pohled.setCursor(Qt.CursorShape.ArrowCursor)
+        kopie.nastavit_kontext(
+            zacatek=self._pohled._zacatek,
+            konec=self._pohled._konec,
+            rozhodny_den=self._pohled._rozhodny_den,
+            profil=self._pohled._profil,
+        ) if self._pohled._zacatek is not None else None
+        kopie._pohled._zacatek = self._pohled._zacatek
+        kopie._pohled._konec = self._pohled._konec
+        kopie._pohled._rozhodny_den = self._pohled._rozhodny_den
+        kopie._pohled._profil = self._pohled._profil
+        kopie._pohled._zkracovat_popisky = self._pohled._zkracovat_popisky
+        kopie._pohled._vsechny_popisky = self._pohled._vsechny_popisky
+        kopie._pohled._zobrazit_hodnoty = self._pohled._zobrazit_hodnoty
+        kopie._pohled._velikost_pisma_hodnot = self._pohled._velikost_pisma_hodnot
+        kopie._pohled._velikost_pisma_kategorii = self._pohled._velikost_pisma_kategorii
+        kopie._hodnoty_prepinac.blockSignals(True)
+        kopie._hodnoty_prepinac.setChecked(self._pohled._zobrazit_hodnoty)
+        kopie._hodnoty_prepinac.blockSignals(False)
+        kopie._pohled._hodnoty_prepinac.blockSignals(True)
+        kopie._pohled._hodnoty_prepinac.setChecked(self._pohled._zobrazit_hodnoty)
+        kopie._pohled._hodnoty_prepinac.blockSignals(False)
+        kopie._pohled._kolac_uplne = self._pohled._kolac_uplne
+        zdroj = self._pohled
+        if zdroj._rezim == "rady" and zdroj._rady:
+            kopie.nastavit_rady(
+                zdroj._rady,
+                popisky_osy=zdroj._popisky_osy,
+                cil=zdroj._cil,
+                cele=zdroj._cele,
+            )
+        elif zdroj._body:
+            kopie.nastavit_caru(
+                zdroj._body,
+                nazev=zdroj._nazev_rady,
+                cil=zdroj._cil,
+                cele=zdroj._cele,
+                popisky_osy=zdroj._popisky_osy or None,
+                zkracovat_popisky=zdroj._zkracovat_popisky,
+            )
+        elif zdroj._rezim == "kolac" and zdroj._kolac:
+            kopie.nastavit_kolac(
+                zdroj._kolac,
+                barvy=zdroj._barvy_kolace or None,
+                uplne=zdroj._kolac_uplne,
+            )
+        elif zdroj._rezim == "pareto" and zdroj._pareto:
+            kopie.nastavit_pareto(zdroj._pareto, zdroj._pareto_kumulace)
+        elif zdroj._rezim == "skupiny_rad" and zdroj._skupiny_rad:
+            kopie.nastavit_skupiny_rad(zdroj._skupiny_rad)
+        elif zdroj._skupiny and zdroj._sloupce_svisle:
+            kopie.nastavit_svisle_sloupce(
+                zdroj._skupiny,
+                uplne=zdroj._skupiny_uplne,
+                nazev_rady=zdroj._nazev_sloupcu,
+                cele=zdroj._sloupce_cele,
+            )
+        elif zdroj._skupiny:
+            kopie.nastavit_sloupce(
+                zdroj._skupiny,
+                uplne=zdroj._skupiny_uplne,
+                nazev_rady=zdroj._nazev_sloupcu,
+                barvy=zdroj._barvy_sloupcu or None,
+                sestupne=zdroj._sloupce_sestupne,
+                cele=zdroj._sloupce_cele,
+            )
+        return kopie
+
+    def pixmap_bez_ovladani(self):
+        """Snímek celého grafu bez přepínače Hodnoty a bez ořezu posuvem."""
+        viditelny = self._hodnoty_prepinac.isVisible()
+        self._hodnoty_prepinac.hide()
+        self._synchronizovat_pohled()
+        QApplication.processEvents()
+        try:
+            pohled = self._scroll.viewport()
+            if (
+                self._pohled.width() <= pohled.width() + 1
+                and self._pohled.height() <= pohled.height() + 1
+            ):
+                return QWidget.grab(self)
+            return self._pohled.grab()
+        finally:
+            if viditelny and not self._export:
+                self._hodnoty_prepinac.show()
+                self._umistit_prepinac_hodnot()
+
+    def grab(self, rectangle=None):  # noqa: N802
+        if rectangle is None:
+            return QWidget.grab(self)
+        return QWidget.grab(self, rectangle)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        hide_persistent_tooltip()
+        super().leaveEvent(event)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._umistit_prepinac_hodnot()
+        self._synchronizovat_pohled()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._umistit_prepinac_hodnot()
+        self._synchronizovat_pohled()
+
+    def sizeHint(self):  # noqa: N802
+        hint = self._pohled.sizeHint()
+        vyska = max(self._pohled.minimumHeight(), 240)
+        if self.maximumHeight() < 16777215:
+            vyska = min(vyska, self.maximumHeight())
+        return hint.expandedTo(self._pohled.minimumSize()).expandedTo(
+            type(hint)(max(hint.width(), 320), vyska)
+        )
+
+    def _prepnout_hodnoty(self, zapnuto: bool) -> None:
+        self._pohled._hodnoty_prepinac.blockSignals(True)
+        self._pohled._hodnoty_prepinac.setChecked(zapnuto)
+        self._pohled._hodnoty_prepinac.blockSignals(False)
+        self._pohled._prepnout_hodnoty(zapnuto)
+
+    def _umistit_prepinac_hodnot(self) -> None:
+        self._hodnoty_prepinac.adjustSize()
+        self._hodnoty_prepinac.move(
+            max(4, self.width() - self._hodnoty_prepinac.width() - 8),
+            4,
+        )
+        self._hodnoty_prepinac.raise_()
+
+    def _obnovit_rozmer(self) -> None:
+        if not self._export:
+            obsah = max(180, self._pohled.minimumHeight())
+            strop = self.maximumHeight()
+            self.setMinimumHeight(min(obsah, strop if strop < 16777215 else obsah))
+        self._synchronizovat_pohled()
+        self.updateGeometry()
+
+    def _synchronizovat_pohled(self) -> None:
+        if self._sync_pohledu:
+            return
+        self._sync_pohledu = True
+        try:
+            self._nastavit_rozmer_pohledu()
+        finally:
+            self._sync_pohledu = False
+
+    def _nastavit_rozmer_pohledu(self) -> None:
+        sirka_vp = self._scroll.viewport().width()
+        vyska_vp = self._scroll.viewport().height()
+        if not self._export and (sirka_vp < 40 or vyska_vp < 40):
+            return
+        sirka = max(sirka_vp, self._pohled.minimumWidth(), 1)
+        vyska = max(vyska_vp, self._pohled.minimumHeight(), 1)
+        if self._export:
+            sirka = max(self.width(), self._pohled.minimumWidth(), 1)
+            vyska = max(self.height(), self._pohled.minimumHeight(), 1)
+            if self.width() != sirka or self.height() != vyska:
+                self.resize(sirka, vyska)
+        if self._pohled.width() != sirka or self._pohled.height() != vyska:
+            self._pohled.resize(sirka, vyska)

@@ -94,8 +94,10 @@ def vykreslit_graf_exportu(
 ) -> QImage:
     """Vrátí obrázek grafu. PNG má jeden název a kontext, ODT jen samotný graf."""
     _zajistit_aplikaci()
-    sirka, vyska = _rozmer_grafu(graf)
+    sirka, vyska = _rozmer_grafu(graf, pro_odt=pro_odt)
     widget = _sestavit_widget(graf, prehled, snimek, sirka, vyska, pro_odt=pro_odt)
+    sirka = max(sirka, widget.width(), widget._pohled.width())
+    vyska = max(vyska, widget.height(), widget._pohled.height())
     try:
         graf_obrazek = QImage(
             sirka * _MERITKO,
@@ -210,6 +212,11 @@ def _sestavit_widget(
         QApplication.processEvents()
     widget.nastavit_velikost_pisma_hodnot(28 if pro_odt else 13)
     widget._obnovit_popisky_hodnot()
+    widget.nastavit_velikost_pisma_kategorii(28 if pro_odt else 13)
+    widget.pripravit_rozmer_exportu(sirka, vyska)
+    QApplication.processEvents()
+    widget._obnovit_popisky_hodnot()
+    widget._obnovit_popisky_kategorii()
     QApplication.processEvents()
     return widget
 
@@ -378,18 +385,22 @@ def _je_cele(hodnota: object) -> bool:
     return False
 
 
-def _rozmer_grafu(graf: GrafExportu) -> tuple[int, int]:
+def _rozmer_grafu(graf: GrafExportu, *, pro_odt: bool = False) -> tuple[int, int]:
     popisky = [bod.popisek for rada in graf.rady for bod in rada.body]
     nejdelsi = max((len(text) for text in popisky), default=0)
     pocet = max((len(rada.body) for rada in graf.rady), default=0)
-    sirka = max(_SIRKA, 240 + 72 * max(pocet, 1), 48 * min(nejdelsi, 40))
+    meritko = 28 / 13 if pro_odt else 1
+    sirka = max(_SIRKA, int(18 * meritko) * max(nejdelsi, 1))
     if graf.typ in {TYP_GRAFU_SLOUPCE, TYP_GRAFU_KOMBINACE}:
-        vyska = max(_VYSKA, 120 + 36 * max(pocet, 1))
-        sirka = max(sirka, 720 + 9 * min(nejdelsi, 48))
+        radek = int(56 * meritko)
+        vyska = max(int(360 * meritko), int(120 * meritko) + radek * max(pocet, 1))
+        sirka = max(_SIRKA, int(860 * meritko) + int(8 * meritko) * min(max(nejdelsi, 1), 48))
         return sirka, vyska
     if graf.typ in {TYP_GRAFU_PARETO, TYP_GRAFU_CARA, TYP_GRAFU_RADY, TYP_GRAFU_SLOUPCE_SVISLE}:
-        sirka = max(sirka, 280 + 80 * max(pocet, 1))
-    return sirka, _VYSKA
+        sirka = max(_SIRKA, 280 + int(80 * meritko) * max(pocet, 1))
+        if graf.typ in {TYP_GRAFU_PARETO, TYP_GRAFU_SLOUPCE_SVISLE}:
+            return sirka, max(_VYSKA, int(340 * meritko) + int(10 * meritko) * max(nejdelsi, 1))
+    return max(sirka, _SIRKA), _VYSKA
 
 
 def _zajistit_popisky_casove_osy(widget: GrafPrehledu, graf: GrafExportu) -> None:
@@ -465,7 +476,9 @@ def _upravit_osy_pro_export(
         osa.setTitleFont(QFont("Calibri", velikost_popisku))
         if hasattr(osa, "setTruncateLabels"):
             osa.setTruncateLabels(False)
-        if hasattr(osa, "setLabelsVisible"):
+        if isinstance(osa, QBarCategoryAxis):
+            osa.setLabelsVisible(False)
+        elif hasattr(osa, "setLabelsVisible"):
             osa.setLabelsVisible(True)
         if isinstance(osa, QValueAxis):
             _upravit_cislovou_osu(osa, cele=_osa_je_cela(osa, graf, widget))
@@ -485,7 +498,9 @@ def _upravit_osy_pro_export(
             ):
                 osa.setTitleText(jednotka)
         popisky = []
-        if hasattr(osa, "categories"):
+        if isinstance(osa, QBarCategoryAxis):
+            popisky = []
+        elif hasattr(osa, "categories"):
             popisky = list(osa.categories())
         elif hasattr(osa, "categoriesLabels"):
             popisky = [text for text in osa.categoriesLabels() if text and not _skryty_popisek(text)]
@@ -545,6 +560,7 @@ def _upravit_osy_pro_export(
         )
     )
     chart.legend().setVisible(True)
+    widget.nastavit_velikost_pisma_kategorii(velikost_popisku)
 
 
 def _skryty_popisek(text: str) -> bool:
