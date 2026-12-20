@@ -48,6 +48,7 @@ from moduly.statistiky.jadro.export_model import (
     SnimekExportuStatistik,
     TabulkaExportu,
     VyberPrehleduExportu,
+    bunka_hodnoty_ukazatele,
     ciselna_bunka,
     textova_bunka,
     ukazatel,
@@ -368,7 +369,15 @@ def _souhrn(
         ("smrtelne", "Smrtelné", absolutni.smrtelne, prehled.karty[5]),
     )
     karty = [
-        ukazatel(klic, nazev, hodnota, JEDNOTKA_POCET, karta.stav, karta.duvod)
+        ukazatel(
+            klic,
+            nazev,
+            hodnota,
+            JEDNOTKA_POCET,
+            karta.stav,
+            karta.duvod,
+            dolni_hranice=karta.stav == STAV_NEUPLNY_ZOBRAZENI,
+        )
         for klic, nazev, hodnota, karta in karty_poctu
     ]
     cetnosti = (
@@ -384,14 +393,14 @@ def _souhrn(
             prehled.dalsi[1],
             zakladni.cetnost_s_dpn,
             absolutni.s_dpn,
-            absolutni.metodicky_nejednoznacne == 0,
+            zakladni.cetnost_s_dpn.uplny,
         ),
         (
             "cetnost_nad_tri",
             prehled.dalsi[2],
             zakladni.cetnost_dpn_delsi_nez_3,
             absolutni.dpn_delsi_nez_3_kalendarni_dny,
-            absolutni.metodicky_nejednoznacne == 0,
+            zakladni.cetnost_dpn_delsi_nez_3.uplny,
         ),
     )
     for klic, karta, jadro, pocet, citatel_uplny in cetnosti:
@@ -444,6 +453,7 @@ def _souhrn(
             JEDNOTKA_DNY,
             prehled.dalsi[5].stav,
             prehled.dalsi[5].duvod,
+            dolni_hranice=prehled.dalsi[5].hodnota.startswith("nejméně "),
         )
     )
     prumer = zakladni.prumerna_delka_ukoncene_dpn
@@ -495,7 +505,7 @@ def _souhrn(
         tuple(
             (
                 textova_bunka(karta.nazev),
-                ciselna_bunka(karta.hodnota.hodnota, stav=karta.hodnota.stav, duvod=karta.hodnota.duvod),
+                bunka_hodnoty_ukazatele(karta.hodnota),
                 textova_bunka(karta.hodnota.jednotka),
                 textova_bunka(karta.hodnota.stav),
                 textova_bunka(karta.hodnota.duvod or ""),
@@ -612,7 +622,15 @@ def _casove(
                     textova_bunka(
                         f"{bod.obdobi_vypoctu.zacatek.isoformat()}–{bod.obdobi_vypoctu.konec.isoformat()}"
                     ),
-                    ciselna_bunka(bod.hodnota, stav=bod.stav, duvod=bod.poznamka),
+                    (
+                        textova_bunka(
+                            f"nejméně {bod.hodnota}",
+                            stav=bod.stav,
+                            duvod=bod.poznamka,
+                        )
+                        if bod.dolni_hranice and bod.hodnota is not None
+                        else ciselna_bunka(bod.hodnota, stav=bod.stav, duvod=bod.poznamka)
+                    ),
                     textova_bunka(bod.stav),
                     ciselna_bunka(bod.cil),
                     textova_bunka(bod.poznamka or ""),

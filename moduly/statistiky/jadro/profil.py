@@ -57,6 +57,7 @@ from moduly.statistiky.jadro.ltif import (
     _ukazatel,
 )
 from moduly.statistiky.jadro.modely import (
+    ZDROJ_HISTORICKY,
     AnonymizovanyPracovniUraz,
     MesicniStatistickyVstup,
     RocniStatistickyVstup,
@@ -445,9 +446,23 @@ def _citatel_ltifr(
         klasifikace = klasifikovat_pracovni_uraz(uraz, obdobi, rozhodny_den=rozhodny_den)
         if not klasifikace.zapocten:
             continue
-        if klasifikace.metodicky_nejednoznacny:
+        if klasifikace.metodicky_nejednoznacny or not klasifikace.dpn_urceno:
             uplny = False
         dpn, muze_splnit = _ltifr_splnuje_delku(uraz, klasifikace.s_dpn, rozhodny_den, otisk)
+        if (
+            klasifikace.s_dpn
+            and not ma_zaznam_obdobi_dpn(uraz)
+            and not dpn
+            and not muze_splnit
+            and (
+                uraz.znama_delka_dpn is None
+                or (
+                    not otisk.zahrnout_den_vzniku_urazu
+                    and uraz.datum_vzniku is None
+                )
+            )
+        ):
+            uplny = False
         smrtelny = otisk.zahrnout_smrtelne_do_ltifr and klasifikace.smrtelny
         if dpn or smrtelny:
             pocet += 1
@@ -473,7 +488,9 @@ def _ltifr_splnuje_delku(
     minimum = otisk.minimalni_delka_dpn_ltifr
     if otisk.zahrnout_den_vzniku_urazu and minimum == 1:
         return s_dpn, False
-    if not ma_zaznam_obdobi_dpn(uraz) or _neplatny_interval(uraz) or _chybi_zacatek(uraz):
+    if not ma_zaznam_obdobi_dpn(uraz):
+        return _ltifr_z_historicke_delky(uraz, s_dpn, otisk)
+    if _neplatny_interval(uraz) or _chybi_zacatek(uraz):
         return False, False
     if not otisk.zahrnout_den_vzniku_urazu and uraz.datum_vzniku is None:
         return False, False
@@ -489,6 +506,22 @@ def _ltifr_splnuje_delku(
         return False, True
     konecne = _dny_pripadu_s_profilem(uraz, konec, otisk)
     return False, konecne is not None and len(konecne) >= minimum
+
+
+def _ltifr_z_historicke_delky(
+    uraz: AnonymizovanyPracovniUraz,
+    s_dpn: bool,
+    otisk: OtiskStatistickehoProfilu,
+) -> tuple[bool, bool]:
+    """Porovná známou historickou délku s minimem LTIFR, pokud to pravidlo dovolí."""
+    if not s_dpn or uraz.zdroj != ZDROJ_HISTORICKY:
+        return False, False
+    delka = uraz.znama_delka_dpn
+    if delka is None:
+        return False, False
+    if not otisk.zahrnout_den_vzniku_urazu:
+        return False, False
+    return delka >= otisk.minimalni_delka_dpn_ltifr, False
 
 
 def _doplnit_prubeznost_rozsahu(

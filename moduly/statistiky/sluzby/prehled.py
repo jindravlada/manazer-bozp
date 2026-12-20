@@ -90,6 +90,7 @@ class BodGrafu:
     hodnota: Decimal | int | None
     stav: str
     doplnek: str = ""
+    dolni_hranice: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,18 +173,18 @@ def sestavit_souhrnny_prehled(
         nacti_historicke_vstupy(),
     )
     absolutni = vyhodnoceni.podle_profilu.zakladni.absolutni
-    stav_karet = (
-        STAV_NEUPLNY_ZOBRAZENI
-        if not vyhodnoceni.informace.uplne or absolutni.metodicky_nejednoznacne
-        else STAV_UPLNY_ZOBRAZENI
-    )
     karty = (
-        _karta("Pracovní úrazy celkem", absolutni.celkem, stav_karet),
-        _karta("Bez DPN", absolutni.bez_dpn, stav_karet),
-        _karta("S DPN", absolutni.s_dpn, stav_karet),
-        _karta("S DPN delší než 3 dny", absolutni.dpn_delsi_nez_3_kalendarni_dny, stav_karet),
-        _karta("Závažné", absolutni.zavazne, stav_karet),
-        _karta("Smrtelné", absolutni.smrtelne, stav_karet),
+        _karta_poctu("Pracovní úrazy celkem", absolutni.celkem, vyhodnoceni, "celkem"),
+        _karta_poctu("Bez DPN", absolutni.bez_dpn, vyhodnoceni, "bez_dpn"),
+        _karta_poctu("S DPN", absolutni.s_dpn, vyhodnoceni, "s_dpn"),
+        _karta_poctu(
+            "S DPN delší než 3 dny",
+            absolutni.dpn_delsi_nez_3_kalendarni_dny,
+            vyhodnoceni,
+            "nad_tri",
+        ),
+        _karta_poctu("Závažné", absolutni.zavazne, vyhodnoceni, "zavazne"),
+        _karta_poctu("Smrtelné", absolutni.smrtelne, vyhodnoceni, "smrtelne"),
     )
     zakladni = vyhodnoceni.podle_profilu.zakladni
     koeficient = vyhodnoceni.podle_profilu.otisk.koeficient_cetnosti
@@ -196,7 +197,7 @@ def sestavit_souhrnny_prehled(
         mesicni,
         rocni,
         koeficient,
-        citatel_uplny=True,
+        citatel_uplny=uplnost_poctu(vyhodnoceni, "celkem"),
     )
     cetnost_s_dpn = _zobrazit_cetnost(
         "Četnost úrazů s DPN",
@@ -207,7 +208,7 @@ def sestavit_souhrnny_prehled(
         mesicni,
         rocni,
         koeficient,
-        citatel_uplny=absolutni.metodicky_nejednoznacne == 0,
+        citatel_uplny=uplnost_poctu(vyhodnoceni, "s_dpn"),
     )
     cetnost_nad_3 = _zobrazit_cetnost(
         "Četnost úrazů s DPN delší než 3 dny",
@@ -218,7 +219,7 @@ def sestavit_souhrnny_prehled(
         mesicni,
         rocni,
         koeficient,
-        citatel_uplny=absolutni.metodicky_nejednoznacne == 0,
+        citatel_uplny=uplnost_poctu(vyhodnoceni, "nad_tri"),
     )
     ltifr = _zobrazit_ltif(
         "LTIFR",
@@ -316,8 +317,47 @@ def sestavit_souhrnny_prehled(
     )
 
 
-def _karta(nazev: str, hodnota: int, stav: str) -> ZobrazenyUkazatel:
-    return ZobrazenyUkazatel(nazev, str(hodnota), stav, None)
+_UPLNOST_POCTU = {
+    "celkem": "celkem_uplny",
+    "bez_dpn": "bez_dpn_uplny",
+    "s_dpn": "s_dpn_uplny",
+    "nad_tri": "nad_tri_uplny",
+    "zavazne": "zavazne_uplny",
+    "smrtelne": "smrtelne_uplny",
+}
+
+
+def uplnost_poctu(vyhodnoceni: VysledekSpolecnehoVyhodnoceni, ukazatel: str) -> bool:
+    """Úplnost jednoho počtu. Neurčené úrazy a souhrny ji ruší u všech ukazatelů."""
+    if (
+        vyhodnoceni.informace.neurcene_urazy
+        or vyhodnoceni.prispevek_souhrnu.neurcene
+    ):
+        return False
+    absolutni = vyhodnoceni.podle_profilu.zakladni.absolutni
+    if ukazatel in {"s_dpn", "nad_tri", "bez_dpn"} and absolutni.metodicky_nejednoznacne:
+        return False
+    return bool(getattr(absolutni, _UPLNOST_POCTU[ukazatel]))
+
+
+def text_poctu(hodnota: int, *, uplny: bool, dostupny: bool = True) -> str:
+    if not dostupny:
+        return "Nedostupné"
+    if not uplny:
+        return f"nejméně {hodnota}"
+    return str(hodnota)
+
+
+def _karta_poctu(
+    nazev: str,
+    hodnota: int,
+    vyhodnoceni: VysledekSpolecnehoVyhodnoceni,
+    ukazatel: str,
+) -> ZobrazenyUkazatel:
+    uplny = uplnost_poctu(vyhodnoceni, ukazatel)
+    stav = STAV_UPLNY_ZOBRAZENI if uplny else STAV_NEUPLNY_ZOBRAZENI
+    duvod = None if uplny else "Zobrazené číslo je známé minimum."
+    return ZobrazenyUkazatel(nazev, text_poctu(hodnota, uplny=uplny), stav, duvod)
 
 
 def _z_dostupneho(nazev: str, vysledek: DostupnyVysledek) -> ZobrazenyUkazatel:
@@ -344,6 +384,10 @@ def _z_ltif(nazev: str, ukazatel) -> ZobrazenyUkazatel:
         stav = STAV_UPLNY_ZOBRAZENI
     else:
         stav = STAV_NEUPLNY_ZOBRAZENI
+    if stav == STAV_NEUPLNY_ZOBRAZENI and ukazatel.hodnota == 0:
+        return ZobrazenyUkazatel(
+            nazev, "Nedostupné", STAV_NEDOSTUPNY_ZOBRAZENI, ukazatel.duvod
+        )
     return ZobrazenyUkazatel(nazev, _relativni(ukazatel.hodnota), stav, ukazatel.duvod)
 
 
@@ -365,6 +409,17 @@ def _z_dnu(nazev: str, vysledek) -> ZobrazenyUkazatel:
         stav = STAV_UPLNY_ZOBRAZENI
     else:
         stav = STAV_NEUPLNY_ZOBRAZENI
+    if stav == STAV_NEUPLNY_ZOBRAZENI and vysledek.hodnota == 0:
+        return ZobrazenyUkazatel(
+            nazev, "Nedostupné", STAV_NEDOSTUPNY_ZOBRAZENI, vysledek.duvod
+        )
+    if stav == STAV_NEUPLNY_ZOBRAZENI:
+        return ZobrazenyUkazatel(
+            nazev,
+            text_poctu(int(vysledek.hodnota), uplny=False),
+            stav,
+            vysledek.duvod,
+        )
     return ZobrazenyUkazatel(nazev, _cele(vysledek.hodnota), stav, vysledek.duvod)
 
 
@@ -411,7 +466,7 @@ def _bod_poctu_urazu(
         stav = STAV_UPLNY_ZOBRAZENI
     else:
         stav = STAV_NEUPLNY_ZOBRAZENI
-    return BodGrafu(popisek, celkem, stav)
+    return BodGrafu(popisek, celkem, stav, dolni_hranice=not pocet_uplny)
 
 
 def _historicky_mesic_bez_evidence(
@@ -448,7 +503,14 @@ def _bod_dnu(popisek: str, vysledek) -> BodGrafu:
         stav = STAV_NEUPLNY_ZOBRAZENI
     else:
         stav = STAV_UPLNY_ZOBRAZENI
-    return BodGrafu(popisek, vysledek.hodnota, stav)
+    if stav == STAV_NEUPLNY_ZOBRAZENI and vysledek.hodnota == 0:
+        return BodGrafu(popisek, None, STAV_NEDOSTUPNY_ZOBRAZENI)
+    return BodGrafu(
+        popisek,
+        vysledek.hodnota,
+        stav,
+        dolni_hranice=stav == STAV_NEUPLNY_ZOBRAZENI,
+    )
 
 
 def _relativni(hodnota: Decimal | int) -> str:

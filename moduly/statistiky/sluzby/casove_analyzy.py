@@ -34,6 +34,7 @@ from moduly.statistiky.sluzby.prehled import (
     _relativni,
     _zobrazit_cetnost,
     _zobrazit_ltif,
+    uplnost_poctu,
 )
 from moduly.statistiky.sluzby.spolecne_vyhodnoceni import (
     REZIM_HISTORICKA,
@@ -183,6 +184,7 @@ class BodCasoveAnalyzy:
     poznamka: str | None
     cil: Decimal | int | None
     klic_osy: str
+    dolni_hranice: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -321,7 +323,7 @@ def body_grafu(rada: RadaCasoveAnalyzy, osa: tuple[str, ...]) -> tuple[BodGrafu,
         if bod.poznamka:
             doplnek = f"{doplnek}\n{bod.poznamka}"
         vysledek.append(
-            BodGrafu(bod.popisek, bod.hodnota, bod.stav, doplnek)
+            BodGrafu(bod.popisek, bod.hodnota, bod.stav, doplnek, bod.dolni_hranice)
         )
     return tuple(vysledek)
 
@@ -407,6 +409,7 @@ def _rady_r12(
                 poznamka,
                 None,
                 bod.klic_osy,
+                bod.dolni_hranice if hodnota is not None else False,
             )
         )
     rada = RadaCasoveAnalyzy(f"R12 {_NAZVY_UKAZATELU[ukazatel]}", tuple(body))
@@ -450,7 +453,9 @@ def _bod_useku(
     filtr: SledovaneObdobi,
 ) -> BodCasoveAnalyzy:
     vyhodnoceni = zdroj.spocitat(vypocet)
-    hodnota, stav, duvod = _hodnota_ukazatele(ukazatel, vyhodnoceni, vypocet, zdroj)
+    hodnota, stav, duvod, dolni_hranice = _hodnota_ukazatele(
+        ukazatel, vyhodnoceni, vypocet, zdroj
+    )
     stav_useku = _stav_useku(usek, zdroj.rozhodny_den)
     if hodnota is None:
         stav = STAV_NEDOSTUPNY_ZOBRAZENI if stav != STAV_NEUPLNY_ZOBRAZENI else stav
@@ -476,6 +481,7 @@ def _bod_useku(
         " ".join(poznamky) if poznamky else None,
         cil,
         usek.klic_osy,
+        dolni_hranice,
     )
 
 
@@ -484,16 +490,28 @@ def _hodnota_ukazatele(
     vyhodnoceni: VysledekSpolecnehoVyhodnoceni,
     obdobi: SledovaneObdobi,
     zdroj: _ZdrojVyhodnoceni,
-) -> tuple[Decimal | int | None, str, str | None]:
+) -> tuple[Decimal | int | None, str, str | None, bool]:
     if ukazatel in _ABSOLUTNI:
-        return _hodnota_poctu(ukazatel, vyhodnoceni, obdobi, zdroj)
+        hodnota, stav, duvod = _hodnota_poctu(ukazatel, vyhodnoceni, obdobi, zdroj)
+        dolni = (
+            hodnota is not None
+            and stav == STAV_NEUPLNY_ZOBRAZENI
+        )
+        return hodnota, stav, duvod, dolni
     if ukazatel in _CETNOSTI:
-        return _hodnota_cetnosti(ukazatel, vyhodnoceni, obdobi, zdroj)
+        hodnota, stav, duvod = _hodnota_cetnosti(ukazatel, vyhodnoceni, obdobi, zdroj)
+        return hodnota, stav, duvod, False
     if ukazatel in {UKAZATEL_LTIFR, UKAZATEL_LTISR}:
-        return _hodnota_ltif(ukazatel, vyhodnoceni, obdobi, zdroj)
+        hodnota, stav, duvod = _hodnota_ltif(ukazatel, vyhodnoceni, obdobi, zdroj)
+        return hodnota, stav, duvod, False
     if ukazatel == UKAZATEL_DNY_DPN:
         bod = _bod_dnu("", vyhodnoceni.podle_profilu.metodicke_dny)
-        return bod.hodnota, bod.stav, vyhodnoceni.podle_profilu.metodicke_dny.duvod
+        return (
+            bod.hodnota,
+            bod.stav,
+            vyhodnoceni.podle_profilu.metodicke_dny.duvod,
+            bod.dolni_hranice,
+        )
     zakladni = vyhodnoceni.podle_profilu.zakladni
     vysledek = (
         zakladni.prumerna_delka_ukoncene_dpn
@@ -501,10 +519,10 @@ def _hodnota_ukazatele(
         else zakladni.podil_s_dpn_procenta
     )
     if not vysledek.dostupny or vysledek.hodnota is None:
-        return None, STAV_NEDOSTUPNY_ZOBRAZENI, vysledek.duvod
+        return None, STAV_NEDOSTUPNY_ZOBRAZENI, vysledek.duvod, False
     stav = STAV_UPLNY_ZOBRAZENI if vysledek.uplny else STAV_NEUPLNY_ZOBRAZENI
     hodnota = vysledek.hodnota if type(vysledek.hodnota) is Decimal else Decimal(vysledek.hodnota)
-    return hodnota, stav, vysledek.duvod
+    return hodnota, stav, vysledek.duvod, False
 
 
 def _hodnota_poctu(
@@ -530,23 +548,22 @@ def _hodnota_poctu(
         )
         duvod = None if bod.hodnota is not None else "Počet úrazů není úplný."
         return bod.hodnota if bod.hodnota is None or type(bod.hodnota) is int else int(bod.hodnota), bod.stav, duvod
-    pole, priznak = _ABSOLUTNI[ukazatel]
+    pole, _priznak = _ABSOLUTNI[ukazatel]
+    klic = {
+        UKAZATEL_BEZ_DPN: "bez_dpn",
+        UKAZATEL_S_DPN: "s_dpn",
+        UKAZATEL_NAD_TRI: "nad_tri",
+        UKAZATEL_ZAVAZNE: "zavazne",
+        UKAZATEL_SMRTELNE: "smrtelne",
+    }[ukazatel]
     pocet = getattr(vyhodnoceni.podle_profilu.zakladni.absolutni, pole)
-    uplny = (
-        vyhodnoceni.informace.neurcene_urazy == 0
-        and getattr(vyhodnoceni.prispevek_souhrnu, priznak)
-        and vyhodnoceni.prispevek_souhrnu.neurcene == 0
-    )
-    if ukazatel in {UKAZATEL_BEZ_DPN, UKAZATEL_S_DPN, UKAZATEL_NAD_TRI}:
-        if vyhodnoceni.podle_profilu.zakladni.absolutni.metodicky_nejednoznacne:
-            uplny = False
-    if (not uplny and pocet == 0) or (
-        pocet == 0 and _historicky_mesic_bez_evidence(obdobi, zdroj.rozhodny_den, zdroj.rezim)
-    ):
+    uplny = uplnost_poctu(vyhodnoceni, klic)
+    if pocet == 0 and _historicky_mesic_bez_evidence(obdobi, zdroj.rozhodny_den, zdroj.rezim):
         stav = STAV_NEDOSTUPNY_ZOBRAZENI if uplny else STAV_NEUPLNY_ZOBRAZENI
         return None, stav, "Počet úrazů není úplný."
     stav = STAV_UPLNY_ZOBRAZENI if uplny else STAV_NEUPLNY_ZOBRAZENI
-    return pocet, stav, None if uplny else "Počet úrazů není úplný."
+    duvod = None if uplny else "Zobrazené číslo je známé minimum."
+    return pocet, stav, duvod
 
 
 def _hodnota_cetnosti(
@@ -928,9 +945,12 @@ def _radky(
     radky = []
     for rada in rady:
         for bod in rada.body:
-            hodnota = "Nedostupné" if bod.hodnota is None else (
-                _cele(bod.hodnota) if cele else _relativni(bod.hodnota)
-            )
+            if bod.hodnota is None:
+                hodnota = "Nedostupné"
+            elif bod.dolni_hranice:
+                hodnota = f"nejméně {_cele(bod.hodnota) if cele else _relativni(bod.hodnota)}"
+            else:
+                hodnota = _cele(bod.hodnota) if cele else _relativni(bod.hodnota)
             cil = "" if bod.cil is None else (
                 _cele(bod.cil) if cele else _relativni(bod.cil)
             )

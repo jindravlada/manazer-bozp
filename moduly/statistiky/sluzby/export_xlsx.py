@@ -24,6 +24,7 @@ from moduly.statistiky.jadro.export_model import (
     SloupecExportu,
     SnimekExportuStatistik,
     TabulkaExportu,
+    bunka_hodnoty_ukazatele,
     ciselna_bunka,
     textova_bunka,
     zakazana_pole_snimku,
@@ -257,11 +258,7 @@ def _tabulka_karet(prehled: PrehledExportu) -> TabulkaExportu:
         tuple(
             (
                 textova_bunka(karta.nazev),
-                ciselna_bunka(
-                    karta.hodnota.hodnota,
-                    stav=karta.hodnota.stav,
-                    duvod=karta.hodnota.duvod,
-                ),
+                bunka_hodnoty_ukazatele(karta.hodnota),
                 textova_bunka(karta.hodnota.jednotka),
                 textova_bunka(popisek_stavu(karta.hodnota.stav)),
                 textova_bunka(karta.hodnota.duvod or ""),

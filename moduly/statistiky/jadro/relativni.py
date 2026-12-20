@@ -162,7 +162,6 @@ def spocitat_zakladni_ukazatele(
         obdobi,
         rozhodny_den=rozhodny_den,
     )
-    citatel_dpn_uplny = absolutni.metodicky_nejednoznacne == 0
     prumer = souhrn_vstupu.prumerny_pocet_zamestnancu
     return ZakladniUkazatele(
         vstupy=souhrn_vstupu,
@@ -171,19 +170,19 @@ def spocitat_zakladni_ukazatele(
             absolutni.celkem,
             prumer,
             koeficient_decimal,
-            citatel_uplny=True,
+            citatel_uplny=absolutni.celkem_uplny,
         ),
         cetnost_s_dpn=_cetnost(
             absolutni.s_dpn,
             prumer,
             koeficient_decimal,
-            citatel_uplny=citatel_dpn_uplny,
+            citatel_uplny=absolutni.s_dpn_uplny and absolutni.metodicky_nejednoznacne == 0,
         ),
         cetnost_dpn_delsi_nez_3=_cetnost(
             absolutni.dpn_delsi_nez_3_kalendarni_dny,
             prumer,
             koeficient_decimal,
-            citatel_uplny=citatel_dpn_uplny,
+            citatel_uplny=absolutni.nad_tri_uplny and absolutni.metodicky_nejednoznacne == 0,
         ),
         podil_s_dpn_procenta=_podil_s_dpn(absolutni),
         prumerna_delka_ukoncene_dpn=_prumerna_delka(urazy, obdobi, rozhodny_den),
@@ -217,7 +216,11 @@ def _podil_s_dpn(absolutni: AbsolutniUkazateleUrazovosti) -> DostupnyVysledek:
     if absolutni.celkem == 0:
         return _nedostupny(DUVOD_NULOVY_POCET_URAZU)
     hodnota = Decimal(absolutni.s_dpn) * Decimal(100) / Decimal(absolutni.celkem)
-    if absolutni.metodicky_nejednoznacne == 0:
+    if (
+        absolutni.metodicky_nejednoznacne == 0
+        and absolutni.s_dpn_uplny
+        and absolutni.celkem_uplny
+    ):
         return _dostupny(hodnota)
     return DostupnyVysledek(
         hodnota=hodnota,

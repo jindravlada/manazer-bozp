@@ -380,6 +380,7 @@ def _historicky_uraz(
         dpn_do=ulozeny.dpn_do,
         druh_urazu=ulozeny.druh_urazu or "",
         bez_pracovni_neschopnosti=True if ulozeny.dpn_stav == STAV_NE else None,
+        s_pracovni_neschopnosti=True if ulozeny.dpn_stav == STAV_ANO else None,
         celkovy_pocet_zranenych=ulozeny.celkovy_pocet_zranenych,
         zdroj=ZDROJ_HISTORICKY,
         znama_delka_dpn=delka,

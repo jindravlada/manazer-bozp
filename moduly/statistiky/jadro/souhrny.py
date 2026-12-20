@@ -162,6 +162,11 @@ def sestavit_prispevek_souhrnu(
                 if hodnota is None:
                     uplnost[klic] = False
                     _pridej(duvody, DUVOD_CHYBEJICI_UDAJ_SOUHRNU)
+                    if (
+                        klic == "pocet_s_dpn"
+                        and souhrn.pocet_dpn_delsi_nez_3 is not None
+                    ):
+                        pocty[klic] += souhrn.pocet_dpn_delsi_nez_3
                 else:
                     pocty[klic] += hodnota
             dny_dpn, dny_dpn_videne, dny_dpn_uplne = _pricti_volitelne(
@@ -236,23 +241,29 @@ def doplnit_vysledek_souhrny(
     if prispevek.zapoctene == 0 and prispevek.neurcene == 0:
         return vysledek, prispevek
 
+    jednotlive = vysledek.zakladni.absolutni
     absolutni = AbsolutniUkazateleUrazovosti(
-        celkem=vysledek.zakladni.absolutni.celkem + prispevek.pocet_celkem,
-        bez_dpn=vysledek.zakladni.absolutni.bez_dpn + prispevek.pocet_bez_dpn,
-        s_dpn=vysledek.zakladni.absolutni.s_dpn + prispevek.pocet_s_dpn,
+        celkem=jednotlive.celkem + prispevek.pocet_celkem,
+        bez_dpn=jednotlive.bez_dpn + prispevek.pocet_bez_dpn,
+        s_dpn=jednotlive.s_dpn + prispevek.pocet_s_dpn,
         dpn_delsi_nez_3_kalendarni_dny=(
-            vysledek.zakladni.absolutni.dpn_delsi_nez_3_kalendarni_dny
+            jednotlive.dpn_delsi_nez_3_kalendarni_dny
             + prispevek.pocet_dpn_delsi_nez_3
         ),
-        zavazne=vysledek.zakladni.absolutni.zavazne + prispevek.pocet_zavaznych,
-        smrtelne=vysledek.zakladni.absolutni.smrtelne + prispevek.pocet_smrtelnych,
-        metodicky_nejednoznacne=vysledek.zakladni.absolutni.metodicky_nejednoznacne,
+        zavazne=jednotlive.zavazne + prispevek.pocet_zavaznych,
+        smrtelne=jednotlive.smrtelne + prispevek.pocet_smrtelnych,
+        metodicky_nejednoznacne=jednotlive.metodicky_nejednoznacne,
+        celkem_uplny=jednotlive.celkem_uplny and prispevek.celkem_uplny,
+        bez_dpn_uplny=jednotlive.bez_dpn_uplny and prispevek.bez_dpn_uplny,
+        s_dpn_uplny=jednotlive.s_dpn_uplny and prispevek.s_dpn_uplny,
+        nad_tri_uplny=jednotlive.nad_tri_uplny and prispevek.nad_tri_uplny,
+        zavazne_uplny=jednotlive.zavazne_uplny and prispevek.zavazne_uplny,
+        smrtelne_uplny=jednotlive.smrtelne_uplny and prispevek.smrtelne_uplny,
     )
     citatel_uplny = (
         absolutni.metodicky_nejednoznacne == 0
-        and prispevek.s_dpn_uplny
-        and prispevek.nad_tri_uplny
-        and prispevek.celkem_uplny
+        and absolutni.s_dpn_uplny
+        and absolutni.celkem_uplny
     )
     prumer = vysledek.zakladni.vstupy.prumerny_pocet_zamestnancu
     koeficient = vysledek.otisk.koeficient_cetnosti
@@ -268,7 +279,7 @@ def doplnit_vysledek_souhrny(
             absolutni.celkem,
             prumer,
             koeficient,
-            citatel_uplny=prispevek.celkem_uplny,
+            citatel_uplny=absolutni.celkem_uplny,
         ),
         cetnost_s_dpn=_cetnost(
             absolutni.s_dpn,
@@ -280,10 +291,14 @@ def doplnit_vysledek_souhrny(
             absolutni.dpn_delsi_nez_3_kalendarni_dny,
             prumer,
             koeficient,
-            citatel_uplny=citatel_uplny,
+            citatel_uplny=(
+                absolutni.metodicky_nejednoznacne == 0
+                and absolutni.nad_tri_uplny
+                and absolutni.celkem_uplny
+            ),
         ),
         podil_s_dpn_procenta=_podil_s_dpn(absolutni)
-        if prispevek.s_dpn_uplny and prispevek.celkem_uplny
+        if absolutni.s_dpn_uplny and absolutni.celkem_uplny
         else _neuplny_podil(absolutni),
         prumerna_delka_ukoncene_dpn=prumer_delky,
         pocet_probihajici_dpn=vysledek.zakladni.pocet_probihajici_dpn,

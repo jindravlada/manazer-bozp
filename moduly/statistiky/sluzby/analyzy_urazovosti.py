@@ -19,6 +19,7 @@ from moduly.statistiky.sluzby.prehled import (
     STAV_NEDOSTUPNY_ZOBRAZENI,
     STAV_NEUPLNY_ZOBRAZENI,
     STAV_UPLNY_ZOBRAZENI,
+    uplnost_poctu,
 )
 from moduly.statistiky.sluzby.spolecne_vyhodnoceni import (
     KLASIFIKACE_KNIHY_PRICIN,
@@ -340,6 +341,7 @@ def sestavit_analyzu_urazovosti(
         or vyhodnoceni.informace.neurcene_urazy
         or any(pripad.nejednoznacny for pripad in pripady)
         or any(radek.kategorie == NEZJISTENO or radek.druha_kategorie == NEZJISTENO for radek in radky)
+        or not _uplnost_ukazatele_analyzy(vyhodnoceni, ukazatel)
     ):
         stav = STAV_NEUPLNY_ZOBRAZENI
     sloupce = (
@@ -840,6 +842,18 @@ def _podil(pocet: int, zaklad: int) -> str:
         _DVE_MISTA, rounding=ROUND_HALF_UP
     )
     return f"{hodnota:.2f} %".replace(".", ",")
+
+
+def _uplnost_ukazatele_analyzy(vyhodnoceni, ukazatel: str) -> bool:
+    klic = {
+        UKAZATEL_CELKEM: "celkem",
+        UKAZATEL_BEZ_DPN: "bez_dpn",
+        UKAZATEL_S_DPN: "s_dpn",
+        UKAZATEL_NAD_TRI: "nad_tri",
+        UKAZATEL_ZAVAZNE: "zavazne",
+        UKAZATEL_SMRTELNE: "smrtelne",
+    }[ukazatel]
+    return uplnost_poctu(vyhodnoceni, klic)
 
 
 def _souhrny_ukazatele(vyhodnoceni, ukazatel: str) -> int:

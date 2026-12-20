@@ -80,6 +80,7 @@ class HodnotaExportu:
     jednotka: str
     stav: str
     duvod: str | None = None
+    dolni_hranice: bool = False
 
     @property
     def chybi(self) -> bool:
@@ -223,6 +224,16 @@ def ciselna_bunka(
     )
 
 
+def bunka_hodnoty_ukazatele(hodnota: HodnotaExportu) -> BunkaExportu:
+    if hodnota.dolni_hranice and hodnota.hodnota is not None:
+        return textova_bunka(
+            f"nejméně {hodnota.hodnota}",
+            stav=hodnota.stav,
+            duvod=hodnota.duvod,
+        )
+    return ciselna_bunka(hodnota.hodnota, stav=hodnota.stav, duvod=hodnota.duvod)
+
+
 def ukazatel(
     klic: str,
     nazev: str,
@@ -230,11 +241,12 @@ def ukazatel(
     jednotka: str,
     stav: str,
     duvod: str | None = None,
+    dolni_hranice: bool = False,
 ) -> UkazatelExportu:
     return UkazatelExportu(
         klic,
         nazev,
-        HodnotaExportu(hodnota, jednotka, stav, duvod),
+        HodnotaExportu(hodnota, jednotka, stav, duvod, dolni_hranice),
     )
 
 

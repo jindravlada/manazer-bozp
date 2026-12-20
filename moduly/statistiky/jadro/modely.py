@@ -275,8 +275,10 @@ class AnonymizovanyPracovniUraz:
 
     ``celkovy_pocet_zranenych`` se do výpočtu počtu úrazů nepřenáší jako
     násobitel. ``bez_pracovni_neschopnosti`` je jen kladné zjištění, že
-    pracovní neschopnost nevznikla. None znamená, že tento údaj chybí.
-    Samotné chybějící datum zahájení DPN tento příznak nenahrazuje.
+    pracovní neschopnost nevznikla. ``s_pracovni_neschopnosti`` je jen
+    kladné zjištění, že pracovní neschopnost vznikla. None znamená, že
+    tento údaj chybí. Samotné chybějící datum zahájení DPN tyto příznaky
+    nenahrazuje.
 
     ``zdroj`` rozlišuje současnou Knihu úrazů a historickou evidenci.
     None znamená neznámý zdroj a nepokládá se za Knihu úrazů.
@@ -299,6 +301,7 @@ class AnonymizovanyPracovniUraz:
     dpn_do: date | None = None
     druh_urazu: str = ""
     bez_pracovni_neschopnosti: bool | None = None
+    s_pracovni_neschopnosti: bool | None = None
     celkovy_pocet_zranenych: int | None = None
     zdroj: str | None = None
     znama_delka_dpn: int | None = None
@@ -331,6 +334,11 @@ class AnonymizovanyPracovniUraz:
         if self.bez_pracovni_neschopnosti not in (None, True):
             raise ValueError(
                 "Úraz bez pracovní neschopnosti lze označit jen kladně. "
+                "Chybějící údaj se předává jako None."
+            )
+        if self.s_pracovni_neschopnosti not in (None, True):
+            raise ValueError(
+                "Úraz s pracovní neschopností lze označit jen kladně. "
                 "Chybějící údaj se předává jako None."
             )
         if self.celkovy_pocet_zranenych is not None:
