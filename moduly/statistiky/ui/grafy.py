@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
 
 from PySide6.QtCharts import (
     QBarCategoryAxis,
@@ -181,7 +182,9 @@ def _text_hodnoty(hodnota: object, cele: bool) -> str:
         return "údaj není dostupný"
     if cele or type(hodnota) is int:
         return str(int(hodnota))
-    text = format(hodnota, "f") if not isinstance(hodnota, float) else f"{hodnota:.2f}"
+    cislo = hodnota if isinstance(hodnota, Decimal) else Decimal(str(hodnota))
+    zaokrouhlene = cislo.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    text = format(zaokrouhlene, "f")
     if "." in text:
         text = text.rstrip("0").rstrip(".")
     return text.replace(".", ",")
@@ -209,9 +212,9 @@ def _obdelniky_koliduji(prvni: QRectF, druhy: QRectF) -> bool:
     return prvni.adjusted(-2, -2, 2, 2).intersects(druhy)
 
 
-def _pismo_hodnot(zaklad: QFont) -> QFont:
+def _pismo_hodnot(zaklad: QFont, velikost: int = _VELIKOST_PISMA_HODNOT) -> QFont:
     pismo = QFont(zaklad)
-    pismo.setPointSize(_VELIKOST_PISMA_HODNOT)
+    pismo.setPointSize(max(_VELIKOST_PISMA_HODNOT, int(velikost)))
     pismo.setBold(True)
     return pismo
 
@@ -263,6 +266,7 @@ class GrafPrehledu(QChartView):
         self._zkracovat_popisky = True
         self._vsechny_popisky = False
         self._zobrazit_hodnoty = True
+        self._velikost_pisma_hodnot = _VELIKOST_PISMA_HODNOT
         self._kolac_uplne = True
         self._mrizka_cary: list[QGraphicsLineItem] = []
         self._popisky_hodnot: list[QGraphicsSimpleTextItem] = []
@@ -298,7 +302,6 @@ class GrafPrehledu(QChartView):
         self._otevirat_okno = False
         self._zkracovat_popisky = False
         self._vsechny_popisky = True
-        self._zobrazit_hodnoty = True
         self._hodnoty_prepinac.setVisible(False)
         self.setCursor(Qt.CursorShape.ArrowCursor)
         self.setMinimumSize(0, 0)
@@ -316,6 +319,7 @@ class GrafPrehledu(QChartView):
         kopie._zkracovat_popisky = self._zkracovat_popisky
         kopie._vsechny_popisky = self._vsechny_popisky
         kopie._zobrazit_hodnoty = self._zobrazit_hodnoty
+        kopie._velikost_pisma_hodnot = self._velikost_pisma_hodnot
         kopie._hodnoty_prepinac.blockSignals(True)
         kopie._hodnoty_prepinac.setChecked(self._zobrazit_hodnoty)
         kopie._hodnoty_prepinac.blockSignals(False)
@@ -1249,7 +1253,7 @@ class GrafPrehledu(QChartView):
             if umisteni is None:
                 continue
             polozka = QGraphicsSimpleTextItem(text, chart)
-            polozka.setFont(_pismo_hodnot(self.font()))
+            polozka.setFont(self._pismo_hodnot_grafu())
             polozka.setBrush(QBrush(self._barva_popisku_hodnot()))
             polozka.setPos(umisteni.topLeft())
             polozka.setZValue(10)
@@ -1411,10 +1415,11 @@ class GrafPrehledu(QChartView):
         obsazene: list[QRectF],
         hranice: QRectF,
     ) -> QRectF | None:
-        metriky = QFontMetrics(_pismo_hodnot(self.font()))
+        metriky = QFontMetrics(self._pismo_hodnot_grafu())
         sirka = max(12, metriky.horizontalAdvance(text) + 2)
         vyska = max(12, metriky.height())
         usecky = self._usecky_spojnic() if self._rezim in {"cara", "rady", "pareto"} else ()
+        osy = self._oblasti_popisku_os()
         for dx, dy in posuny:
             rect = QRectF(kotva.x() + dx, kotva.y() + dy, sirka, vyska)
             if not hranice.contains(rect):
@@ -1432,25 +1437,56 @@ class GrafPrehledu(QChartView):
                 continue
             if any(_obdelniky_koliduji(rect, jiny) for jiny in obsazene):
                 continue
+            if any(_obdelniky_koliduji(rect, osa) for osa in osy):
+                continue
             if any(_usecka_protina_obdelnik(a, b, rect) for a, b in usecky):
                 continue
             return rect
         return None
 
     def _posuny_popisku_spojnice(self, text: str) -> tuple[tuple[float, float], ...]:
-        metriky = QFontMetrics(_pismo_hodnot(self.font()))
+        metriky = QFontMetrics(self._pismo_hodnot_grafu())
         sirka = max(12, metriky.horizontalAdvance(text) + 2)
         vyska = max(12, metriky.height())
         return (
             (-sirka / 2, -vyska - 10),
-            (-sirka / 2, 10),
-            (12, -vyska / 2),
-            (-sirka - 12, -vyska / 2),
+            (-sirka / 2, -vyska - 24),
+            (-sirka / 2, -vyska - 38),
             (12, -vyska - 10),
             (-sirka - 12, -vyska - 10),
+            (12, -vyska / 2),
+            (-sirka - 12, -vyska / 2),
+            (12, -vyska - 24),
+            (-sirka - 12, -vyska - 24),
+            (-sirka / 2, 10),
             (12, 10),
             (-sirka - 12, 10),
         )
+
+    def _pismo_hodnot_grafu(self) -> QFont:
+        return _pismo_hodnot(self.font(), self._velikost_pisma_hodnot)
+
+    def nastavit_velikost_pisma_hodnot(self, velikost: int) -> None:
+        self._velikost_pisma_hodnot = max(_VELIKOST_PISMA_HODNOT, int(velikost))
+
+    def _oblasti_popisku_os(self) -> tuple[QRectF, ...]:
+        chart = self.chart()
+        if chart is None:
+            return ()
+        plot = chart.plotArea()
+        rect = QRectF(chart.rect())
+        oblasti: list[QRectF] = []
+        if plot.left() - rect.left() > 2:
+            oblasti.append(QRectF(rect.left(), rect.top(), plot.left() - rect.left(), rect.height()))
+        if rect.right() - plot.right() > 2:
+            oblasti.append(QRectF(plot.right(), rect.top(), rect.right() - plot.right(), rect.height()))
+        if rect.bottom() - plot.bottom() > 2:
+            oblasti.append(
+                QRectF(rect.left(), plot.bottom(), rect.width(), rect.bottom() - plot.bottom())
+            )
+        if plot.top() - rect.top() > 2:
+            oblasti.append(QRectF(rect.left(), rect.top(), rect.width(), plot.top() - rect.top()))
+        return tuple(oblasti)
 
     def _usecky_spojnic(self) -> tuple[tuple[QPointF, QPointF], ...]:
         chart = self.chart()
@@ -1512,7 +1548,7 @@ class GrafPrehledu(QChartView):
         polomer = min(plot.width(), plot.height()) * rada.pieSize() / 2
         hranice = QRectF(chart.rect()).adjusted(6, 6, -6, -6)
         obsazene: list[QRectF] = []
-        metriky = QFontMetrics(_pismo_hodnot(self.font()))
+        metriky = QFontMetrics(self._pismo_hodnot_grafu())
         polozky = []
         for vysec, (_nazev, pocet) in zip(rada.slices(), skupiny):
             podil = vysec.percentage() * 100
@@ -1526,8 +1562,8 @@ class GrafPrehledu(QChartView):
             rozpeti = math.radians(max(vysec.angleSpan(), 0.1))
             tetiva = 2 * polomer * math.sin(min(rozpeti, math.pi) / 2)
             mala = podil < _PRAH_MALE_VYSECE or sirka > tetiva * 0.72
-            polozky.append((mala, text, sirka, vyska, uhel, podil))
-        for mala, text, sirka, vyska, uhel, _podil in sorted(
+            polozky.append((mala, text, sirka, vyska, uhel, podil, vysec.color()))
+        for mala, text, sirka, vyska, uhel, _podil, barva_vysece in sorted(
             polozky, key=lambda item: (not item[0], item[5])
         ):
             if mala:
@@ -1564,10 +1600,8 @@ class GrafPrehledu(QChartView):
                     self._odkazove_cary.append(cara)
                     mala = True
             polozka = QGraphicsSimpleTextItem(text, chart)
-            polozka.setFont(_pismo_hodnot(self.font()))
-            polozka.setBrush(
-                QBrush(QColor("#ffffff") if not mala else self._barva_popisku_hodnot())
-            )
+            polozka.setFont(self._pismo_hodnot_grafu())
+            polozka.setBrush(QBrush(self._barva_popisku_vysece(barva_vysece, mala)))
             polozka.setPos(rect.topLeft())
             polozka.setZValue(10)
             self._popisky_hodnot.append(polozka)
@@ -1626,3 +1660,10 @@ class GrafPrehledu(QChartView):
             min(max(bod.x(), rect.left()), rect.right()),
             min(max(bod.y(), rect.top()), rect.bottom()),
         )
+
+    def _barva_popisku_vysece(self, barva: QColor, mala: bool) -> QColor:
+        if mala:
+            return self._barva_popisku_hodnot()
+        if barva.lightness() < 160:
+            return QColor("#ffffff")
+        return QColor("#111827")

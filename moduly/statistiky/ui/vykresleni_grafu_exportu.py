@@ -208,6 +208,7 @@ def _sestavit_widget(
     if graf.typ == TYP_GRAFU_SLOUPCE_SVISLE:
         widget._obarvit_nezjisteno_ve_svislych_sloupcich()
         QApplication.processEvents()
+    widget.nastavit_velikost_pisma_hodnot(28 if pro_odt else 13)
     widget._obnovit_popisky_hodnot()
     QApplication.processEvents()
     return widget
