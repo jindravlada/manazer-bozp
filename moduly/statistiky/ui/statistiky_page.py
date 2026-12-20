@@ -6,6 +6,8 @@ zaměstnanců je nezobrazují. Souhrnný přehled zůstává z etapy 12.1.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import date
 
 from PySide6.QtCore import QDate
@@ -34,7 +36,11 @@ from moduly.statistiky.sluzby.prehled import (
     obdobi_prednastaveni,
     vychozi_obdobi,
 )
-from moduly.statistiky.sluzby.snimek_evidence import otevrit_snimek_evidence
+from moduly.statistiky.sluzby.snimek_evidence import (
+    drzet_snimek_evidence,
+    drzeny_snimek_evidence,
+    nacti_snimek_evidence,
+)
 from moduly.statistiky.sluzby.spolecne_vyhodnoceni import (
     REZIM_HISTORICKA,
     REZIM_SPOLECNA,
@@ -73,6 +79,15 @@ ZALOZKY = (
     "Kvalita dat",
 )
 _BEZ_FILTRU = frozenset({"Nastavení", "Struktura zaměstnanců"})
+_VYPOCITANE_ZALOZKY = (
+    "Souhrnný přehled",
+    "Časové analýzy",
+    "Analýzy úrazovosti",
+    "Vyšetřování a opatření",
+    "Nemoci související s prací",
+    "Struktura zaměstnanců",
+    "Kvalita dat",
+)
 
 
 def _qdate(den: date) -> QDate:
@@ -177,6 +192,10 @@ class StatistikyPage(QWidget):
         self.tabs.currentChanged.connect(self._zmena_zalozky)
         self.nastaveni.tabs.currentChanged.connect(self._zmena_podzalozky_nastaveni)
         self._prijata_zalozka = self.tabs.currentIndex()
+        self._snimek = None
+        self._parametry: dict[str, object] | None = None
+        self._aktualni_zalozky: set[str] = set()
+        self._napojit_prekresleni()
         self._prizpusobit_rezim()
         self.refresh()
 
@@ -319,23 +338,98 @@ class StatistikyPage(QWidget):
         }
 
     def refresh(self) -> None:
-        with otevrit_snimek_evidence():
-            self._naplnit_profily()
+        self._zneplatnit_vysledky()
+        self._naplnit_profily()
+        self.nastaveni.nacist()
+        self._parametry = dict(
+            zacatek=_z_qdate(self.od.date()),
+            konec=_z_qdate(self.do.date()),
+            rozhodny_den=_z_qdate(self.rozhodny.date()),
+            rezim=self.zdroj.currentData(),
+            profil=self._vybrany_profil(),
+        )
+        self._snimek = nacti_snimek_evidence()
+        self._zajistit_zalozku(ZALOZKY[self.tabs.currentIndex()], vzdy=True)
+
+    def _zneplatnit_vysledky(self) -> None:
+        self._aktualni_zalozky.clear()
+        self._uvolnit_snimek()
+        aktivni = ZALOZKY[self.tabs.currentIndex()]
+        panely = {
+            "Souhrnný přehled": self.souhrn,
+            "Časové analýzy": self.casove,
+            "Analýzy úrazovosti": self.analyzy,
+            "Vyšetřování a opatření": self.vysetrovani,
+            "Nemoci související s prací": self.nemoci,
+            "Struktura zaměstnanců": self.struktura,
+            "Kvalita dat": self.kvalita,
+        }
+        for nazev, panel in panely.items():
+            if nazev != aktivni:
+                panel.zneplatnit()
+
+    def _zajistit_zalozku(self, nazev: str, *, vzdy: bool = False) -> None:
+        if nazev == "Nastavení":
             self.nastaveni.nacist()
-            parametry = dict(
-                zacatek=_z_qdate(self.od.date()),
-                konec=_z_qdate(self.do.date()),
-                rozhodny_den=_z_qdate(self.rozhodny.date()),
-                rezim=self.zdroj.currentData(),
-                profil=self._vybrany_profil(),
-            )
-            self.souhrn.refresh(**parametry)
-            self.casove.refresh(**parametry)
-            self.analyzy.refresh(**parametry)
-            self.vysetrovani.refresh(**parametry)
-            self.nemoci.refresh(**parametry)
-            self.struktura.refresh()
-            self.kvalita.refresh(**parametry)
+            return
+        if nazev not in _VYPOCITANE_ZALOZKY:
+            return
+        if not vzdy and nazev in self._aktualni_zalozky and nazev != "Struktura zaměstnanců":
+            return
+        if self._parametry is None:
+            return
+        if self._snimek is None:
+            self._snimek = nacti_snimek_evidence()
+        with self._pouzit_snimek():
+            if nazev == "Souhrnný přehled":
+                self.souhrn.refresh(**self._parametry)
+            elif nazev == "Časové analýzy":
+                self.casove.refresh(**self._parametry)
+            elif nazev == "Analýzy úrazovosti":
+                self.analyzy.refresh(**self._parametry)
+            elif nazev == "Vyšetřování a opatření":
+                self.vysetrovani.refresh(**self._parametry)
+            elif nazev == "Nemoci související s prací":
+                self.nemoci.refresh(**self._parametry)
+            elif nazev == "Struktura zaměstnanců":
+                self.struktura.refresh()
+            elif nazev == "Kvalita dat":
+                self.kvalita.refresh(**self._parametry)
+        self._aktualni_zalozky.add(nazev)
+
+    def _uvolnit_snimek(self) -> None:
+        if drzeny_snimek_evidence() is self._snimek:
+            drzet_snimek_evidence(None)
+        self._snimek = None
+
+    @contextmanager
+    def _pouzit_snimek(self) -> Iterator[None]:
+        if self._snimek is None:
+            yield
+            return
+        predchozi = drzeny_snimek_evidence()
+        drzet_snimek_evidence(self._snimek)
+        try:
+            yield
+        finally:
+            drzet_snimek_evidence(predchozi)
+
+    def _napojit_prekresleni(self) -> None:
+        for panel in (
+            self.casove,
+            self.analyzy,
+            self.vysetrovani,
+            self.nemoci.prehled,
+            self.kvalita,
+            self.struktura,
+        ):
+            puvodni = panel._prekreslit
+
+            def _obal(*args, _puvodni=puvodni, **kwargs):
+                with self._pouzit_snimek():
+                    return _puvodni(*args, **kwargs)
+
+            panel._prekreslit = _obal
 
     def _naplnit_profily(self) -> None:
         aktualni = self.profil.currentData()
@@ -388,10 +482,9 @@ class StatistikyPage(QWidget):
         self._prijata_zalozka = index
         self._prizpusobit_filtry()
         self._upravit_vysku_nastaveni()
+        self._zajistit_zalozku(ZALOZKY[index])
         if ZALOZKY[index] == "Souhrnný přehled":
             self._rozmistnit()
-        if ZALOZKY[index] == "Struktura zaměstnanců":
-            self.struktura.refresh()
 
     def _prizpusobit_filtry(self) -> None:
         nazev = ZALOZKY[self.tabs.currentIndex()]

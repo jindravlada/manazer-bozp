@@ -155,6 +155,15 @@ class StrukturaZamestnancuPanel(QWidget):
         self._prehled = sestavit_strukturu_zamestnancu(self._dnes)
         self._prekreslit()
 
+    def zneplatnit(self) -> None:
+        self._prehled = None
+        self.stav.setText("")
+        self.tabulka.setRowCount(0)
+        self.graf.setVisible(False)
+        for karta in self.karty:
+            karta.hodnota.setText("—")
+            karta.stav.setText("")
+
     def _rozmistnit_karty(self) -> None:
         sirka = max(self.width(), 1)
         sloupce = 5 if sirka >= 1100 else 3 if sirka >= 720 else 1

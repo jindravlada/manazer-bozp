@@ -1,8 +1,8 @@
-"""Snímek statistické evidence pro jeden přepočet.
+"""Snímek statistické evidence pro statistické výpočty.
 
-Snímek načte evidenci jednou a drží cache vyhodnocení jen po dobu
-aktuálního přepočtu. Po skončení přepočtu se zahodí, aby další výpočet
-četl aktuální data. Metodiku ukazatelů nemění.
+Snímek načte evidenci jednou a drží cache vyhodnocení. Stránka statistik
+ho může držet, dokud platí filtry a podkladová data. Samostatný výpočet
+mimo stránku snímek po skončení zahodí. Metodiku ukazatelů nemění.
 """
 
 from __future__ import annotations
@@ -52,11 +52,25 @@ _AKTUALNI: ContextVar[SnimekEvidence | None] = ContextVar(
     "statisticky_snimek_evidence",
     default=None,
 )
+_DRZENY: ContextVar[SnimekEvidence | None] = ContextVar(
+    "statisticky_drzeny_snimek_evidence",
+    default=None,
+)
 
 
 def aktualni_snimek() -> SnimekEvidence | None:
-    """Vrátí snímek aktuálního přepočtu, nebo None mimo přepočet."""
+    """Vrátí snímek aktuálního výpočtu, nebo None mimo výpočet."""
     return _AKTUALNI.get()
+
+
+def drzeny_snimek_evidence() -> SnimekEvidence | None:
+    """Vrátí snímek, který stránka drží, dokud zůstává platný."""
+    return _DRZENY.get()
+
+
+def drzet_snimek_evidence(snimek: SnimekEvidence | None) -> None:
+    """Nastaví, nebo uvolní snímek držený pro další záložky a překreslení."""
+    _DRZENY.set(snimek)
 
 
 def nacti_snimek_evidence() -> SnimekEvidence:
@@ -93,10 +107,18 @@ def nacti_snimek_evidence() -> SnimekEvidence:
 
 @contextmanager
 def otevrit_snimek_evidence() -> Iterator[SnimekEvidence]:
-    """Otevře snímek pro jeden přepočet a po skončení ho zahodí."""
+    """Otevře snímek pro výpočet. Platný držený snímek znovu použije."""
     existujici = aktualni_snimek()
     if existujici is not None:
         yield existujici
+        return
+    drzeny = drzeny_snimek_evidence()
+    if drzeny is not None:
+        token = _AKTUALNI.set(drzeny)
+        try:
+            yield drzeny
+        finally:
+            _AKTUALNI.reset(token)
         return
     snimek = nacti_snimek_evidence()
     token = _AKTUALNI.set(snimek)

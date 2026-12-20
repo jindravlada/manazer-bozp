@@ -193,6 +193,19 @@ class KvalitaDatPanel(QWidget):
         self._profil = profil
         self._prekreslit()
 
+    def zneplatnit(self) -> None:
+        self._zacatek = None
+        self._konec = None
+        self._rozhodny = None
+        self._prehled = None
+        self.stav.setText("")
+        self.tabulka.setRowCount(0)
+        self.prazdna_tabulka.setText("")
+        self.graf.setVisible(False)
+        for karta in self.karty:
+            karta.hodnota.setText("—")
+            karta.stav.setText("")
+
     def _zmena_oblasti(self) -> None:
         self._prekreslit()
         if self._po_zmene_oblasti is not None:

@@ -115,6 +115,15 @@ class VysetrovaniOpatreniPanel(QWidget):
         self._profil = profil
         self._prekreslit()
 
+    def zneplatnit(self) -> None:
+        self._zacatek = None
+        self._konec = None
+        self._rozhodny = None
+        self._profil = None
+        self.stav.setText("")
+        self.tabulka.setRowCount(0)
+        self.graf.setVisible(False)
+
     def _prekreslit(self) -> None:
         if (
             self._zacatek is None

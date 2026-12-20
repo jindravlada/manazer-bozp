@@ -110,6 +110,7 @@ from moduly.statistiky.sluzby.prehled import (
     _zobrazit_ltif,
     sestavit_souhrnny_prehled,
 )
+from moduly.statistiky.sluzby.snimek_evidence import se_snimkem_evidence
 from moduly.statistiky.sluzby.spolecne_vyhodnoceni import (
     REZIM_HISTORICKA,
     REZIM_SPOLECNA,
@@ -182,6 +183,7 @@ def vychozi_vyber(*, rozsah_zobrazeni: str = ROZSAH_AKTUALNI) -> tuple[VyberPreh
     )
 
 
+@se_snimkem_evidence
 def sestavit_snimek_exportu(
     *,
     zacatek: date,

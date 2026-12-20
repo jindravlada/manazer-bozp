@@ -124,6 +124,18 @@ class NemociPrehledPanel(QWidget):
         self._profil = profil
         self._prekreslit()
 
+    def zneplatnit(self) -> None:
+        self._zacatek = None
+        self._konec = None
+        self._rozhodny = None
+        self._profil = None
+        self.stav.setText("")
+        self.tabulka.setRowCount(0)
+        self.graf.setVisible(False)
+        for karta in self.karty:
+            karta.hodnota.setText("—")
+            karta.stav.setText("")
+
     def _ukazat_ukazatel(self) -> None:
         viditelne = (self.zobrazeni.currentData() or ZOBRAZENI_PREHLED) != ZOBRAZENI_PREHLED
         self.ukazatel.setVisible(viditelne)
@@ -304,6 +316,11 @@ class NemociSouvisejiciPanel(QWidget):
             rozhodny_den=rozhodny_den,
             profil=profil,
         )
+
+    def zneplatnit(self) -> None:
+        self.prehled.zneplatnit()
+        if not self.evidence.has_unsaved_changes():
+            self.evidence.tabulka.setRowCount(0)
 
     def has_unsaved_changes(self) -> bool:
         return self.evidence.has_unsaved_changes()

@@ -128,6 +128,15 @@ class AnalyzyUrazovostiPanel(QWidget):
         self._profil = profil
         self._prekreslit()
 
+    def zneplatnit(self) -> None:
+        self._zacatek = None
+        self._konec = None
+        self._rozhodny = None
+        self._profil = None
+        self.stav.setText("")
+        self.tabulka.setRowCount(0)
+        self.graf.setVisible(False)
+
     def _zmena_cleneni(self) -> None:
         self._naplnit_zobrazeni(preferovat_vychozi=True)
         self._prekreslit()

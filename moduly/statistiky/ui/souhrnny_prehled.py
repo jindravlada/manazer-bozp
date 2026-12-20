@@ -148,6 +148,19 @@ class SouhrnnyPrehledPanel(QWidget):
         )
         self._zobrazit(prehled, zacatek, konec, rozhodny_den, profil)
 
+    def zneplatnit(self) -> None:
+        self.stav_prehledu.setText("")
+        for karta in (*self._karty, *self._dalsi):
+            karta.hodnota.setText("—")
+            karta.stav.setText("")
+        for graf in (
+            self.graf_urazu,
+            self.graf_cetnosti,
+            self.graf_dnu,
+            self.graf_organizace,
+        ):
+            graf.nastavit_caru((), nazev=graf._nadpis, cele=True)
+
     def _zobrazit(
         self,
         prehled: SouhrnnyPrehled,
