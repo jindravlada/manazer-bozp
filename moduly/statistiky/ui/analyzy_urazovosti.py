@@ -227,7 +227,7 @@ class AnalyzyUrazovostiPanel(QWidget):
             self._naplnit_tabulku(analyza.sloupce, analyza.radky)
             return
         if analyza.zobrazeni == ZOBRAZENI_KOLAC and analyza.kolac_povolen:
-            self.graf.nastavit_kolac(analyza.skupiny)
+            self.graf.nastavit_kolac(analyza.skupiny, uplne=analyza.stav == "uplny")
         elif analyza.zobrazeni == ZOBRAZENI_PARETO:
             self.graf.nastavit_pareto(
                 analyza.skupiny,

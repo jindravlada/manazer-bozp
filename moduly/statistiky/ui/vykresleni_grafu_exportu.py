@@ -208,6 +208,8 @@ def _sestavit_widget(
     if graf.typ == TYP_GRAFU_SLOUPCE_SVISLE:
         widget._obarvit_nezjisteno_ve_svislych_sloupcich()
         QApplication.processEvents()
+    widget._obnovit_popisky_hodnot()
+    QApplication.processEvents()
     return widget
 
 
@@ -239,7 +241,11 @@ def _naplnit_graf(widget: GrafPrehledu, graf: GrafExportu, prehled: PrehledExpor
         return
     if graf.typ == TYP_GRAFU_KOLAC:
         skupiny = _skupiny_poctu(graf, prehled)
-        widget.nastavit_kolac(skupiny, barvy=_barvy(prehled, tuple(nazev for nazev, _ in skupiny)))
+        widget.nastavit_kolac(
+            skupiny,
+            barvy=_barvy(prehled, tuple(nazev for nazev, _ in skupiny)),
+            uplne=_sloupce_uplne(graf),
+        )
         return
     if graf.typ == TYP_GRAFU_PARETO:
         skupiny = tuple(
@@ -279,7 +285,16 @@ def _naplnit_graf(widget: GrafPrehledu, graf: GrafExportu, prehled: PrehledExpor
 
 
 def _body(body) -> tuple[BodGrafu, ...]:
-    return tuple(BodGrafu(bod.popisek, bod.hodnota, bod.stav, bod.doplnek) for bod in body)
+    return tuple(
+        BodGrafu(
+            bod.popisek,
+            bod.hodnota,
+            bod.stav,
+            bod.doplnek,
+            bod.dolni_hranice,
+        )
+        for bod in body
+    )
 
 
 def _skupiny_poctu(graf: GrafExportu, prehled: PrehledExportu) -> tuple[tuple[str, int], ...]:

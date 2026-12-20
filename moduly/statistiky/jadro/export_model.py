@@ -126,6 +126,7 @@ class BodGrafuExportu:
     stav: str
     doplnek: str = ""
     cil: int | Decimal | float | None = None
+    dolni_hranice: bool = False
 
 
 @dataclass(frozen=True, slots=True)

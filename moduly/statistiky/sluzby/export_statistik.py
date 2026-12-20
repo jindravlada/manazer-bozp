@@ -613,6 +613,7 @@ def _casove(
                     bod.stav,
                     bod.poznamka or "",
                     bod.cil,
+                    bod.dolni_hranice,
                 )
             )
             bunky = []
@@ -1019,7 +1020,13 @@ def _nemoci(
                     RadaGrafuExportu(
                         nazev,
                         tuple(
-                            BodGrafuExportu(bod.popisek, bod.hodnota, bod.stav, bod.doplnek)
+                            BodGrafuExportu(
+                                bod.popisek,
+                                bod.hodnota,
+                                bod.stav,
+                                bod.doplnek,
+                                dolni_hranice=bod.dolni_hranice,
+                            )
                             for bod in body
                         ),
                     )
@@ -1384,7 +1391,13 @@ def _graf_bodu(klic, nazev, typ, jednotka, body, cil=None) -> GrafExportu:
             RadaGrafuExportu(
                 nazev,
                 tuple(
-                    BodGrafuExportu(bod.popisek, bod.hodnota, bod.stav, bod.doplnek)
+                    BodGrafuExportu(
+                        bod.popisek,
+                        bod.hodnota,
+                        bod.stav,
+                        bod.doplnek,
+                        dolni_hranice=bod.dolni_hranice,
+                    )
                     for bod in body
                 ),
             ),
