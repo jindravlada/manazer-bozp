@@ -544,6 +544,18 @@ def ulozit_historicky_uraz(
 
 
 def nacti_historicke_urazy(davka_id: int | None = None) -> tuple[UlozenyHistorickyUraz, ...]:
+    if davka_id is None:
+        from moduly.statistiky.sluzby.snimek_evidence import aktualni_snimek
+
+        snimek = aktualni_snimek()
+        if snimek is not None:
+            return snimek.historicke_urazy
+    return nacti_historicke_urazy_z_databaze(davka_id)
+
+
+def nacti_historicke_urazy_z_databaze(
+    davka_id: int | None = None,
+) -> tuple[UlozenyHistorickyUraz, ...]:
     from core.database.session import get_session
 
     session = get_session()
@@ -553,7 +565,18 @@ def nacti_historicke_urazy(davka_id: int | None = None) -> tuple[UlozenyHistoric
             _kladne_id(davka_id, CHYBA_DAVKA)
             dotaz = dotaz.where(HistorickyPracovniUraz.davka_id == davka_id)
         rows = session.scalars(dotaz).all()
-        return tuple(_nacteny_uraz(session, row) for row in rows)
+        dpn, hospitalizace = _podrizene_historickych_urazu(
+            session,
+            tuple(int(row.id) for row in rows),
+        )
+        return tuple(
+            _nacteny_uraz(
+                row,
+                dpn.get(int(row.id), ()),
+                hospitalizace.get(int(row.id), ()),
+            )
+            for row in rows
+        )
     finally:
         session.close()
 
@@ -628,6 +651,18 @@ def ulozit_souhrnny_udaj(
 
 
 def nacti_souhrnne_udaje(davka_id: int | None = None) -> tuple[UlozenySouhrnnyUdaj, ...]:
+    if davka_id is None:
+        from moduly.statistiky.sluzby.snimek_evidence import aktualni_snimek
+
+        snimek = aktualni_snimek()
+        if snimek is not None:
+            return snimek.souhrny
+    return nacti_souhrnne_udaje_z_databaze(davka_id)
+
+
+def nacti_souhrnne_udaje_z_databaze(
+    davka_id: int | None = None,
+) -> tuple[UlozenySouhrnnyUdaj, ...]:
     from core.database.session import get_session
 
     session = get_session()
@@ -691,6 +726,18 @@ def ulozit_historicky_vstup(
 
 
 def nacti_historicke_vstupy(davka_id: int | None = None) -> tuple[UlozenyHistorickyVstup, ...]:
+    if davka_id is None:
+        from moduly.statistiky.sluzby.snimek_evidence import aktualni_snimek
+
+        snimek = aktualni_snimek()
+        if snimek is not None:
+            return snimek.historicke_vstupy
+    return nacti_historicke_vstupy_z_databaze(davka_id)
+
+
+def nacti_historicke_vstupy_z_databaze(
+    davka_id: int | None = None,
+) -> tuple[UlozenyHistorickyVstup, ...]:
     from core.database.session import get_session
 
     session = get_session()
@@ -825,17 +872,50 @@ def _pripravit_uraz(**udaje) -> dict:
     }
 
 
-def _nacteny_uraz(session, row: HistorickyPracovniUraz) -> UlozenyHistorickyUraz:
-    dpn = session.scalars(
+def _podrizene_historickych_urazu(
+    session,
+    uraz_ids: tuple[int, ...],
+) -> tuple[
+    dict[int, tuple[HistorickeDpnObdobi, ...]],
+    dict[int, tuple[HistorickaHospitalizace, ...]],
+]:
+    if not uraz_ids:
+        return {}, {}
+    dpn_radky = session.scalars(
         select(HistorickeDpnObdobi)
-        .where(HistorickeDpnObdobi.uraz_id == row.id)
-        .order_by(HistorickeDpnObdobi.poradi, HistorickeDpnObdobi.id)
+        .where(HistorickeDpnObdobi.uraz_id.in_(uraz_ids))
+        .order_by(
+            HistorickeDpnObdobi.uraz_id,
+            HistorickeDpnObdobi.poradi,
+            HistorickeDpnObdobi.id,
+        )
     ).all()
-    hospitalizace = session.scalars(
+    hospitalizace_radky = session.scalars(
         select(HistorickaHospitalizace)
-        .where(HistorickaHospitalizace.uraz_id == row.id)
-        .order_by(HistorickaHospitalizace.poradi, HistorickaHospitalizace.id)
+        .where(HistorickaHospitalizace.uraz_id.in_(uraz_ids))
+        .order_by(
+            HistorickaHospitalizace.uraz_id,
+            HistorickaHospitalizace.poradi,
+            HistorickaHospitalizace.id,
+        )
     ).all()
+    dpn: dict[int, list[HistorickeDpnObdobi]] = {}
+    hospitalizace: dict[int, list[HistorickaHospitalizace]] = {}
+    for row in dpn_radky:
+        dpn.setdefault(int(row.uraz_id), []).append(row)
+    for row in hospitalizace_radky:
+        hospitalizace.setdefault(int(row.uraz_id), []).append(row)
+    return (
+        {klic: tuple(hodnota) for klic, hodnota in dpn.items()},
+        {klic: tuple(hodnota) for klic, hodnota in hospitalizace.items()},
+    )
+
+
+def _nacteny_uraz(
+    row: HistorickyPracovniUraz,
+    dpn: tuple[HistorickeDpnObdobi, ...],
+    hospitalizace: tuple[HistorickaHospitalizace, ...],
+) -> UlozenyHistorickyUraz:
     return UlozenyHistorickyUraz(
         id=int(row.id),
         davka_id=int(row.davka_id),

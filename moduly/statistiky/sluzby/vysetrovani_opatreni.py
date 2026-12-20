@@ -41,6 +41,7 @@ from moduly.statistiky.sluzby.spolecne_vyhodnoceni import (
     spocitat_spolecne_vyhodnoceni,
 )
 from moduly.statistiky.sluzby.statisticke_zazemi import nacti_hranici_zive_evidence
+from moduly.statistiky.sluzby.snimek_evidence import se_snimkem_evidence
 from moduly.statistiky.sluzby.ziva_evidence import nacti_urazy
 from moduly.ukoly.constants import TASK_TYPE_CORRECTIVE
 from moduly.ukoly.modely.task import Task
@@ -135,6 +136,7 @@ class _Opatreni:
     stav_nezjisteny: bool
 
 
+@se_snimkem_evidence
 def sestavit_prehled_vysetrovani_opatreni(
     obdobi: SledovaneObdobi,
     *,

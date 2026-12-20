@@ -202,6 +202,19 @@ def nacti_mesicni_vstupy(rok: int | None = None) -> tuple[MesicniStatistickyVstu
     """Vrátí uložené měsíce jako objekty jádra. Chybějící měsíc nevrací nulu."""
     if rok is not None:
         _klic_mesice(rok, 1)
+    from moduly.statistiky.sluzby.snimek_evidence import aktualni_snimek
+
+    snimek = aktualni_snimek()
+    if snimek is not None:
+        if rok is None:
+            return snimek.mesicni_vstupy
+        return tuple(vstup for vstup in snimek.mesicni_vstupy if vstup.rok == rok)
+    return nacti_mesicni_vstupy_z_databaze(rok)
+
+
+def nacti_mesicni_vstupy_z_databaze(
+    rok: int | None = None,
+) -> tuple[MesicniStatistickyVstup, ...]:
     from core.database.session import get_session
 
     session = get_session()
@@ -401,6 +414,15 @@ def ulozit_vekove_kategorie(
 
 
 def nacti_vekove_kategorie() -> tuple[KategorieRozsahu, ...]:
+    from moduly.statistiky.sluzby.snimek_evidence import aktualni_snimek
+
+    snimek = aktualni_snimek()
+    if snimek is not None:
+        return snimek.vekove_kategorie
+    return nacti_vekove_kategorie_z_databaze()
+
+
+def nacti_vekove_kategorie_z_databaze() -> tuple[KategorieRozsahu, ...]:
     return _nacti_kategorie(UlozenaVekovaKategorie)
 
 
@@ -416,6 +438,15 @@ def ulozit_kategorie_delky_zamestnani(
 
 
 def nacti_kategorie_delky_zamestnani() -> tuple[KategorieRozsahu, ...]:
+    from moduly.statistiky.sluzby.snimek_evidence import aktualni_snimek
+
+    snimek = aktualni_snimek()
+    if snimek is not None:
+        return snimek.kategorie_delky_zamestnani
+    return nacti_kategorie_delky_zamestnani_z_databaze()
+
+
+def nacti_kategorie_delky_zamestnani_z_databaze() -> tuple[KategorieRozsahu, ...]:
     return _nacti_kategorie(UlozenaKategorieDelkyZamestnani)
 
 
@@ -472,6 +503,15 @@ def ulozit_hranici_zive_evidence(den: date | None) -> None:
 
 def nacti_hranici_zive_evidence() -> date | None:
     """Vrátí uloženou hranici. Chybějící záznam je None, ne dnešní den."""
+    from moduly.statistiky.sluzby.snimek_evidence import aktualni_snimek
+
+    snimek = aktualni_snimek()
+    if snimek is not None:
+        return snimek.hranice
+    return nacti_hranici_zive_evidence_z_databaze()
+
+
+def nacti_hranici_zive_evidence_z_databaze() -> date | None:
     from core.database.session import get_session
 
     session = get_session()

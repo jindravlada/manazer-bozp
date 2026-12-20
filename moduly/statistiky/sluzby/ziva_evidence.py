@@ -142,6 +142,17 @@ class VysledekZiveEvidence:
     nasledky: UkazateleNasledkuUrazu
 
 
+def nacti_knihu_z_databaze() -> tuple[
+    tuple[Accident, ...],
+    dict[int, tuple[ObdobiEvidence, ...]],
+    dict[int, tuple[Hospitalizace, ...]],
+]:
+    """Načte knihu úrazů a podřízená období hromadně. Nic neukládá."""
+    kniha = tuple(accident_service.get_all())
+    dpn, hospitalizace = _obdobi_vsech_urazu(tuple(int(accident.id) for accident in kniha))
+    return kniha, dpn, hospitalizace
+
+
 def nacti_urazy(
     obdobi: SledovaneObdobi,
     *,
@@ -153,11 +164,24 @@ def nacti_urazy(
     Bez nastavené hranice zůstane zdrojem Kniha úrazů.
     """
     _overit_vstupy(obdobi, rozhodny_den)
-    hranice = nacti_hranici_zive_evidence()
-    vekove = nacti_vekove_kategorie()
-    delky = nacti_kategorie_delky_zamestnani()
+    from moduly.statistiky.sluzby.snimek_evidence import aktualni_snimek
+
+    snimek = aktualni_snimek()
+    if snimek is None:
+        kniha, dpn, hospitalizace = nacti_knihu_z_databaze()
+        hranice = nacti_hranici_zive_evidence()
+        vekove = nacti_vekove_kategorie()
+        delky = nacti_kategorie_delky_zamestnani()
+    else:
+        kniha = snimek.kniha
+        dpn = snimek.dpn_knihy
+        hospitalizace = snimek.hospitalizace_knihy
+        hranice = snimek.hranice
+        vekove = snimek.vekove_kategorie
+        delky = snimek.kategorie_delky_zamestnani
     nactene: list[NactenyUraz] = []
-    for accident in accident_service.get_all():
+    for accident in kniha:
+        accident_id = int(accident.id)
         nactene.append(
             _nacteny_uraz(
                 accident,
@@ -166,6 +190,8 @@ def nacti_urazy(
                 hranice,
                 vekove,
                 delky,
+                dpn.get(accident_id, ()),
+                hospitalizace.get(accident_id, ()),
             )
         )
     return tuple(nactene)
@@ -222,8 +248,9 @@ def _nacteny_uraz(
     hranice: date | None,
     vekove: tuple[KategorieRozsahu, ...],
     delky: tuple[KategorieRozsahu, ...],
+    dalsi: tuple[ObdobiEvidence, ...],
+    hospitalizace: tuple[Hospitalizace, ...],
 ) -> NactenyUraz:
-    dalsi, hospitalizace = _obdobi_urazu(int(accident.id))
     uraz = AnonymizovanyPracovniUraz(
         datum_vzniku=accident.accident_date,
         dpn_od=accident.dpn_od,
@@ -276,32 +303,52 @@ def _nacteny_uraz(
     )
 
 
-def _obdobi_urazu(
-    accident_id: int,
-) -> tuple[tuple[ObdobiEvidence, ...], tuple[Hospitalizace, ...]]:
+def _obdobi_vsech_urazu(
+    accident_ids: tuple[int, ...],
+) -> tuple[
+    dict[int, tuple[ObdobiEvidence, ...]],
+    dict[int, tuple[Hospitalizace, ...]],
+]:
     from core.database.session import get_session
 
+    if not accident_ids:
+        return {}, {}
     session = get_session()
     try:
-        dpn = session.scalars(
+        dpn_radky = session.scalars(
             select(AccidentDpnPeriod)
-            .where(AccidentDpnPeriod.accident_id == accident_id)
-            .order_by(AccidentDpnPeriod.poradi, AccidentDpnPeriod.id)
+            .where(AccidentDpnPeriod.accident_id.in_(accident_ids))
+            .order_by(
+                AccidentDpnPeriod.accident_id,
+                AccidentDpnPeriod.poradi,
+                AccidentDpnPeriod.id,
+            )
         ).all()
-        hospitalizace = session.scalars(
+        hospitalizace_radky = session.scalars(
             select(AccidentHospitalization)
-            .where(AccidentHospitalization.accident_id == accident_id)
-            .order_by(AccidentHospitalization.poradi, AccidentHospitalization.id)
+            .where(AccidentHospitalization.accident_id.in_(accident_ids))
+            .order_by(
+                AccidentHospitalization.accident_id,
+                AccidentHospitalization.poradi,
+                AccidentHospitalization.id,
+            )
         ).all()
-        return (
-            tuple(ObdobiEvidence(row.zahajeni, row.ukonceni) for row in dpn),
-            tuple(
-                Hospitalizace(zahajeni=row.zahajeni, ukonceni=row.ukonceni)
-                for row in hospitalizace
-            ),
-        )
     finally:
         session.close()
+    dpn: dict[int, list[ObdobiEvidence]] = {}
+    hospitalizace: dict[int, list[Hospitalizace]] = {}
+    for row in dpn_radky:
+        dpn.setdefault(int(row.accident_id), []).append(
+            ObdobiEvidence(row.zahajeni, row.ukonceni)
+        )
+    for row in hospitalizace_radky:
+        hospitalizace.setdefault(int(row.accident_id), []).append(
+            Hospitalizace(zahajeni=row.zahajeni, ukonceni=row.ukonceni)
+        )
+    return (
+        {klic: tuple(hodnota) for klic, hodnota in dpn.items()},
+        {klic: tuple(hodnota) for klic, hodnota in hospitalizace.items()},
+    )
 
 
 def _zdroj(datum_vzniku: date | None, hranice: date | None) -> str:

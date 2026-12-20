@@ -34,6 +34,7 @@ from moduly.statistiky.sluzby.prehled import (
     obdobi_prednastaveni,
     vychozi_obdobi,
 )
+from moduly.statistiky.sluzby.snimek_evidence import otevrit_snimek_evidence
 from moduly.statistiky.sluzby.spolecne_vyhodnoceni import (
     REZIM_HISTORICKA,
     REZIM_SPOLECNA,
@@ -318,22 +319,23 @@ class StatistikyPage(QWidget):
         }
 
     def refresh(self) -> None:
-        self._naplnit_profily()
-        self.nastaveni.nacist()
-        parametry = dict(
-            zacatek=_z_qdate(self.od.date()),
-            konec=_z_qdate(self.do.date()),
-            rozhodny_den=_z_qdate(self.rozhodny.date()),
-            rezim=self.zdroj.currentData(),
-            profil=self._vybrany_profil(),
-        )
-        self.souhrn.refresh(**parametry)
-        self.casove.refresh(**parametry)
-        self.analyzy.refresh(**parametry)
-        self.vysetrovani.refresh(**parametry)
-        self.nemoci.refresh(**parametry)
-        self.struktura.refresh()
-        self.kvalita.refresh(**parametry)
+        with otevrit_snimek_evidence():
+            self._naplnit_profily()
+            self.nastaveni.nacist()
+            parametry = dict(
+                zacatek=_z_qdate(self.od.date()),
+                konec=_z_qdate(self.do.date()),
+                rozhodny_den=_z_qdate(self.rozhodny.date()),
+                rezim=self.zdroj.currentData(),
+                profil=self._vybrany_profil(),
+            )
+            self.souhrn.refresh(**parametry)
+            self.casove.refresh(**parametry)
+            self.analyzy.refresh(**parametry)
+            self.vysetrovani.refresh(**parametry)
+            self.nemoci.refresh(**parametry)
+            self.struktura.refresh()
+            self.kvalita.refresh(**parametry)
 
     def _naplnit_profily(self) -> None:
         aktualni = self.profil.currentData()

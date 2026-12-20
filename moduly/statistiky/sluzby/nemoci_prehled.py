@@ -16,6 +16,7 @@ from moduly.statistiky.jadro.modely import SledovaneObdobi
 from moduly.statistiky.jadro.nemoci import UkazateleNemoci, VysledekPoctu
 from moduly.statistiky.jadro.profil import StatistickyProfil
 from moduly.statistiky.sluzby.nemoci_souvisejici import spocitat_evidenci
+from moduly.statistiky.sluzby.snimek_evidence import se_snimkem_evidence
 from moduly.statistiky.sluzby.prehled import (
     STAV_NEDOSTUPNY_ZOBRAZENI,
     STAV_NEUPLNY_ZOBRAZENI,
@@ -85,6 +86,7 @@ class PrehledNemoci:
     stav: str
 
 
+@se_snimkem_evidence
 def sestavit_prehled_nemoci(
     obdobi: SledovaneObdobi,
     *,

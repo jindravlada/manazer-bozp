@@ -133,6 +133,15 @@ def smazat_nemoc(nemoc_id: int) -> None:
 
 def nacti_nemoci() -> tuple[UlozenaNemoc, ...]:
     """Vrátí uložené případy v pořadí identifikátoru. Nic nedoplňuje."""
+    from moduly.statistiky.sluzby.snimek_evidence import aktualni_snimek
+
+    snimek = aktualni_snimek()
+    if snimek is not None:
+        return snimek.nemoci
+    return nacti_nemoci_z_databaze()
+
+
+def nacti_nemoci_z_databaze() -> tuple[UlozenaNemoc, ...]:
     from core.database.session import get_session
 
     session = get_session()

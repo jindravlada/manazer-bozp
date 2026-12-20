@@ -107,6 +107,7 @@ from moduly.statistiky.sluzby.statisticke_zazemi import (
     nacti_hranici_zive_evidence,
     nacti_mesicni_vstupy,
 )
+from moduly.statistiky.sluzby.snimek_evidence import se_snimkem_evidence
 from moduly.statistiky.sluzby.ziva_evidence import nacti_urazy
 
 _REZIMY = frozenset({REZIM_ZIVA, REZIM_HISTORICKA, REZIM_SPOLECNA})
@@ -149,6 +150,7 @@ POZNAMKA_HISTORIE_ZIVA = (
 )
 
 
+@se_snimkem_evidence
 def sestavit_prehled_kvality_dat(
     obdobi: SledovaneObdobi,
     *,

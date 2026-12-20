@@ -62,6 +62,11 @@ from moduly.statistiky.sluzby.statisticke_zazemi import (
     nacti_hranici_zive_evidence,
     nacti_mesicni_vstupy,
 )
+from moduly.statistiky.sluzby.snimek_evidence import (
+    aktualni_snimek,
+    klic_vyhodnoceni,
+    se_snimkem_evidence,
+)
 from moduly.statistiky.sluzby.ziva_evidence import NactenyUraz, nacti_urazy
 
 REZIM_ZIVA = "ziva"
@@ -115,6 +120,7 @@ class VysledekSpolecnehoVyhodnoceni:
     jednotlive_urazy: tuple[AnonymizovanyPracovniUraz, ...]
 
 
+@se_snimkem_evidence
 def spocitat_spolecne_vyhodnoceni(
     obdobi: SledovaneObdobi,
     *,
@@ -132,6 +138,19 @@ def spocitat_spolecne_vyhodnoceni(
     pouzity_profil = STANDARDNI_STATISTIKA if profil is None else profil
     if type(pouzity_profil) is not StatistickyProfil:
         raise TypeError("Statistický profil musí být StatistickyProfil.")
+
+    snimek = aktualni_snimek()
+    klic = klic_vyhodnoceni(
+        obdobi.zacatek,
+        obdobi.konec,
+        rozhodny_den,
+        rezim,
+        pouzity_profil,
+    )
+    if snimek is not None:
+        ulozeny = snimek.vyhodnoceni.get(klic)
+        if ulozeny is not None:
+            return ulozeny
 
     hranice = nacti_hranici_zive_evidence()
     zive = nacti_urazy(obdobi, rozhodny_den=rozhodny_den)
@@ -269,7 +288,7 @@ def spocitat_spolecne_vyhodnoceni(
         zapoctene_jednotlive_urazy=zapoctene,
         zapoctene_souhrny=prispevek.zapoctene,
     )
-    return VysledekSpolecnehoVyhodnoceni(
+    vysledek_vyhodnoceni = VysledekSpolecnehoVyhodnoceni(
         rezim=rezim,
         podle_profilu=vysledek,
         nasledky=nasledky_vysledek,
@@ -280,6 +299,9 @@ def spocitat_spolecne_vyhodnoceni(
         informace=informace,
         jednotlive_urazy=jednotlive_n,
     )
+    if snimek is not None:
+        snimek.vyhodnoceni[klic] = vysledek_vyhodnoceni
+    return vysledek_vyhodnoceni
 
 
 def nacti_jednotlive_urazy_k_rozhodnemu_dni(

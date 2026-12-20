@@ -59,6 +59,7 @@ from moduly.statistiky.sluzby.statisticke_zazemi import (
     nacti_profily,
     nacti_rocni_cile,
 )
+from moduly.statistiky.sluzby.snimek_evidence import se_snimkem_evidence
 from moduly.statistiky.sluzby.ziva_evidence import nacti_urazy
 
 PREDNASTAVENI_AKTUALNI_ROK = "aktualni_rok"
@@ -150,6 +151,7 @@ def dostupne_profily() -> tuple[StatistickyProfil, ...]:
     return (STANDARDNI_STATISTIKA, *nactene)
 
 
+@se_snimkem_evidence
 def sestavit_souhrnny_prehled(
     obdobi: SledovaneObdobi,
     *,

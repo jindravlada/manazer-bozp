@@ -44,6 +44,7 @@ from moduly.statistiky.sluzby.spolecne_vyhodnoceni import (
     _vstupy_rezimu,
     spocitat_spolecne_vyhodnoceni,
 )
+from moduly.statistiky.sluzby.snimek_evidence import se_snimkem_evidence
 from moduly.statistiky.sluzby.statisticke_zazemi import (
     nacti_hranici_zive_evidence,
     nacti_mesicni_vstupy,
@@ -259,6 +260,7 @@ def povolena_zobrazeni(cleneni: str) -> tuple[str, ...]:
     return (ZOBRAZENI_VYVOJ, ZOBRAZENI_KUMULATIVNI, ZOBRAZENI_MEZIROCNI)
 
 
+@se_snimkem_evidence
 def sestavit_casovou_analyzu(
     obdobi: SledovaneObdobi,
     *,

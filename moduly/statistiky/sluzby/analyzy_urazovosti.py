@@ -41,6 +41,7 @@ from moduly.statistiky.sluzby.statisticke_zazemi import (
     nacti_kategorie_delky_zamestnani,
     nacti_vekove_kategorie,
 )
+from moduly.statistiky.sluzby.snimek_evidence import se_snimkem_evidence
 from moduly.statistiky.sluzby.ziva_evidence import _zaradit, nacti_urazy
 
 CLENENI_ORGANIZACE = "organizace"
@@ -250,6 +251,7 @@ def povolena_zobrazeni(cleneni: str, druhe_cleneni: str | None = None) -> tuple[
     return sloupce + (ZOBRAZENI_KOLAC, ZOBRAZENI_PARETO, ZOBRAZENI_KOMBINACE)
 
 
+@se_snimkem_evidence
 def sestavit_analyzu_urazovosti(
     obdobi: SledovaneObdobi,
     *,
