@@ -12,9 +12,13 @@ from decimal import Decimal
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCharts import QPieSeries
-from PySide6.QtCore import QPointF
-from PySide6.QtWidgets import QApplication, QGraphicsSimpleTextItem
+from PySide6.QtCharts import QLineSeries
+from PySide6.QtCore import QPointF, QRectF
+from PySide6.QtWidgets import (
+    QApplication,
+    QGraphicsLineItem,
+    QGraphicsSimpleTextItem,
+)
 
 from core.widgets.persistent_tooltips import TOOLTIP_DISPLAY_MS
 from moduly.statistiky.sluzby.prehled import (
@@ -22,7 +26,7 @@ from moduly.statistiky.sluzby.prehled import (
     STAV_UPLNY_ZOBRAZENI,
     BodGrafu,
 )
-from moduly.statistiky.ui.grafy import GrafPrehledu
+from moduly.statistiky.ui.grafy import GrafPrehledu, _usecka_protina_obdelnik
 from moduly.statistiky.ui.okno_grafu import otevrit_maximalizovany_graf
 
 
@@ -35,6 +39,21 @@ def _texty_popisku(graf: GrafPrehledu) -> tuple[str, ...]:
         for item in chart.childItems()
         if isinstance(item, QGraphicsSimpleTextItem)
     )
+
+
+def _polozky_popisku(graf: GrafPrehledu) -> tuple[QGraphicsSimpleTextItem, ...]:
+    chart = graf.chart()
+    if chart is None:
+        return ()
+    return tuple(
+        item
+        for item in chart.childItems()
+        if isinstance(item, QGraphicsSimpleTextItem)
+    )
+
+
+def _odkazove_cary(graf: GrafPrehledu) -> tuple[QGraphicsLineItem, ...]:
+    return tuple(graf._odkazove_cary)
 
 
 class StatistikyGrafHodnotyTest(unittest.TestCase):
@@ -89,14 +108,85 @@ class StatistikyGrafHodnotyTest(unittest.TestCase):
         graf = self._graf("Koláč")
         graf.nastavit_kolac((("Muž", 4), ("Žena", 1)))
         QApplication.processEvents()
-        rada = next(series for series in graf.chart().series() if isinstance(series, QPieSeries))
-        popisky = [vysec.label() for vysec in rada.slices() if vysec.isLabelVisible()]
+        popisky = _texty_popisku(graf)
         self.assertTrue(any(text.startswith("4") and "%" in text for text in popisky))
         self.assertTrue(any(text.startswith("1") and "%" in text for text in popisky))
         graf._hodnoty_prepinac.setChecked(False)
         QApplication.processEvents()
-        rada = next(series for series in graf.chart().series() if isinstance(series, QPieSeries))
-        self.assertTrue(all(not vysec.isLabelVisible() for vysec in rada.slices()))
+        self.assertEqual(_texty_popisku(graf), ())
+        self.assertEqual(_odkazove_cary(graf), ())
+        graf.deleteLater()
+
+    def test_popisky_hodnot_jsou_vetsi_a_tucne(self) -> None:
+        graf = self._graf("Písmo")
+        graf.nastavit_sloupce((("Hala A", 4),), uplne=True)
+        QApplication.processEvents()
+        polozky = _polozky_popisku(graf)
+        self.assertTrue(polozky)
+        for polozka in polozky:
+            self.assertGreaterEqual(polozka.font().pointSize(), 11)
+            self.assertTrue(polozka.font().bold())
+        graf.deleteLater()
+
+    def test_spojnice_neprekryvaji_hodnoty(self) -> None:
+        graf = self._graf("Spojnice")
+        graf.nastavit_caru(
+            (
+                BodGrafu("1", 2, STAV_UPLNY_ZOBRAZENI),
+                BodGrafu("2", 8, STAV_UPLNY_ZOBRAZENI),
+                BodGrafu("3", 3, STAV_UPLNY_ZOBRAZENI),
+                BodGrafu("4", 7, STAV_UPLNY_ZOBRAZENI),
+            ),
+            nazev="Počet",
+            cele=True,
+        )
+        QApplication.processEvents()
+        chart = graf.chart()
+        rada = next(series for series in chart.series() if isinstance(series, QLineSeries))
+        body = [
+            chart.mapToPosition(QPointF(rada.at(index).x(), rada.at(index).y()), rada)
+            for index in range(rada.count())
+        ]
+        usecky = tuple(zip(body, body[1:]))
+        for polozka in _polozky_popisku(graf):
+            rect = QRectF(polozka.pos(), polozka.boundingRect().size())
+            self.assertFalse(
+                any(_usecka_protina_obdelnik(a, b, rect) for a, b in usecky),
+                polozka.text(),
+            )
+        graf.deleteLater()
+
+    def test_mala_vysec_ma_popisek_s_odkazovou_carou(self) -> None:
+        graf = self._graf("Malé výseče")
+        graf.nastavit_kolac((("A", 20), ("B", 1), ("C", 1)))
+        QApplication.processEvents()
+        popisky = _texty_popisku(graf)
+        self.assertTrue(any(text.startswith("1") and "%" in text for text in popisky))
+        self.assertEqual(sum(1 for text in popisky if text.startswith("1")), 2)
+        cary = _odkazove_cary(graf)
+        self.assertEqual(len(cary), 2)
+        for cara in cary:
+            self.assertTrue(
+                any(
+                    QRectF(polozka.pos(), polozka.boundingRect().size())
+                    .adjusted(-3, -3, 3, 3)
+                    .contains(cara.line().p2())
+                    or QRectF(polozka.pos(), polozka.boundingRect().size())
+                    .adjusted(-3, -3, 3, 3)
+                    .contains(cara.line().p1())
+                    for polozka in _polozky_popisku(graf)
+                )
+            )
+        graf.deleteLater()
+
+    def test_neuplny_kolac_uvede_podil_ze_znamych_udaju(self) -> None:
+        graf = self._graf("Neúplný koláč")
+        graf.nastavit_kolac((("Muž", 4), ("Žena", 1)), uplne=False)
+        QApplication.processEvents()
+        poznamka = graf._poznamka_kolace.toPlainText() if graf._poznamka_kolace else ""
+        self.assertIn("známých údajů", poznamka)
+        self.assertIn("nikoli ze všech evidovaných případů", poznamka)
+        self.assertTrue(any(text.startswith("≥") for text in _texty_popisku(graf)))
         graf.deleteLater()
 
     def test_neuplne_sloupce_zachovaji_znama_minima(self) -> None:
@@ -135,8 +225,16 @@ class StatistikyGrafHodnotyTest(unittest.TestCase):
         okno = otevrit_maximalizovany_graf(graf)
         QApplication.processEvents()
         self.assertIn("2", _texty_popisku(okno.graf))
+        self.assertTrue(okno.graf._hodnoty_prepinac.isVisible())
+        s_prepinacem = okno.graf.grab()
         pixmap = okno.pixmap_grafu()
         self.assertFalse(pixmap.isNull())
+        self.assertTrue(okno.graf._hodnoty_prepinac.isVisible())
+        okno.graf._hodnoty_prepinac.hide()
+        bez_prepinace = okno.graf.grab()
+        okno.graf._hodnoty_prepinac.show()
+        self.assertEqual(pixmap.toImage(), bez_prepinace.toImage())
+        self.assertNotEqual(s_prepinacem.toImage(), pixmap.toImage())
         okno.close()
         kopie.deleteLater()
         graf.deleteLater()

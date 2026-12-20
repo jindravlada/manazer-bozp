@@ -15,15 +15,16 @@ from PySide6.QtCharts import (
     QHorizontalBarSeries,
     QLineSeries,
     QPieSeries,
-    QPieSlice,
     QValueAxis,
 )
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QMargins, QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QCursor, QFont, QFontMetrics, QMouseEvent, QPainter, QPen
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QGraphicsLineItem,
     QGraphicsSimpleTextItem,
+    QGraphicsTextItem,
     QSizePolicy,
     QWidget,
 )
@@ -49,6 +50,11 @@ _STAV_TEXT = {
 }
 _SIRKA_POPISKU = 72
 _TLUSTKA_CARY = 3
+_VELIKOST_PISMA_HODNOT = 11
+_PRAH_MALE_VYSECE = 8.0
+_POZNAMKA_NEUPLNY_KOLAC = (
+    "Procenta vyjadřují podíl ze známých údajů, nikoli ze všech evidovaných případů."
+)
 _BARVY_RAD = (
     "#1d4ed8",
     "#b45309",
@@ -203,6 +209,29 @@ def _obdelniky_koliduji(prvni: QRectF, druhy: QRectF) -> bool:
     return prvni.adjusted(-2, -2, 2, 2).intersects(druhy)
 
 
+def _pismo_hodnot(zaklad: QFont) -> QFont:
+    pismo = QFont(zaklad)
+    pismo.setPointSize(_VELIKOST_PISMA_HODNOT)
+    pismo.setBold(True)
+    return pismo
+
+
+def _usecka_protina_obdelnik(zacatek: QPointF, konec: QPointF, rect: QRectF) -> bool:
+    oblast = rect.adjusted(-3, -3, 3, 3)
+    if oblast.contains(zacatek) or oblast.contains(konec):
+        return True
+    kroku = max(8, int(math.hypot(konec.x() - zacatek.x(), konec.y() - zacatek.y()) / 4))
+    for krok in range(kroku + 1):
+        podil = krok / kroku
+        bod = QPointF(
+            zacatek.x() + (konec.x() - zacatek.x()) * podil,
+            zacatek.y() + (konec.y() - zacatek.y()) * podil,
+        )
+        if oblast.contains(bod):
+            return True
+    return False
+
+
 class GrafPrehledu(QChartView):
     def __init__(self, nadpis: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -237,6 +266,8 @@ class GrafPrehledu(QChartView):
         self._kolac_uplne = True
         self._mrizka_cary: list[QGraphicsLineItem] = []
         self._popisky_hodnot: list[QGraphicsSimpleTextItem] = []
+        self._odkazove_cary: list[QGraphicsLineItem] = []
+        self._poznamka_kolace: QGraphicsTextItem | None = None
         self._hodnoty_prepinac = QCheckBox("Hodnoty", self)
         self._hodnoty_prepinac.setChecked(True)
         self._hodnoty_prepinac.setToolTip("Zobrazit hodnoty v grafu")
@@ -446,6 +477,8 @@ class GrafPrehledu(QChartView):
         self._rezim = "prazdny"
         self._mrizka_cary = []
         self._popisky_hodnot = []
+        self._odkazove_cary = []
+        self._poznamka_kolace = None
         graf = self._pripravit()
         graf.setTitle(f"{self._nadpis} — údaje nejsou dostupné")
         self.setChart(graf)
@@ -895,9 +928,10 @@ class GrafPrehledu(QChartView):
         self._rezim = "kolac"
         graf = self._pripravit()
         rada = QPieSeries()
-        rada.setPieSize(0.90)
+        rada.setPieSize(0.68)
         rada.setHorizontalPosition(0.50)
-        rada.setVerticalPosition(0.48)
+        rada.setVerticalPosition(0.50)
+        rada.setLabelsVisible(False)
         barva_poradi = 0
         vlastni_barvy = (
             self._barvy_kolace
@@ -922,29 +956,13 @@ class GrafPrehledu(QChartView):
                 barva_poradi += 1
             vysec.hovered.connect(self._tooltip_kolace(nazev, pocet))
         graf.addSeries(rada)
-        for vysec, (_nazev, pocet) in zip(rada.slices(), skupiny):
-            podil = vysec.percentage() * 100
-            hodnota = _text_popisku_hodnoty(
-                pocet,
-                cele=True,
-                dolni_hranice=not self._kolac_uplne,
-            )
-            vysec.setLabel(f"{hodnota} ({_text_podilu(podil)})")
-            if self._zobrazit_hodnoty:
-                vysec.setLabelVisible(True)
-                if podil >= 8:
-                    vysec.setLabelPosition(QPieSlice.LabelPosition.LabelInsideHorizontal)
-                    vysec.setLabelColor(QColor("#ffffff"))
-                else:
-                    vysec.setLabelPosition(QPieSlice.LabelPosition.LabelOutside)
-                    vysec.setLabelColor(
-                        QColor("#f3f4f6") if _tmavy(self) else QColor("#111827")
-                    )
-                    vysec.setLabelArmLengthFactor(0.12)
-            else:
-                vysec.setLabelVisible(False)
+        for vysec in rada.slices():
+            vysec.setLabelVisible(False)
+        if not self._kolac_uplne:
+            graf.setMargins(QMargins(8, 40, 8, 8))
         self.setChart(graf)
         self._nastavit_legendu_kolace(rada, skupiny)
+        self._pripojit_popisky_hodnot()
 
     def _nastavit_legendu_kolace(
         self,
@@ -1188,6 +1206,8 @@ class GrafPrehledu(QChartView):
     def _pripojit_popisky_hodnot(self) -> None:
         chart = self.chart()
         self._popisky_hodnot = []
+        self._odkazove_cary = []
+        self._poznamka_kolace = None
         if chart is None:
             return
         chart.plotAreaChanged.connect(self._obnovit_popisky_hodnot)
@@ -1206,7 +1226,18 @@ class GrafPrehledu(QChartView):
             if popisek.scene() is not None:
                 popisek.scene().removeItem(popisek)
         self._popisky_hodnot = []
-        if not self._zobrazit_hodnoty or self._rezim in {"prazdny", "kolac"}:
+        for cara in self._odkazove_cary:
+            if cara.scene() is not None:
+                cara.scene().removeItem(cara)
+        self._odkazove_cary = []
+        if self._poznamka_kolace is not None and self._poznamka_kolace.scene() is not None:
+            self._poznamka_kolace.scene().removeItem(self._poznamka_kolace)
+        self._poznamka_kolace = None
+        self._obnovit_poznamku_kolace()
+        if not self._zobrazit_hodnoty or self._rezim == "prazdny":
+            return
+        if self._rezim == "kolac":
+            self._obnovit_popisky_kolace()
             return
         plot = chart.plotArea()
         if plot.width() <= 0 or plot.height() <= 0:
@@ -1218,9 +1249,7 @@ class GrafPrehledu(QChartView):
             if umisteni is None:
                 continue
             polozka = QGraphicsSimpleTextItem(text, chart)
-            pismo = QFont(self.font())
-            pismo.setPointSize(9)
-            polozka.setFont(pismo)
+            polozka.setFont(_pismo_hodnot(self.font()))
             polozka.setBrush(QBrush(self._barva_popisku_hodnot()))
             polozka.setPos(umisteni.topLeft())
             polozka.setZValue(10)
@@ -1250,7 +1279,13 @@ class GrafPrehledu(QChartView):
                             dolni_hranice=bod.dolni_hranice,
                         ),
                         kotva,
-                        ((6, -16), (6, 4), (-28, -16), (-28, 4)),
+                        self._posuny_popisku_spojnice(
+                            _text_popisku_hodnoty(
+                                bod.hodnota,
+                                cele=self._cele,
+                                dolni_hranice=bod.dolni_hranice,
+                            )
+                        ),
                     )
                 )
             return tuple(kandidati)
@@ -1279,7 +1314,13 @@ class GrafPrehledu(QChartView):
                                     dolni_hranice=bod.dolni_hranice,
                                 ),
                                 kotva,
-                                ((6, -16), (6, 4), (-28, -16), (-28, 4)),
+                                self._posuny_popisku_spojnice(
+                                    _text_popisku_hodnoty(
+                                        bod.hodnota,
+                                        cele=self._cele,
+                                        dolni_hranice=bod.dolni_hranice,
+                                    )
+                                ),
                             )
                         )
             return tuple(kandidati)
@@ -1298,10 +1339,10 @@ class GrafPrehledu(QChartView):
             for index, (_nazev, pocet) in enumerate(poradi):
                 if self._sloupce_svisle:
                     kotva = chart.mapToPosition(QPointF(float(index), float(pocet)), rada)
-                    posuny = ((-10, -18), (-10, 4), (4, -18))
+                    posuny = ((-12, -22), (-12, 6), (6, -22))
                 else:
                     kotva = chart.mapToPosition(QPointF(float(pocet), float(index)), rada)
-                    posuny = ((6, -8), (-36, -8), (6, 6))
+                    posuny = ((8, -10), (-42, -10), (8, 8))
                 kandidati.append(
                     (
                         _text_popisku_hodnoty(
@@ -1324,7 +1365,7 @@ class GrafPrehledu(QChartView):
                         (
                             _text_popisku_hodnoty(pocet, cele=True),
                             kotva,
-                            ((-10, -18), (-10, 4)),
+                            ((-12, -22), (-12, 6)),
                         )
                     )
             if cara is not None:
@@ -1334,7 +1375,9 @@ class GrafPrehledu(QChartView):
                         (
                             f"{_text_hodnoty(hodnota, False)} %",
                             kotva,
-                            ((6, -16), (6, 4)),
+                            self._posuny_popisku_spojnice(
+                                f"{_text_hodnoty(hodnota, False)} %"
+                            ),
                         )
                     )
             return tuple(kandidati)
@@ -1368,9 +1411,10 @@ class GrafPrehledu(QChartView):
         obsazene: list[QRectF],
         hranice: QRectF,
     ) -> QRectF | None:
-        metriky = QFontMetrics(self.font())
+        metriky = QFontMetrics(_pismo_hodnot(self.font()))
         sirka = max(12, metriky.horizontalAdvance(text) + 2)
         vyska = max(12, metriky.height())
+        usecky = self._usecky_spojnic() if self._rezim in {"cara", "rady", "pareto"} else ()
         for dx, dy in posuny:
             rect = QRectF(kotva.x() + dx, kotva.y() + dy, sirka, vyska)
             if not hranice.contains(rect):
@@ -1388,5 +1432,197 @@ class GrafPrehledu(QChartView):
                 continue
             if any(_obdelniky_koliduji(rect, jiny) for jiny in obsazene):
                 continue
+            if any(_usecka_protina_obdelnik(a, b, rect) for a, b in usecky):
+                continue
             return rect
         return None
+
+    def _posuny_popisku_spojnice(self, text: str) -> tuple[tuple[float, float], ...]:
+        metriky = QFontMetrics(_pismo_hodnot(self.font()))
+        sirka = max(12, metriky.horizontalAdvance(text) + 2)
+        vyska = max(12, metriky.height())
+        return (
+            (-sirka / 2, -vyska - 10),
+            (-sirka / 2, 10),
+            (12, -vyska / 2),
+            (-sirka - 12, -vyska / 2),
+            (12, -vyska - 10),
+            (-sirka - 12, -vyska - 10),
+            (12, 10),
+            (-sirka - 12, 10),
+        )
+
+    def _usecky_spojnic(self) -> tuple[tuple[QPointF, QPointF], ...]:
+        chart = self.chart()
+        if chart is None:
+            return ()
+        usecky: list[tuple[QPointF, QPointF]] = []
+        for rada in chart.series():
+            if not isinstance(rada, QLineSeries) or rada.count() < 2:
+                continue
+            body = [
+                chart.mapToPosition(QPointF(rada.at(index).x(), rada.at(index).y()), rada)
+                for index in range(rada.count())
+            ]
+            usecky.extend(zip(body, body[1:]))
+        return tuple(usecky)
+
+    def pixmap_bez_ovladani(self):
+        """Snímek grafu bez přepínače Hodnoty. Určeno pro export a schránku."""
+        viditelny = self._hodnoty_prepinac.isVisible()
+        self._hodnoty_prepinac.hide()
+        try:
+            QApplication.processEvents()
+            return self.grab()
+        finally:
+            if viditelny:
+                self._hodnoty_prepinac.show()
+                self._umistit_prepinac_hodnot()
+
+    def _obnovit_poznamku_kolace(self) -> None:
+        if self._rezim != "kolac" or self._kolac_uplne:
+            return
+        chart = self.chart()
+        if chart is None:
+            return
+        polozka = QGraphicsTextItem(_POZNAMKA_NEUPLNY_KOLAC, chart)
+        pismo = QFont(self.font())
+        pismo.setPointSize(9)
+        polozka.setFont(pismo)
+        polozka.setDefaultTextColor(self._barva_popisku_hodnot())
+        polozka.setTextWidth(max(80, chart.rect().width() - 16))
+        polozka.setPos(8, 22 if chart.title() else 4)
+        polozka.setZValue(11)
+        self._poznamka_kolace = polozka
+
+    def _obnovit_popisky_kolace(self) -> None:
+        chart = self.chart()
+        if chart is None:
+            return
+        rada = next((series for series in chart.series() if isinstance(series, QPieSeries)), None)
+        if rada is None:
+            return
+        plot = chart.plotArea()
+        if plot.width() <= 0 or plot.height() <= 0:
+            return
+        skupiny = tuple((nazev, pocet) for nazev, pocet in self._kolac if pocet > 0)
+        if len(skupiny) != len(rada.slices()):
+            return
+        stred = plot.center()
+        polomer = min(plot.width(), plot.height()) * rada.pieSize() / 2
+        hranice = QRectF(chart.rect()).adjusted(6, 6, -6, -6)
+        obsazene: list[QRectF] = []
+        metriky = QFontMetrics(_pismo_hodnot(self.font()))
+        polozky = []
+        for vysec, (_nazev, pocet) in zip(rada.slices(), skupiny):
+            podil = vysec.percentage() * 100
+            text = (
+                f"{_text_popisku_hodnoty(pocet, cele=True, dolni_hranice=not self._kolac_uplne)}"
+                f" ({_text_podilu(podil)})"
+            )
+            sirka = max(12, metriky.horizontalAdvance(text) + 2)
+            vyska = max(12, metriky.height())
+            uhel = math.radians(vysec.startAngle() + vysec.angleSpan() / 2 - 90)
+            rozpeti = math.radians(max(vysec.angleSpan(), 0.1))
+            tetiva = 2 * polomer * math.sin(min(rozpeti, math.pi) / 2)
+            mala = podil < _PRAH_MALE_VYSECE or sirka > tetiva * 0.72
+            polozky.append((mala, text, sirka, vyska, uhel, podil))
+        for mala, text, sirka, vyska, uhel, _podil in sorted(
+            polozky, key=lambda item: (not item[0], item[5])
+        ):
+            if mala:
+                umisteni = self._umistit_popisek_male_vysece(
+                    stred, polomer, uhel, sirka, vyska, obsazene, hranice
+                )
+                if umisteni is None:
+                    continue
+                rect, vnitrni = umisteni
+                cil = self._nejblizsi_bod_obdelniku(vnitrni, rect)
+                cara = QGraphicsLineItem(vnitrni.x(), vnitrni.y(), cil.x(), cil.y(), chart)
+                cara.setPen(QPen(self._barva_popisku_hodnot(), 1))
+                cara.setZValue(9)
+                self._odkazove_cary.append(cara)
+            else:
+                kotva = QPointF(
+                    stred.x() + math.cos(uhel) * polomer * 0.55,
+                    stred.y() + math.sin(uhel) * polomer * 0.55,
+                )
+                rect = QRectF(kotva.x() - sirka / 2, kotva.y() - vyska / 2, sirka, vyska)
+                if any(_obdelniky_koliduji(rect, jiny) for jiny in obsazene):
+                    umisteni = self._umistit_popisek_male_vysece(
+                        stred, polomer, uhel, sirka, vyska, obsazene, hranice
+                    )
+                    if umisteni is None:
+                        continue
+                    rect, vnitrni = umisteni
+                    cil = self._nejblizsi_bod_obdelniku(vnitrni, rect)
+                    cara = QGraphicsLineItem(
+                        vnitrni.x(), vnitrni.y(), cil.x(), cil.y(), chart
+                    )
+                    cara.setPen(QPen(self._barva_popisku_hodnot(), 1))
+                    cara.setZValue(9)
+                    self._odkazove_cary.append(cara)
+                    mala = True
+            polozka = QGraphicsSimpleTextItem(text, chart)
+            polozka.setFont(_pismo_hodnot(self.font()))
+            polozka.setBrush(
+                QBrush(QColor("#ffffff") if not mala else self._barva_popisku_hodnot())
+            )
+            polozka.setPos(rect.topLeft())
+            polozka.setZValue(10)
+            self._popisky_hodnot.append(polozka)
+            obsazene.append(rect)
+
+    def _umistit_popisek_male_vysece(
+        self,
+        stred: QPointF,
+        polomer: float,
+        uhel: float,
+        sirka: float,
+        vyska: float,
+        obsazene: list[QRectF],
+        hranice: QRectF,
+    ) -> tuple[QRectF, QPointF] | None:
+        vnitrni = QPointF(
+            stred.x() + math.cos(uhel) * polomer,
+            stred.y() + math.sin(uhel) * polomer,
+        )
+        for vzdalenost in (16, 26, 38, 50):
+            for posun in (0.0, -0.18, 0.18, -0.32, 0.32):
+                smer = uhel + posun
+                kotva = QPointF(
+                    stred.x() + math.cos(smer) * (polomer + vzdalenost),
+                    stred.y() + math.sin(smer) * (polomer + vzdalenost),
+                )
+                dx = 4 if math.cos(smer) >= 0 else -sirka - 4
+                rect = QRectF(kotva.x() + dx, kotva.y() - vyska / 2, sirka, vyska)
+                if rect.left() < hranice.left():
+                    rect.moveLeft(hranice.left())
+                if rect.right() > hranice.right():
+                    rect.moveRight(hranice.right())
+                if rect.top() < hranice.top():
+                    rect.moveTop(hranice.top())
+                if rect.bottom() > hranice.bottom():
+                    rect.moveBottom(hranice.bottom())
+                if not hranice.contains(rect):
+                    continue
+                if any(_obdelniky_koliduji(rect, jiny) for jiny in obsazene):
+                    continue
+                if rect.intersects(
+                    QRectF(
+                        stred.x() - polomer,
+                        stred.y() - polomer,
+                        polomer * 2,
+                        polomer * 2,
+                    ).adjusted(4, 4, -4, -4)
+                ):
+                    continue
+                return rect, vnitrni
+        return None
+
+    @staticmethod
+    def _nejblizsi_bod_obdelniku(bod: QPointF, rect: QRectF) -> QPointF:
+        return QPointF(
+            min(max(bod.x(), rect.left()), rect.right()),
+            min(max(bod.y(), rect.top()), rect.bottom()),
+        )

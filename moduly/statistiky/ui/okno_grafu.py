@@ -71,7 +71,7 @@ class OknoStatistickehoGrafu(QDialog):
         super().keyPressEvent(event)
 
     def pixmap_grafu(self):
-        return self.graf.grab()
+        return self.graf.pixmap_bez_ovladani()
 
     def ulozit_png(self) -> bool:
         cil, _filtr = QFileDialog.getSaveFileName(

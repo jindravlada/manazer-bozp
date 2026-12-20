@@ -18,7 +18,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCharts import QBarCategoryAxis, QPieSeries, QValueAxis
 from PySide6.QtCore import QDate, QPointF
-from PySide6.QtWidgets import QApplication, QScrollArea
+from PySide6.QtWidgets import QApplication, QGraphicsSimpleTextItem, QScrollArea
 
 from moduly.statistiky.jadro.druhy import DRUH_S_DPN_DELSI_NEZ_3, DRUH_SMRTELNY
 from moduly.statistiky.jadro.modely import SledovaneObdobi
@@ -444,8 +444,13 @@ class StatistikyUi125Test(unittest.TestCase):
         rada_kolace = next(
             rada for rada in kolac.chart().series() if isinstance(rada, QPieSeries)
         )
-        self.assertGreaterEqual(rada_kolace.pieSize(), 0.85)
-        self.assertTrue(any("%" in vysec.label() for vysec in rada_kolace.slices()))
+        self.assertLessEqual(rada_kolace.pieSize(), 0.75)
+        popisky = [
+            item.text()
+            for item in kolac.chart().childItems()
+            if isinstance(item, QGraphicsSimpleTextItem)
+        ]
+        self.assertTrue(any("%" in text for text in popisky))
         graf.deleteLater()
         kombinace.deleteLater()
         kolac.deleteLater()
