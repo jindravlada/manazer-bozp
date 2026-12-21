@@ -18,13 +18,14 @@ from PySide6.QtCharts import (
     QPieSeries,
     QValueAxis,
 )
-from PySide6.QtCore import QMargins, QPointF, QRectF, Qt
+from PySide6.QtCore import QMargins, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QBrush, QColor, QCursor, QFont, QFontMetrics, QMouseEvent, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QFrame,
     QGraphicsLineItem,
+    QGraphicsRectItem,
     QGraphicsSimpleTextItem,
     QGraphicsTextItem,
     QScrollArea,
@@ -319,6 +320,11 @@ class _PohledGrafuPrehledu(QChartView):
         self._odkazove_cary: list[QGraphicsLineItem] = []
         self._poznamka_kolace: QGraphicsTextItem | None = None
         self._popisky_kategorii: list[QGraphicsTextItem] = []
+        self._legenda_kolace: list[QGraphicsRectItem | QGraphicsSimpleTextItem] = []
+        self._vlastni_legenda_kolace = False
+        self._svisle_popisky_vodorovne = False
+        self._usazuji_kolac = False
+        self._zadost_rozmeru = False
         self._prekresleni = False
         self._obnova_kategorii = False
         self._hodnoty_prepinac = QCheckBox("Hodnoty", self)
@@ -547,6 +553,9 @@ class _PohledGrafuPrehledu(QChartView):
         self._odkazove_cary = []
         self._poznamka_kolace = None
         self._popisky_kategorii = []
+        self._legenda_kolace = []
+        self._vlastni_legenda_kolace = False
+        self._svisle_popisky_vodorovne = False
         self.setMinimumHeight(240)
         self.setMinimumWidth(0)
         graf = self._pripravit()
@@ -674,6 +683,7 @@ class _PohledGrafuPrehledu(QChartView):
             self._prazdny()
             return
         self._rezim = "cara"
+        self._nastavit_minimum_pohledu(0, 240)
         graf = self._pripravit()
         osa_x = QCategoryAxis()
         maximum = 0.0
@@ -759,6 +769,7 @@ class _PohledGrafuPrehledu(QChartView):
             self._prazdny()
             return
         self._rezim = "rady"
+        self._nastavit_minimum_pohledu(0, 240)
         graf = self._pripravit()
         osa_x = QCategoryAxis()
         osa_x.setStartValue(-0.5)
@@ -1002,7 +1013,7 @@ class _PohledGrafuPrehledu(QChartView):
         self._rezim = "kolac"
         graf = self._pripravit()
         rada = QPieSeries()
-        rada.setPieSize(0.68)
+        rada.setPieSize(0.75)
         rada.setHorizontalPosition(0.50)
         rada.setVerticalPosition(0.50)
         rada.setLabelsVisible(False)
@@ -1032,8 +1043,7 @@ class _PohledGrafuPrehledu(QChartView):
         graf.addSeries(rada)
         for vysec in rada.slices():
             vysec.setLabelVisible(False)
-        if not self._kolac_uplne:
-            graf.setMargins(QMargins(8, 40, 8, 8))
+        self._pripravit_rozmer_kolace(graf, skupiny)
         self.setChart(graf)
         self._nastavit_legendu_kolace(rada, skupiny)
         self._pripojit_popisky_hodnot()
@@ -1314,6 +1324,9 @@ class _PohledGrafuPrehledu(QChartView):
             self._poznamka_kolace.scene().removeItem(self._poznamka_kolace)
         self._poznamka_kolace = None
         self._obnovit_poznamku_kolace()
+        if self._rezim == "kolac":
+            self._usadit_kolac()
+            self._obnovit_legendu_kolace()
         if not self._zobrazit_hodnoty or self._rezim == "prazdny":
             return
         if self._rezim == "kolac":
@@ -1620,9 +1633,8 @@ class _PohledGrafuPrehledu(QChartView):
         skupiny = tuple((nazev, pocet) for nazev, pocet in self._kolac if pocet > 0)
         if len(skupiny) != len(rada.slices()):
             return
-        stred = plot.center()
-        polomer = min(plot.width(), plot.height()) * rada.pieSize() / 2
-        hranice = QRectF(chart.rect()).adjusted(6, 6, -6, -6)
+        stred, polomer = self._stred_a_polomer_kolace(chart, rada)
+        hranice = self._hranice_popisku_kolace(chart)
         obsazene: list[QRectF] = []
         metriky = QFontMetrics(self._pismo_hodnot_grafu())
         polozky = []
@@ -1775,21 +1787,33 @@ class _PohledGrafuPrehledu(QChartView):
     ) -> None:
         sirka, vyska_radku, _zalomene = self._rozvrh_vodorovnych_kategorii(popisky)
         graf.setMargins(QMargins(sirka + 8, 12, 16, 28))
-        self.setMinimumWidth(0)
-        self.setMinimumHeight(max(180, 78 + vyska_radku * max(len(popisky), 1)))
+        graf.legend().setAlignment(Qt.AlignmentFlag.AlignBottom)
+        self._nastavit_minimum_pohledu(0, max(180, 78 + vyska_radku * max(len(popisky), 1)))
 
     def _pripravit_rozmer_svislych_kategorii(
         self,
         graf: QChart,
         popisky: list[str] | tuple[str, ...],
     ) -> None:
+        # Legenda je nahoře, aby spodní pás zůstal jen popiskům osy X.
+        graf.legend().setAlignment(Qt.AlignmentFlag.AlignTop)
         metriky = QFontMetrics(self._pismo_popisku_kategorii())
         nejdelsi = max((metriky.horizontalAdvance(text) for text in popisky), default=40)
-        dole = max(56, nejdelsi + 20)
-        krok = max(54, metriky.height() + 28)
-        graf.setMargins(QMargins(16, 12, 36, dole))
-        self.setMinimumHeight(max(280, 240 + dole))
-        self.setMinimumWidth(max(320, 72 + krok * max(len(popisky), 1)))
+        slot = self._sirka_pro_svisle_popisky() / max(len(popisky), 1)
+        vodorovne = bool(popisky) and nejdelsi + 12 <= slot
+        self._svisle_popisky_vodorovne = vodorovne
+        if vodorovne:
+            dole = metriky.height() + 18
+            self._nastavit_minimum_pohledu(0, 0)
+        else:
+            dole = max(metriky.height() + 18, nejdelsi + 16)
+            krok = max(36, metriky.height() + 12)
+            self._nastavit_minimum_pohledu(
+                max(320, 72 + krok * max(len(popisky), 1)),
+                max(260, dole + 210),
+            )
+        vpravo = 72 if self._rezim == "pareto" else 36
+        graf.setMargins(QMargins(16, 8, vpravo, dole))
 
     def _pismo_popisku_kategorii(self) -> QFont:
         return _pismo_kategorii(self.font(), self._velikost_pisma_kategorii)
@@ -1806,7 +1830,13 @@ class _PohledGrafuPrehledu(QChartView):
 
     def _obnovit_kategorie_po_exportu(self) -> None:
         chart = self.chart()
-        if chart is None or self._rezim not in {"sloupce", "sloupce_svisle", "pareto", "skupiny_rad"}:
+        if chart is None:
+            return
+        if self._rezim == "kolac":
+            self._pripravit_rozmer_kolace(chart, self._skupiny_kolace())
+            self._obnovit_popisky_hodnot()
+            return
+        if self._rezim not in {"sloupce", "sloupce_svisle", "pareto", "skupiny_rad"}:
             return
         for osa in chart.axes():
             if isinstance(osa, QBarCategoryAxis):
@@ -1919,10 +1949,212 @@ class _PohledGrafuPrehledu(QChartView):
             sirka_textu = polozka.boundingRect().width()
             vyska_textu = polozka.boundingRect().height()
             polozka.setTransformOriginPoint(0, 0)
-            polozka.setRotation(-90)
-            polozka.setPos(kotva.x() + vyska_textu / 2, plot.bottom() + sirka_textu + 8)
+            if self._svisle_popisky_vodorovne:
+                polozka.setRotation(0)
+                polozka.setPos(kotva.x() - sirka_textu / 2, plot.bottom() + 4)
+            else:
+                polozka.setRotation(-90)
+                polozka.setPos(kotva.x() + vyska_textu / 2, plot.bottom() + sirka_textu + 6)
             polozka.setZValue(8)
             self._popisky_kategorii.append(polozka)
+
+    def _sirka_viewportu_grafu(self) -> int:
+        rodic = self._zdroj_maximalizace()
+        if isinstance(rodic, GrafPrehledu) and rodic is not self:
+            if rodic._export:
+                return max(rodic.width(), self.width(), 1)
+            sirka = rodic._scroll.viewport().width()
+            if sirka > 40:
+                return sirka
+        return max(self.width(), 320)
+
+    def _vyska_viewportu_grafu(self) -> int:
+        rodic = self._zdroj_maximalizace()
+        if isinstance(rodic, GrafPrehledu) and rodic is not self:
+            if rodic._export:
+                return max(rodic.height(), self.height(), 1)
+            vyska = rodic._scroll.viewport().height()
+            if vyska > 40:
+                return vyska
+        return max(self.height(), 240)
+
+    def _sirka_pro_svisle_popisky(self) -> float:
+        """Šířka plochy, do které se mají vejít celé vodorovné popisky."""
+        return max(40.0, float(self._sirka_viewportu_grafu() - 96))
+
+    def _nastavit_minimum_pohledu(self, sirka: int, vyska: int) -> None:
+        sirka = max(0, int(sirka))
+        vyska = max(0, int(vyska))
+        if self.minimumWidth() == sirka and self.minimumHeight() == vyska:
+            return
+        self.setMinimumWidth(sirka)
+        self.setMinimumHeight(vyska)
+        self._pozadat_o_novy_rozmer()
+
+    def _pozadat_o_novy_rozmer(self) -> None:
+        rodic = self._zdroj_maximalizace()
+        if not isinstance(rodic, GrafPrehledu) or rodic is self or self._zadost_rozmeru:
+            return
+        self._zadost_rozmeru = True
+        QTimer.singleShot(0, self._dokoncit_zadost_rozmeru)
+
+    def _dokoncit_zadost_rozmeru(self) -> None:
+        self._zadost_rozmeru = False
+        rodic = self._zdroj_maximalizace()
+        if isinstance(rodic, GrafPrehledu) and rodic is not self:
+            rodic._synchronizovat_pohled()
+
+    def _skupiny_kolace(self) -> tuple[tuple[str, int], ...]:
+        return tuple((nazev, pocet) for nazev, pocet in self._kolac if pocet > 0)
+
+    def _rozvrh_legendy_kolace(
+        self,
+        skupiny: tuple[tuple[str, int], ...],
+        sirka: int,
+        pismo: QFont,
+    ) -> tuple[int, int]:
+        metriky = QFontMetrics(pismo)
+        vyska = max(16, metriky.height())
+        dostupna = max(80, sirka - 16)
+        radky = 1
+        x = 0
+        for nazev, _pocet in skupiny:
+            polozka = metriky.horizontalAdvance(nazev) + 36
+            if x > 0 and x + polozka > dostupna:
+                radky += 1
+                x = polozka + 8
+            else:
+                x += polozka + 8
+        return radky, vyska
+
+    def _pripravit_rozmer_kolace(
+        self,
+        graf: QChart,
+        skupiny: tuple[tuple[str, int], ...],
+    ) -> None:
+        sirka = max(self._sirka_viewportu_grafu(), 280)
+        radky, vyska_radku = self._rozvrh_legendy_kolace(skupiny, sirka, graf.legend().font())
+        self._vlastni_legenda_kolace = radky > 1
+        graf.legend().setVisible(not self._vlastni_legenda_kolace)
+        graf.legend().setAlignment(Qt.AlignmentFlag.AlignBottom)
+        if self._vlastni_legenda_kolace:
+            vyska_legendy = radky * (vyska_radku + 6) + 10
+        else:
+            vyska_legendy = vyska_radku + 14
+        nahore = 40 if not self._kolac_uplne else 10
+        halo = 28
+        dole = vyska_legendy if self._vlastni_legenda_kolace else 8
+        graf.setMargins(QMargins(halo, nahore, halo, dole))
+        potreba = 48 + nahore + 150 + halo + vyska_legendy
+        if self._vlastni_legenda_kolace and potreba > self._vyska_viewportu_grafu():
+            nejdelsi = max(
+                (QFontMetrics(graf.legend().font()).horizontalAdvance(nazev) + 48 for nazev, _pocet in skupiny),
+                default=0,
+            )
+            min_sirka = nejdelsi if nejdelsi > sirka - 8 else 0
+            self._nastavit_minimum_pohledu(min_sirka, potreba)
+        else:
+            self._nastavit_minimum_pohledu(0, 0)
+
+    def _usadit_kolac(self) -> None:
+        """Přizpůsobí průměr koláče ploše a posune ho nahoru, je-li plocha vysoká."""
+        if self._rezim != "kolac" or self._usazuji_kolac:
+            return
+        chart = self.chart()
+        if chart is None:
+            return
+        rada = next((series for series in chart.series() if isinstance(series, QPieSeries)), None)
+        if rada is None:
+            return
+        plot = chart.plotArea()
+        if plot.width() <= 1 or plot.height() <= 1:
+            return
+        self._usazuji_kolac = True
+        try:
+            halo = 32.0
+            mensi = min(plot.width(), plot.height())
+            pie = (mensi - 2 * halo) / mensi
+            pie = max(0.62, min(0.94, pie))
+            prumer = mensi * pie
+            polomer = prumer / 2
+            if plot.height() > plot.width() + 24:
+                stred = min(plot.height() - polomer, polomer + 8)
+                vert = stred / plot.height()
+            else:
+                vert = 0.5
+            if abs(rada.pieSize() - pie) > 0.01:
+                rada.setPieSize(pie)
+            if abs(rada.verticalPosition() - vert) > 0.01:
+                rada.setVerticalPosition(vert)
+            if abs(rada.horizontalPosition() - 0.5) > 0.01:
+                rada.setHorizontalPosition(0.5)
+        finally:
+            self._usazuji_kolac = False
+
+    def _stred_a_polomer_kolace(self, chart: QChart, rada: QPieSeries) -> tuple[QPointF, float]:
+        plot = chart.plotArea()
+        stred = QPointF(
+            plot.left() + plot.width() * rada.horizontalPosition(),
+            plot.top() + plot.height() * rada.verticalPosition(),
+        )
+        polomer = min(plot.width(), plot.height()) * rada.pieSize() / 2
+        return stred, polomer
+
+    def _hranice_popisku_kolace(self, chart: QChart) -> QRectF:
+        hranice = QRectF(chart.rect()).adjusted(6, 6, -6, -6)
+        plot = chart.plotArea()
+        legenda = chart.legend()
+        if legenda.isVisible() and legenda.geometry().height() > 0:
+            geo = legenda.geometry()
+            if geo.top() >= plot.center().y():
+                hranice.setBottom(min(hranice.bottom(), geo.top() - 4))
+        elif self._vlastni_legenda_kolace and plot.height() > 0:
+            hranice.setBottom(min(hranice.bottom(), plot.bottom() - 2))
+        return hranice
+
+    def _obnovit_legendu_kolace(self) -> None:
+        for polozka in self._legenda_kolace:
+            try:
+                if polozka.scene() is not None:
+                    polozka.scene().removeItem(polozka)
+            except RuntimeError:
+                pass
+        self._legenda_kolace = []
+        if self._rezim != "kolac" or not self._vlastni_legenda_kolace:
+            return
+        chart = self.chart()
+        if chart is None:
+            return
+        rada = next((series for series in chart.series() if isinstance(series, QPieSeries)), None)
+        skupiny = self._skupiny_kolace()
+        if rada is None or len(skupiny) != len(rada.slices()):
+            return
+        plot = chart.plotArea()
+        if plot.width() <= 0:
+            return
+        pismo = chart.legend().font()
+        metriky = QFontMetrics(pismo)
+        vyska = max(16, metriky.height())
+        x = 12.0
+        y = plot.bottom() + 8
+        prava = chart.rect().right() - 8
+        for (nazev, _pocet), vysec in zip(skupiny, rada.slices()):
+            sirka = metriky.horizontalAdvance(nazev) + 36
+            if x > 12 and x + sirka > prava:
+                x = 12.0
+                y += vyska + 6
+            ctverecek = QGraphicsRectItem(0, 0, 10, 10, chart)
+            ctverecek.setBrush(QBrush(vysec.color()))
+            ctverecek.setPen(QPen(Qt.PenStyle.NoPen))
+            ctverecek.setPos(x, y + max(0, (vyska - 10) / 2))
+            ctverecek.setZValue(8)
+            text = QGraphicsSimpleTextItem(nazev, chart)
+            text.setFont(pismo)
+            text.setBrush(QBrush(self._barva_popisku_hodnot()))
+            text.setPos(x + 16, y)
+            text.setZValue(8)
+            self._legenda_kolace.extend((ctverecek, text))
+            x += sirka + 8
 
 
 class GrafPrehledu(QWidget):
