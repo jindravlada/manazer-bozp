@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -37,12 +38,20 @@ class OknoStatistickehoGrafu(QDialog):
         self._zdroj = zdroj
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(6)
         self.kontext = QLabel(self._text_kontextu(zdroj))
         self.kontext.setObjectName("InfoText")
         self.kontext.setWordWrap(True)
-        layout.addWidget(self.kontext)
+        self.kontext.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        self.kontext.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        layout.addWidget(self.kontext, 0)
 
         self.graf = zdroj.vytvorit_kopii(self)
+        if hasattr(self.graf, "pripravit_pro_maximalizaci"):
+            self.graf.pripravit_pro_maximalizaci()
+        else:
+            self.graf.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         layout.addWidget(self.graf, 1)
 
         tlacitka = QHBoxLayout()
@@ -54,7 +63,10 @@ class OknoStatistickehoGrafu(QDialog):
         tlacitka.addWidget(self.kopirovat_btn)
         tlacitka.addStretch()
         tlacitka.addWidget(self.zavrit_btn)
-        layout.addLayout(tlacitka)
+        layout.addLayout(tlacitka, 0)
+        layout.setStretch(0, 0)
+        layout.setStretch(1, 1)
+        layout.setStretch(2, 0)
 
         self.ulozit_btn.clicked.connect(self.ulozit_png)
         self.kopirovat_btn.clicked.connect(self.kopirovat)

@@ -1950,6 +1950,7 @@ class GrafPrehledu(QWidget):
         self.setMinimumHeight(180)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         self._export = False
+        self._maximalizace = False
         self._sync_pohledu = False
 
     def __getattr__(self, name: str):
@@ -2014,6 +2015,14 @@ class GrafPrehledu(QWidget):
 
     def nastavit_velikost_pisma_kategorii(self, velikost: int) -> None:
         self._pohled.nastavit_velikost_pisma_kategorii(velikost)
+
+    def pripravit_pro_maximalizaci(self) -> None:
+        """Vyplní maximalizované okno a posouvá obsah grafu uvnitř plochy."""
+        self._maximalizace = True
+        self.setMinimumSize(0, 180)
+        self.setMaximumSize(16777215, 16777215)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self._obnovit_rozmer()
 
     def pripravit_pro_export(self) -> None:
         self._export = True
@@ -2152,6 +2161,8 @@ class GrafPrehledu(QWidget):
 
     def sizeHint(self):  # noqa: N802
         hint = self._pohled.sizeHint()
+        if self._maximalizace:
+            return type(hint)(max(hint.width(), 320), max(self.height(), 240))
         vyska = max(self._pohled.minimumHeight(), 240)
         if self.maximumHeight() < 16777215:
             vyska = min(vyska, self.maximumHeight())
@@ -2174,7 +2185,9 @@ class GrafPrehledu(QWidget):
         self._hodnoty_prepinac.raise_()
 
     def _obnovit_rozmer(self) -> None:
-        if not self._export:
+        if self._maximalizace:
+            self.setMinimumHeight(180)
+        elif not self._export:
             obsah = max(180, self._pohled.minimumHeight())
             strop = self.maximumHeight()
             self.setMinimumHeight(min(obsah, strop if strop < 16777215 else obsah))
