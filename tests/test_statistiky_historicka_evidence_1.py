@@ -153,6 +153,7 @@ class HistorickaEvidenceTest(unittest.TestCase):
         self.assertIsNone(ulozeny.znama_delka_dpn)
         self.assertIsNone(ulozeny.vek_let)
         self.assertEqual(ulozeny.dpn_stav, STAV_NEZJISTENO)
+        self.assertEqual(ulozeny.dpn_delsi_nez_3, STAV_NEZJISTENO)
         self.assertEqual(ulozeny.zdroj_urazu, "12")
         self.assertEqual(ulozeny.klasifikace_zdroju, "starší číselník zdrojů")
         self.assertEqual(ulozeny.pricina_urazu, "31")
@@ -332,3 +333,80 @@ class HistorickaEvidenceTest(unittest.TestCase):
         ][0]
         self.assertEqual(ulozeny_nula.znama_delka_dpn, 0)
         self.assertIsNone(ulozeny_nula.datum_vzniku)
+
+    def test_dpn_nad_tri_bez_delky_a_migrace_neodvozuje_z_dpn_ano(self) -> None:
+        davka = self.sluzba.zalozit_davku("nad tři")
+        uraz_id = self.sluzba.ulozit_historicky_uraz(
+            davka_id=davka,
+            rok_vzniku=2018,
+            dpn_stav=STAV_ANO,
+            dpn_delsi_nez_3=STAV_ANO,
+        )
+        ulozeny = self.sluzba.nacti_historicke_urazy(davka)[0]
+        self.assertEqual(ulozeny.id, uraz_id)
+        self.assertEqual(ulozeny.dpn_stav, STAV_ANO)
+        self.assertEqual(ulozeny.dpn_delsi_nez_3, STAV_ANO)
+        self.assertIsNone(ulozeny.znama_delka_dpn)
+        with self.assertRaises(self.sluzba.HistorickaEvidenceChyba) as stav:
+            self.sluzba.ulozit_historicky_uraz(
+                davka_id=davka,
+                rok_vzniku=2017,
+                dpn_stav=STAV_NE,
+                dpn_delsi_nez_3=STAV_ANO,
+            )
+        self.assertEqual(str(stav.exception), self.sluzba.CHYBA_DPN_NAD3_STAV)
+        with self.assertRaises(self.sluzba.HistorickaEvidenceChyba) as delka:
+            self.sluzba.ulozit_historicky_uraz(
+                davka_id=davka,
+                rok_vzniku=2017,
+                dpn_stav=STAV_ANO,
+                dpn_delsi_nez_3=STAV_ANO,
+                znama_delka_dpn=2,
+            )
+        self.assertEqual(str(delka.exception), self.sluzba.CHYBA_DPN_NAD3_DELKA)
+        with self.assertRaises(self.sluzba.HistorickaEvidenceChyba) as druh:
+            self.sluzba.ulozit_historicky_uraz(
+                davka_id=davka,
+                rok_vzniku=2017,
+                dpn_stav=STAV_ANO,
+                dpn_delsi_nez_3=STAV_NE,
+                druh_urazu="pracovní úraz s pracovní neschopností delší než 3 kalendářní dny",
+            )
+        self.assertEqual(str(druh.exception), self.sluzba.CHYBA_DPN_NAD3_DRUH)
+
+        self.sluzba.ulozit_historicky_uraz(
+            davka_id=davka,
+            rok_vzniku=2016,
+            dpn_stav=STAV_ANO,
+        )
+        connection = _pripojit(self.database)
+        try:
+            names = [
+                str(row[0])
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'trigger' "
+                    "AND name LIKE 'historicke_%'"
+                )
+            ]
+            for name in names:
+                connection.execute(f'DROP TRIGGER IF EXISTS "{name}"')
+            connection.execute(
+                "ALTER TABLE historicke_pracovni_urazy DROP COLUMN dpn_delsi_nez_3"
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        from core.database.database_initializer import initialize_database
+        from core.database.upgrade_guard import needs_release_440_schema
+
+        self.assertTrue(needs_release_440_schema(self.database))
+        initialize_database()
+        po_migraci = {
+            polozka.rok_vzniku: polozka
+            for polozka in self.sluzba.nacti_historicke_urazy(davka)
+        }
+        self.assertEqual(po_migraci[2016].dpn_stav, STAV_ANO)
+        self.assertEqual(po_migraci[2016].dpn_delsi_nez_3, STAV_NEZJISTENO)
+        self.assertIsNone(po_migraci[2016].znama_delka_dpn)
+        self.assertEqual(po_migraci[2018].dpn_delsi_nez_3, STAV_NEZJISTENO)
+        self.assertFalse(needs_release_440_schema(self.database))

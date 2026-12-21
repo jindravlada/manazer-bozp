@@ -90,6 +90,49 @@ class HistorickaKlasifikaceDpnTest(unittest.TestCase):
         self.assertTrue(vysledek.dpn_urceno)
         self.assertTrue(vysledek.nad_tri_urceno)
 
+    def test_potvrzene_nad_tri_bez_delky_neurcuje_dny(self) -> None:
+        uraz = _historicky(s_pracovni_neschopnosti=True, dpn_delsi_nez_3=True)
+        vysledek = klasifikovat_pracovni_uraz(uraz, ROK_2018, rozhodny_den=ROZHODNY)
+        self.assertTrue(vysledek.s_dpn)
+        self.assertTrue(vysledek.dpn_urceno)
+        self.assertTrue(vysledek.nad_tri_urceno)
+        self.assertTrue(vysledek.dpn_delsi_nez_3_kalendarni_dny)
+        self.assertIsNone(vysledek.delka_dpn_k_rozhodnemu_dni)
+        self.assertIsNone(uraz.znama_delka_dpn)
+        absolutni = spocitat_absolutni_ukazatele(
+            (uraz,),
+            ROK_2018,
+            rozhodny_den=ROZHODNY,
+        )
+        self.assertEqual(absolutni.dpn_delsi_nez_3_kalendarni_dny, 1)
+        self.assertTrue(absolutni.nad_tri_uplny)
+        profil = spocitat_podle_profilu(
+            (uraz,),
+            ROK_2018,
+            (),
+            rozhodny_den=ROZHODNY,
+            profil=STANDARDNI_STATISTIKA,
+        )
+        self.assertEqual(profil.metodicke_dny.hodnota, 0)
+        self.assertNotEqual(profil.metodicke_dny.stav, "uplny")
+        ltif = spocitat_ltif(
+            (uraz,),
+            ROK_2018,
+            (MesicniStatistickyVstup(2018, 6, 100, 10_000),),
+            rozhodny_den=ROZHODNY,
+        )
+        self.assertEqual(ltif.ltifr_b.citatel, 1)
+        self.assertTrue(ltif.ltifr_b.citatel_uplny)
+
+        ne = klasifikovat_pracovni_uraz(
+            _historicky(s_pracovni_neschopnosti=True, dpn_delsi_nez_3=False),
+            ROK_2018,
+            rozhodny_den=ROZHODNY,
+        )
+        self.assertTrue(ne.s_dpn)
+        self.assertTrue(ne.nad_tri_urceno)
+        self.assertFalse(ne.dpn_delsi_nez_3_kalendarni_dny)
+
     def test_ziva_klasifikace_zustava_podle_intervalu_a_druhu(self) -> None:
         bez_data = klasifikovat_pracovni_uraz(
             AnonymizovanyPracovniUraz(
@@ -111,10 +154,23 @@ class HistorickaKlasifikaceDpnTest(unittest.TestCase):
             ROK_2018,
             rozhodny_den=ROZHODNY,
         )
+        kniha_s_priznakem = klasifikovat_pracovni_uraz(
+            AnonymizovanyPracovniUraz(
+                datum_vzniku=date(2018, 6, 15),
+                zdroj=ZDROJ_KNIHA_URAZU,
+                druh_urazu=KIND_DO_3,
+                dpn_delsi_nez_3=True,
+            ),
+            ROK_2018,
+            rozhodny_den=ROZHODNY,
+        )
         self.assertTrue(bez_data.bez_dpn)
         self.assertFalse(bez_data.s_dpn)
         self.assertTrue(s_intervalem.s_dpn)
         self.assertTrue(s_intervalem.dpn_delsi_nez_3_kalendarni_dny)
+        self.assertTrue(kniha_s_priznakem.bez_dpn)
+        self.assertFalse(kniha_s_priznakem.s_dpn)
+        self.assertFalse(kniha_s_priznakem.dpn_delsi_nez_3_kalendarni_dny)
 
     def test_souhrn_nad_tri_je_dolni_hranici_poctu_s_dpn(self) -> None:
         souhrn = SouhrnnyStatistickyUdaj(
@@ -552,3 +608,70 @@ class HistorickeDpnRoky2024Test(unittest.TestCase):
         self.assertEqual(cetnost.hodnota, "Nedostupné")
         self.assertEqual(cetnost.stav, "nedostupny")
         self.assertNotIn("nejméně", cetnost.hodnota)
+
+    def test_potvrzene_nad_tri_je_uplne_v_prehledu_analyze_i_exportu(self) -> None:
+        self.zazemi.ulozit_hranici_zive_evidence(date(2025, 1, 1))
+        davka = self.historicka.zalozit_davku("2024 nad tři")
+        self.historicka.ulozit_historicky_uraz(
+            davka_id=davka,
+            rok_vzniku=2024,
+            mesic_vzniku=2,
+            dpn_stav="Ano",
+            dpn_delsi_nez_3="Ano",
+        )
+        for mesic in range(1, 13):
+            self.historicka.ulozit_historicky_vstup(
+                davka_id=davka,
+                rok=2024,
+                mesic=mesic,
+                prumerny_pocet_zamestnancu="100",
+                odpracovane_hodiny=10_000,
+            )
+        obdobi = SledovaneObdobi(date(2024, 1, 1), date(2024, 12, 31))
+        rozhodny = date(2025, 1, 2)
+        prehled = self.prehled.sestavit_souhrnny_prehled(
+            obdobi,
+            rozhodny_den=rozhodny,
+            rezim=self.sluzba.REZIM_HISTORICKA,
+            profil=STANDARDNI_STATISTIKA,
+        )
+        karty = {karta.nazev: karta for karta in (*prehled.karty, *prehled.dalsi)}
+        self.assertEqual(karty["S DPN delší než 3 dny"].hodnota, "1")
+        self.assertEqual(karty["S DPN delší než 3 dny"].stav, "uplny")
+        self.assertEqual(karty["Četnost úrazů s DPN delší než 3 dny"].stav, "uplny")
+        self.assertNotIn("nejméně", karty["Četnost úrazů s DPN delší než 3 dny"].hodnota)
+        dny = karty["Celkový počet dnů DPN"]
+        self.assertNotEqual(dny.stav, "uplny")
+        ulozeny = self.historicka.nacti_historicke_urazy(davka)[0]
+        self.assertIsNone(ulozeny.znama_delka_dpn)
+
+        analyza = self.analyzy.sestavit_analyzu_urazovosti(
+            obdobi,
+            rozhodny_den=rozhodny,
+            rezim=self.sluzba.REZIM_HISTORICKA,
+            profil=STANDARDNI_STATISTIKA,
+            cleneni=self.analyzy.CLENENI_MESIC,
+            ukazatel=self.analyzy.UKAZATEL_NAD_TRI,
+            zobrazeni=self.analyzy.ZOBRAZENI_SLOUPCE,
+        )
+        self.assertEqual(analyza.pocet_urazu, 1)
+        self.assertEqual(analyza.stav, "uplny")
+
+        from moduly.statistiky.jadro.export_model import (
+            PREHLED_SOUHRN,
+            VyberPrehleduExportu,
+        )
+
+        snimek = self.export.sestavit_snimek_exportu(
+            zacatek=date(2024, 1, 1),
+            konec=date(2024, 12, 31),
+            rozhodny_den=rozhodny,
+            rezim=self.sluzba.REZIM_HISTORICKA,
+            profil=STANDARDNI_STATISTIKA,
+            den_struktury=rozhodny,
+            vyber=(VyberPrehleduExportu(PREHLED_SOUHRN),),
+        )
+        souhrn = next(polozka for polozka in snimek.prehledy if polozka.klic == PREHLED_SOUHRN)
+        export_karty = {karta.nazev: karta.hodnota for karta in souhrn.karty}
+        self.assertEqual(export_karty["S DPN delší než 3 dny"].hodnota, 1)
+        self.assertFalse(export_karty["S DPN delší než 3 dny"].dolni_hranice)

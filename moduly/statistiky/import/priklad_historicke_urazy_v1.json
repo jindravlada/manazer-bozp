@@ -9,6 +9,7 @@
       "rok_vzniku": 2018,
       "druh_urazu": "pracovní úraz s pracovní neschopností delší než 3 kalendářní dny",
       "dpn_stav": "Ano",
+      "dpn_delsi_nez_3": "Ano",
       "znama_delka_dpn": 12,
       "zdroj_urazu": "12",
       "klasifikace_zdroju": "starší číselník zdrojů",
@@ -21,9 +22,16 @@
       "mesic_vzniku": 4,
       "datum_vzniku": "2017-04-12",
       "dpn_stav": "Ne",
+      "dpn_delsi_nez_3": "Ne",
       "stav_hospitalizace": "Ne",
       "pohlavi": "Muž",
       "vek_let": 41
+    },
+    {
+      "rok_vzniku": 2018,
+      "mesic_vzniku": 6,
+      "dpn_stav": "Ano",
+      "dpn_delsi_nez_3": "Ano"
     }
   ],
   "souhrny": [

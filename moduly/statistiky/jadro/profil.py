@@ -456,6 +456,7 @@ def _duvod_neuplneho_ltifr(
             klasifikace.s_dpn
             and not ma_zaznam_obdobi_dpn(uraz)
             and uraz.znama_delka_dpn is None
+            and not _historicky_priznak_rozhodne_ltifr(uraz, otisk)
             and not klasifikace.metodicky_nejednoznacny
         ):
             delka_chybi = True
@@ -492,6 +493,7 @@ def _citatel_ltifr(
             and not ma_zaznam_obdobi_dpn(uraz)
             and not dpn
             and not muze_splnit
+            and not _historicky_priznak_rozhodne_ltifr(uraz, otisk)
             and (
                 uraz.znama_delka_dpn is None
                 or (
@@ -546,6 +548,20 @@ def _ltifr_splnuje_delku(
     return False, konecne is not None and len(konecne) >= minimum
 
 
+def _historicky_priznak_rozhodne_ltifr(
+    uraz: AnonymizovanyPracovniUraz,
+    otisk: OtiskStatistickehoProfilu,
+) -> bool:
+    """Příznak nad 3 dny rozhodne LTIFR jen tam, kde z něj plyne splnění minima."""
+    if uraz.zdroj != ZDROJ_HISTORICKY or uraz.znama_delka_dpn is not None:
+        return False
+    if not otisk.zahrnout_den_vzniku_urazu:
+        return False
+    if uraz.dpn_delsi_nez_3 is True and otisk.minimalni_delka_dpn_ltifr <= 4:
+        return True
+    return uraz.dpn_delsi_nez_3 is False and otisk.minimalni_delka_dpn_ltifr >= 4
+
+
 def _ltifr_z_historicke_delky(
     uraz: AnonymizovanyPracovniUraz,
     s_dpn: bool,
@@ -555,9 +571,11 @@ def _ltifr_z_historicke_delky(
     if not s_dpn or uraz.zdroj != ZDROJ_HISTORICKY:
         return False, False
     delka = uraz.znama_delka_dpn
-    if delka is None:
-        return False, False
     if not otisk.zahrnout_den_vzniku_urazu:
+        return False, False
+    if delka is None:
+        if uraz.dpn_delsi_nez_3 is True and otisk.minimalni_delka_dpn_ltifr <= 4:
+            return True, False
         return False, False
     return delka >= otisk.minimalni_delka_dpn_ltifr, False
 

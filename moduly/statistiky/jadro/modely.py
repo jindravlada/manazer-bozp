@@ -291,6 +291,10 @@ class AnonymizovanyPracovniUraz:
     ``znama_delka_dpn`` je délka bez časového intervalu. Sama o sobě
     neříká, že platí k rozhodnému dni. To se označuje jen kladně.
 
+    ``dpn_delsi_nez_3`` je jen u historického úrazu. True znamená
+    potvrzené Ano, False potvrzené Ne a None údaj nezjištěný. Sama
+    o sobě neurčuje počet dnů DPN.
+
     ``stav_hospitalizace`` je None, dokud není potvrzena hospitalizace
     nebo její absence. Samotný druh závažného úrazu ani chybějící seznam
     hospitalizací tuto absenci nepotvrzují.
@@ -306,6 +310,7 @@ class AnonymizovanyPracovniUraz:
     zdroj: str | None = None
     znama_delka_dpn: int | None = None
     znama_delka_dpn_plati_k_rozhodnemu_dni: bool | None = None
+    dpn_delsi_nez_3: bool | None = None
     stav_hospitalizace: str | None = None
     hospitalizace: tuple[Hospitalizace, ...] = ()
     dalsi_obdobi_dpn: tuple[ObdobiDpn, ...] = ()
@@ -355,6 +360,10 @@ class AnonymizovanyPracovniUraz:
             and self.znama_delka_dpn is None
         ):
             raise ValueError("Použitelnost známé délky DPN vyžaduje samotnou délku.")
+        if self.dpn_delsi_nez_3 not in (None, True, False):
+            raise ValueError(
+                "Údaj DPN delší než 3 dny musí být Ano, Ne, nebo chybět."
+            )
         object.__setattr__(self, "stav_hospitalizace", _stav_hospitalizace(self.stav_hospitalizace))
         object.__setattr__(self, "hospitalizace", _seznam_hospitalizaci(self.hospitalizace))
         object.__setattr__(self, "dalsi_obdobi_dpn", _seznam_obdobi_dpn(self.dalsi_obdobi_dpn))

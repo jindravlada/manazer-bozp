@@ -1405,6 +1405,24 @@ def _ensure_nemoci_guards(allowed_states: tuple[str, ...]) -> None:
         connection.commit()
 
 
+def _doplnit_historicke_dpn_delsi_nez_3() -> None:
+    """Doplní prázdný údaj na Nezjištěno. Z DPN Ano ho neodvozuje."""
+    from moduly.statistiky.jadro.nemoci import STAV_NEZJISTENO
+
+    if "dpn_delsi_nez_3" not in _table_columns("historicke_pracovni_urazy"):
+        return
+    with _db_engine().connect() as connection:
+        connection.execute(
+            text(
+                "UPDATE historicke_pracovni_urazy "
+                "SET dpn_delsi_nez_3 = :stav "
+                "WHERE dpn_delsi_nez_3 IS NULL OR trim(dpn_delsi_nez_3) = ''"
+            ),
+            {"stav": STAV_NEZJISTENO},
+        )
+        connection.commit()
+
+
 def _ensure_historicka_evidence() -> None:
     """Doplní historickou evidenci. Datum ani nulu nedoplňuje a číselníky nepřevádí."""
     from moduly.statistiky.jadro.nemoci import STAVY_NASLEDKU
@@ -1430,6 +1448,8 @@ def _ensure_historicka_evidence() -> None:
     for model in models:
         if _table_exists(model.__tablename__):
             _ensure_mapped_columns(model)
+    if _table_exists(HistorickyPracovniUraz.__tablename__):
+        _doplnit_historicke_dpn_delsi_nez_3()
     allowed = ", ".join(f"'{value}'" for value in STAVY_NASLEDKU)
     statements: list[str] = []
     if _table_exists(HistorickaImportniDavka.__tablename__):
@@ -1481,7 +1501,13 @@ def _ensure_historicka_evidence() -> None:
             END
             """
         )
-        for column in ("dpn_stav", "stav_hospitalizace", "zsu_stav", "umrti_stav"):
+        for column in (
+            "dpn_stav",
+            "dpn_delsi_nez_3",
+            "stav_hospitalizace",
+            "zsu_stav",
+            "umrti_stav",
+        ):
             statements.append(
                 _episode_guard_trigger(
                     f"historicke_urazy_{column}_insert",

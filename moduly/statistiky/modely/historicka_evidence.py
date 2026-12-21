@@ -75,6 +75,12 @@ class HistorickyPracovniUraz(Base):
     dpn_od: Mapped[date | None] = mapped_column(Date, nullable=True)
     dpn_do: Mapped[date | None] = mapped_column(Date, nullable=True)
     znama_delka_dpn: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    dpn_delsi_nez_3: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default=STAV_NEZJISTENO,
+        server_default=STAV_NEZJISTENO,
+    )
     stav_hospitalizace: Mapped[str] = mapped_column(
         String(20),
         nullable=False,

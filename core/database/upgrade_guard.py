@@ -544,6 +544,8 @@ def needs_release_440_schema(db_path: Path) -> bool:
             }
             if "doba_od_zacatku_smeny" not in historical_columns:
                 return True
+            if "dpn_delsi_nez_3" not in historical_columns:
+                return True
         worker_columns = {
             str(row[1])
             for row in connection.execute("PRAGMA table_info(thp_workers)").fetchall()

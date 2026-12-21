@@ -33,6 +33,10 @@ Výslovně uveďte:
 - Nesmí doplnit osobní ani identifikační údaje.
 - Nesmí opravovat neplatné údaje odhadem. Nejasný údaj má vynechat
   a vypsat zvlášť.
+- Údaj `dpn_delsi_nez_3` má uvést jen tehdy, když ho zdroj opravdu
+  obsahuje. Z pouhého DPN `Ano` ho nesmí odvodit. Při DPN `Ano`,
+  potvrzeném `dpn_delsi_nez_3` = `Ano` a neznámé délce má délku
+  ponechat prázdnou a nesmí vymyslet počet dnů.
 
 ## Po převodu
 

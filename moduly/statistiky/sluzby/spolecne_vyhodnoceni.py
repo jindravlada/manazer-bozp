@@ -416,6 +416,13 @@ def _historicky_uraz(
         zdroj=ZDROJ_HISTORICKY,
         znama_delka_dpn=delka,
         znama_delka_dpn_plati_k_rozhodnemu_dni=pouzitelnost,
+        dpn_delsi_nez_3=(
+            True
+            if ulozeny.dpn_delsi_nez_3 == STAV_ANO
+            else False
+            if ulozeny.dpn_delsi_nez_3 == STAV_NE
+            else None
+        ),
         stav_hospitalizace=_stav_hospitalizace(ulozeny.stav_hospitalizace),
         hospitalizace=hospitalizace,
         dalsi_obdobi_dpn=dalsi,

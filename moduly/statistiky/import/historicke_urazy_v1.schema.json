@@ -80,6 +80,7 @@
         "dpn_od": { "$ref": "#/$defs/datum" },
         "dpn_do": { "$ref": "#/$defs/datum" },
         "znama_delka_dpn": { "$ref": "#/$defs/pocet" },
+        "dpn_delsi_nez_3": { "$ref": "#/$defs/stav" },
         "dalsi_obdobi_dpn": {
           "type": "array",
           "items": { "$ref": "#/$defs/obdobi" }

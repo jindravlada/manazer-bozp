@@ -18,8 +18,10 @@ podle této celkové délky, u neukončené podle délky k rozhodnému dni.
     Délka je v kalendářních dnech včetně obou krajů. Začátek po rozhodném dni
     ještě nevznikl. Vyplněný konec bez začátku je nejednoznačný a délku nemá.
     Historický úraz s potvrzenou DPN je úraz s DPN i bez intervalu. Známá
-    historická délka určí hranici nad 3 dny, pokud interval chybí. Chybějící
-    délka tuto hranici neurčí. Pravidla jsou pevná a nečtou uživatelské nastavení.
+    historická délka určí hranici nad 3 dny, pokud interval chybí. Potvrzený
+    údaj DPN delší než 3 dny tuto hranici určí i bez délky. Chybějící délka
+    i nezjištěný údaj hranici neurčí a počet dnů DPN se z příznaku nedopočítá.
+    Pravidla jsou pevná a nečtou uživatelské nastavení.
 """
 
 from __future__ import annotations
@@ -260,9 +262,10 @@ def _klasifikovat(
         if historicky and obe_data_prazdna and uraz.znama_delka_dpn is not None
         else None
     )
+    historicky_nad3 = uraz.dpn_delsi_nez_3 if historicky else None
     s_z_historie = uraz.s_pracovni_neschopnosti is True or (
         historicka_delka is not None and historicka_delka > 0
-    )
+    ) or historicky_nad3 is True
     s_narok = vznikla or s_z_historie
     # U ukončené DPN druh porovnáváme s celou délkou, hranici nad 3 dny
     # v této klasifikaci určuje jen délka k rozhodnému dni.
@@ -272,6 +275,12 @@ def _klasifikovat(
     nad3_k_dni = delka_k_dni is not None and delka_k_dni > 3
     if delka_k_dni is None and historicka_delka is not None:
         nad3_k_dni = historicka_delka > 3
+    elif (
+        delka_k_dni is None
+        and historicka_delka is None
+        and historicky_nad3 is True
+    ):
+        nad3_k_dni = True
     nad3_pro_rozpor = delka_pro_rozpor is not None and delka_pro_rozpor > 3
     ne_nad3_pro_rozpor = delka_pro_rozpor is not None and delka_pro_rozpor <= 3
     neplatny_interval = neplatny_interval_dpn(uraz)
@@ -280,14 +289,22 @@ def _klasifikovat(
         uraz.s_pracovni_neschopnosti is True and historicka_delka == 0
     )
 
-    spor_bez_a_s = bez_narok and (s_narok or zacatek_po_rozhodnem or druh_nad_3)
+    spor_bez_a_s = bez_narok and (
+        s_narok or zacatek_po_rozhodnem or druh_nad_3 or historicky_nad3 is True
+    )
     druh_nad_3_bez_vznikle_dpn = druh_nad_3 and not s_narok
+    spor_priznaku_nad3 = (
+        (historicky_nad3 is True and (bez_narok or ne_nad3_pro_rozpor))
+        or (historicky_nad3 is False and nad3_pro_rozpor)
+    )
     spor_delky = (
         s_narok
         and not spor_bez_a_s
         and (
             (druh_nad_3 and ne_nad3_pro_rozpor)
             or (druh_do_3 and nad3_pro_rozpor)
+            or (historicky_nad3 is True and ne_nad3_pro_rozpor)
+            or (historicky_nad3 is False and nad3_pro_rozpor)
         )
     )
 
@@ -298,7 +315,12 @@ def _klasifikovat(
         nejednoznacny = True
         delka_k_dni = None
         celkova = None
-    elif spor_bez_a_s or druh_nad_3_bez_vznikle_dpn or spor_historicke_nuly:
+    elif (
+        spor_bez_a_s
+        or druh_nad_3_bez_vznikle_dpn
+        or spor_historicke_nuly
+        or spor_priznaku_nad3
+    ):
         bez_dpn = False
         s_dpn = False
         delsi_nez_3 = False
@@ -315,7 +337,13 @@ def _klasifikovat(
         nejednoznacny = False
 
     dpn_urceno = (bez_dpn or s_dpn) and not nejednoznacny
-    if s_dpn and delka_k_dni is None and historicka_delka is None and obe_data_prazdna:
+    if (
+        s_dpn
+        and delka_k_dni is None
+        and historicka_delka is None
+        and obe_data_prazdna
+        and historicky_nad3 is None
+    ):
         nad_tri_urceno = False
     elif s_dpn and neplatny_interval:
         nad_tri_urceno = False

@@ -79,6 +79,7 @@ _URAZ_KLICE = frozenset(
         "dpn_od",
         "dpn_do",
         "znama_delka_dpn",
+        "dpn_delsi_nez_3",
         "dalsi_obdobi_dpn",
         "stav_hospitalizace",
         "hospitalizace",
@@ -574,6 +575,7 @@ def _uraz_z_json(polozka: dict) -> dict:
         "dpn_od": _datum(polozka.get("dpn_od")),
         "dpn_do": _datum(polozka.get("dpn_do")),
         "znama_delka_dpn": polozka.get("znama_delka_dpn"),
+        "dpn_delsi_nez_3": polozka.get("dpn_delsi_nez_3", STAV_NEZJISTENO),
         "dalsi_obdobi_dpn": tuple(
             ObdobiHistorickeDpn(_datum(obdobi.get("zahajeni")), _datum(obdobi.get("ukonceni")))
             for obdobi in polozka.get("dalsi_obdobi_dpn", [])

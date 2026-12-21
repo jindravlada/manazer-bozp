@@ -28,6 +28,12 @@ uveďte jen tehdy, když je historický zdroj opravdu obsahuje.
   Nulu uveďte jen tehdy, když zdroj říká, že hodnota je nula.
 - Prázdný text nebo vynechané pole znamená chybějící údaj.
 - Stav, který zdroj neuvádí, ponechte `Nezjištěno` nebo pole vynechte.
+- Údaj `dpn_delsi_nez_3` je nepovinný a má hodnoty `Ano`, `Ne`, nebo
+  `Nezjištěno`. Lze ho uvést i tehdy, když je DPN `Ano` a přesná délka
+  DPN není známá. Z pouhého stavu DPN `Ano` ho nedoplňujte.
+  Potvrzené `Ano` znamená úraz s DPN delší než 3 dny, ale neurčuje
+  počet dnů DPN. Starší soubory bez tohoto pole zůstanou platné
+  a údaj zůstane nezjištěný.
 - Odpracovanou dobu od začátku směny uveďte jako `doba_od_zacatku_smeny`
   ve tvaru `HH:MM`. Vynechané pole nebo `null` znamená nezjištěno.
   Hodnota `00:00` je známá nula. Starší soubory bez tohoto pole zůstanou platné.

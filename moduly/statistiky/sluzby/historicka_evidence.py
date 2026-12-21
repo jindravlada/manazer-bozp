@@ -38,6 +38,9 @@ CHYBA_STAV = "Stav musí být Nezjištěno, Ne, nebo Ano."
 CHYBA_DATUM_STAV = "Datum následku lze uložit jen při stavu Ano."
 CHYBA_DELKA = "Známá délka musí být nezáporné celé číslo, nebo chybět."
 CHYBA_DPN_NE = "Při potvrzené nepřítomnosti DPN nelze uložit období ani kladnou délku."
+CHYBA_DPN_NAD3_STAV = "Při DPN delší než 3 dny musí být DPN Ano."
+CHYBA_DPN_NAD3_DELKA = "Údaj DPN delší než 3 dny odporuje známé délce DPN."
+CHYBA_DPN_NAD3_DRUH = "Údaj DPN delší než 3 dny odporuje druhu úrazu."
 CHYBA_OBDOBI = "Období musí mít začátek, nebo zůstat bez data."
 CHYBA_OBDOBI_PORADI = "Ukončení období nesmí předcházet jeho zahájení."
 CHYBA_KLASIFIKACE_ZDROJ = "U zdroje úrazu musí zůstat označení použité klasifikace."
@@ -110,6 +113,7 @@ class UlozenyHistorickyUraz:
     dpn_od: date | None
     dpn_do: date | None
     znama_delka_dpn: int | None
+    dpn_delsi_nez_3: str
     dalsi_obdobi_dpn: tuple[ObdobiHistorickeDpn, ...]
     stav_hospitalizace: str
     hospitalizace: tuple[ObdobiHistorickeHospitalizace, ...]
@@ -402,6 +406,7 @@ def ulozit_historicky_uraz(
     dpn_od: date | None = None,
     dpn_do: date | None = None,
     znama_delka_dpn: int | None = None,
+    dpn_delsi_nez_3: str = STAV_NEZJISTENO,
     dalsi_obdobi_dpn: tuple[ObdobiHistorickeDpn, ...] | list[ObdobiHistorickeDpn] = (),
     stav_hospitalizace: str = STAV_NEZJISTENO,
     hospitalizace: tuple[ObdobiHistorickeHospitalizace, ...]
@@ -445,6 +450,7 @@ def ulozit_historicky_uraz(
         dpn_od=dpn_od,
         dpn_do=dpn_do,
         znama_delka_dpn=znama_delka_dpn,
+        dpn_delsi_nez_3=dpn_delsi_nez_3,
         dalsi_obdobi_dpn=dalsi_obdobi_dpn,
         stav_hospitalizace=stav_hospitalizace,
         hospitalizace=hospitalizace,
@@ -806,6 +812,7 @@ def _pripravit_uraz(**udaje) -> dict:
     if dpn_od is not None and dpn_do is not None and dpn_do < dpn_od:
         raise HistorickaEvidenceChyba(CHYBA_OBDOBI_PORADI)
     delka = _volitelny_pocet(udaje["znama_delka_dpn"], CHYBA_DELKA)
+    nad3 = _stav(udaje.get("dpn_delsi_nez_3", STAV_NEZJISTENO))
     dalsi = _obdobi_dpn(udaje["dalsi_obdobi_dpn"])
     hospitalizace = _obdobi_hospitalizace(udaje["hospitalizace"])
     if dpn_stav == STAV_NE and (
@@ -815,6 +822,15 @@ def _pripravit_uraz(**udaje) -> dict:
         or (delka is not None and delka > 0)
     ):
         raise HistorickaEvidenceChyba(CHYBA_DPN_NE)
+    _overit_dpn_delsi_nez_3(
+        dpn_stav=dpn_stav,
+        nad3=nad3,
+        delka=delka,
+        dpn_od=dpn_od,
+        dpn_do=dpn_do,
+        dalsi=dalsi,
+        druh_urazu=udaje["druh_urazu"],
+    )
     zsu_datum = _datum_nasledku(zsu_stav, udaje["zsu_datum"])
     umrti_datum = _datum_nasledku(umrti_stav, udaje["umrti_datum"])
     zdroj = _volitelny_text(udaje["zdroj_urazu"])
@@ -835,6 +851,7 @@ def _pripravit_uraz(**udaje) -> dict:
         "dpn_od": dpn_od,
         "dpn_do": dpn_do,
         "znama_delka_dpn": delka,
+        "dpn_delsi_nez_3": nad3,
         "dalsi_obdobi_dpn": dalsi,
         "stav_hospitalizace": hospitalizace_stav,
         "hospitalizace": hospitalizace,
@@ -927,6 +944,7 @@ def _nacteny_uraz(
         dpn_od=row.dpn_od,
         dpn_do=row.dpn_do,
         znama_delka_dpn=row.znama_delka_dpn,
+        dpn_delsi_nez_3=row.dpn_delsi_nez_3 or STAV_NEZJISTENO,
         dalsi_obdobi_dpn=tuple(
             ObdobiHistorickeDpn(polozka.zahajeni, polozka.ukonceni) for polozka in dpn
         ),
@@ -1199,6 +1217,42 @@ def _mesic(value: object) -> None:
         return
     if type(value) is not int or value < 1 or value > 12:
         raise HistorickaEvidenceChyba(CHYBA_MESIC)
+
+
+def _overit_dpn_delsi_nez_3(
+    *,
+    dpn_stav: str,
+    nad3: str,
+    delka: int | None,
+    dpn_od: date | None,
+    dpn_do: date | None,
+    dalsi: tuple[ObdobiHistorickeDpn, ...],
+    druh_urazu: object,
+) -> None:
+    if nad3 == STAV_NEZJISTENO:
+        return
+    if nad3 == STAV_ANO and dpn_stav != STAV_ANO:
+        raise HistorickaEvidenceChyba(CHYBA_DPN_NAD3_STAV)
+    if nad3 == STAV_ANO and dpn_stav == STAV_NE:
+        raise HistorickaEvidenceChyba(CHYBA_DPN_NE)
+    znama = delka
+    if znama is None and dpn_od is not None and dpn_do is not None and not dalsi:
+        znama = (dpn_do - dpn_od).days + 1
+    if znama is not None and (
+        (nad3 == STAV_ANO and znama <= 3) or (nad3 == STAV_NE and znama > 3)
+    ):
+        raise HistorickaEvidenceChyba(CHYBA_DPN_NAD3_DELKA)
+    druh = druh_urazu.strip() if type(druh_urazu) is str else ""
+    if druh:
+        from moduly.statistiky.jadro.druhy import (
+            druh_rika_dpn_delsi_nez_3,
+            druh_rika_dpn_nepresahujici_3,
+        )
+
+        if nad3 == STAV_ANO and druh_rika_dpn_nepresahujici_3(druh):
+            raise HistorickaEvidenceChyba(CHYBA_DPN_NAD3_DRUH)
+        if nad3 == STAV_NE and druh_rika_dpn_delsi_nez_3(druh):
+            raise HistorickaEvidenceChyba(CHYBA_DPN_NAD3_DRUH)
 
 
 def _stav(value: object) -> str:

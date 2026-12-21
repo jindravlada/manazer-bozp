@@ -118,7 +118,7 @@ class HistorickyImportTest(unittest.TestCase):
     def test_nahled_nezapisuje_a_import_je_atomicky(self) -> None:
         nahled = self.sluzba.nahled_importu(self.vzor)
         self.assertTrue(nahled.platny)
-        self.assertEqual(nahled.pocet_urazu, 2)
+        self.assertEqual(nahled.pocet_urazu, 3)
         self.assertEqual(nahled.pocet_souhrnu, 1)
         self.assertEqual(nahled.pocet_vstupu, 1)
         self.assertTrue(nahled.upozorneni)
@@ -137,12 +137,21 @@ class HistorickyImportTest(unittest.TestCase):
 
         davka = self.sluzba.importovat_historicka_data(self.vzor)
         urazy = self.evidence.nacti_historicke_urazy(davka)
-        self.assertEqual(len(urazy), 2)
-        jen_rok = [polozka for polozka in urazy if polozka.rok_vzniku == 2018][0]
+        self.assertEqual(len(urazy), 3)
+        jen_rok = [polozka for polozka in urazy if polozka.rok_vzniku == 2018 and polozka.mesic_vzniku is None][0]
         self.assertIsNone(jen_rok.datum_vzniku)
         self.assertIsNone(jen_rok.mesic_vzniku)
         self.assertEqual(jen_rok.zdroj_urazu, "12")
         self.assertEqual(jen_rok.klasifikace_zdroju, "starší číselník zdrojů")
+        self.assertEqual(jen_rok.dpn_delsi_nez_3, "Ano")
+        bez_delky = [
+            polozka
+            for polozka in urazy
+            if polozka.rok_vzniku == 2018 and polozka.mesic_vzniku == 6
+        ][0]
+        self.assertEqual(bez_delky.dpn_stav, "Ano")
+        self.assertEqual(bez_delky.dpn_delsi_nez_3, "Ano")
+        self.assertIsNone(bez_delky.znama_delka_dpn)
         souhrn = self.evidence.nacti_souhrnne_udaje(davka)[0]
         self.assertEqual(souhrn.pocet_celkem, 0)
         self.assertIsNone(souhrn.pocet_s_dpn)
@@ -158,7 +167,7 @@ class HistorickyImportTest(unittest.TestCase):
         with self.assertRaises(self.sluzba.HistorickyImportChyba):
             self.sluzba.importovat_historicka_data(self.vzor)
         self.assertEqual(_pocet(self.database, "historicke_importni_davky"), 1)
-        self.assertEqual(_pocet(self.database, "historicke_pracovni_urazy"), 2)
+        self.assertEqual(_pocet(self.database, "historicke_pracovni_urazy"), 3)
 
     def test_neplatna_data_se_neopravuji_a_osobni_udaj_se_odmitne(self) -> None:
         data = {
@@ -192,3 +201,43 @@ class HistorickyImportTest(unittest.TestCase):
         nahled_prekryv = self.sluzba.nahled_importu(prekryv)
         self.assertFalse(nahled_prekryv.platny)
         self.assertEqual(_pocet(self.database, "historicke_souhrnne_udaje"), 0)
+
+    def test_starsi_json_bez_priznaku_zustane_nezjisteny_a_rozpor_se_odmitne(self) -> None:
+        starsi = {
+            "format": "manazer-bozp-historicke-urazy",
+            "verze": "1.0",
+            "davka": {"oznaceni": "bez příznaku"},
+            "urazy": [{"rok_vzniku": 2018, "dpn_stav": "Ano"}],
+        }
+        nahled = self.sluzba.nahled_importu(starsi)
+        self.assertTrue(nahled.platny)
+        davka = self.sluzba.importovat_historicka_data(starsi)
+        ulozeny = self.evidence.nacti_historicke_urazy(davka)[0]
+        self.assertEqual(ulozeny.dpn_stav, "Ano")
+        self.assertEqual(ulozeny.dpn_delsi_nez_3, "Nezjištěno")
+        self.assertIsNone(ulozeny.znama_delka_dpn)
+
+        rozpor = {
+            "format": "manazer-bozp-historicke-urazy",
+            "verze": "1.0",
+            "davka": {"oznaceni": "rozpor"},
+            "urazy": [
+                {
+                    "rok_vzniku": 2017,
+                    "dpn_stav": "Ano",
+                    "dpn_delsi_nez_3": "Ano",
+                    "znama_delka_dpn": 3,
+                }
+            ],
+        }
+        nahled_rozpor = self.sluzba.nahled_importu(rozpor)
+        self.assertFalse(nahled_rozpor.platny)
+        self.assertTrue(
+            any(
+                polozka.zprava == self.evidence.CHYBA_DPN_NAD3_DELKA
+                for polozka in nahled_rozpor.chyby
+            )
+        )
+        with self.assertRaises(self.sluzba.HistorickyImportChyba):
+            self.sluzba.importovat_historicka_data(rozpor)
+        self.assertEqual(_pocet(self.database, "historicke_importni_davky"), 1)
