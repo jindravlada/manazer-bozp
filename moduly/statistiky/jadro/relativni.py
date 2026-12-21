@@ -43,6 +43,9 @@ DUVOD_HODINY_NEUPLNEHO_OBDOBI = (
 DUVOD_NEJEDNOZNACNA_KLASIFIKACE = (
     "Nejednoznačná klasifikace neumožňuje úplný čitatel."
 )
+DUVOD_CHYBEJICI_DELKA_DPN = (
+    "Chybí délka DPN. Zobrazená hodnota je známé minimum."
+)
 DUVOD_NULOVY_POCET_URAZU = "Počet pracovních úrazů je nula."
 DUVOD_ZADNA_UKONCENA_DPN = (
     "Není žádná platná DPN ukončená nejpozději k rozhodnému dni."
@@ -177,17 +180,43 @@ def spocitat_zakladni_ukazatele(
             prumer,
             koeficient_decimal,
             citatel_uplny=absolutni.s_dpn_uplny and absolutni.metodicky_nejednoznacne == 0,
+            duvod_neuplny=duvod_neuplne_cetnosti(absolutni, nad_tri=False),
         ),
         cetnost_dpn_delsi_nez_3=_cetnost(
             absolutni.dpn_delsi_nez_3_kalendarni_dny,
             prumer,
             koeficient_decimal,
             citatel_uplny=absolutni.nad_tri_uplny and absolutni.metodicky_nejednoznacne == 0,
+            duvod_neuplny=duvod_neuplne_cetnosti(absolutni, nad_tri=True),
         ),
         podil_s_dpn_procenta=_podil_s_dpn(absolutni),
         prumerna_delka_ukoncene_dpn=_prumerna_delka(urazy, obdobi, rozhodny_den),
         pocet_probihajici_dpn=_pocet_probihajici(urazy, obdobi, rozhodny_den),
     )
+
+
+def duvod_neuplne_cetnosti(
+    absolutni: AbsolutniUkazateleUrazovosti,
+    *,
+    nad_tri: bool,
+) -> str:
+    """Vrátí důvod neúplného čitatele četnosti. Chybějící délka není nejednoznačnost."""
+    casti: list[str] = []
+    if absolutni.metodicky_nejednoznacne:
+        casti.append(DUVOD_NEJEDNOZNACNA_KLASIFIKACE)
+    delka_chybi = (
+        not absolutni.nad_tri_uplny
+        if nad_tri
+        else not absolutni.s_dpn_uplny
+    ) and (
+        absolutni.metodicky_nejednoznacne == 0
+        or absolutni.s_dpn_uplny
+    )
+    if delka_chybi:
+        casti.append(DUVOD_CHYBEJICI_DELKA_DPN)
+    if not casti:
+        return DUVOD_NEJEDNOZNACNA_KLASIFIKACE
+    return " ".join(casti)
 
 
 def _cetnost(
@@ -196,6 +225,7 @@ def _cetnost(
     koeficient: Decimal,
     *,
     citatel_uplny: bool,
+    duvod_neuplny: str | None = None,
 ) -> DostupnyVysledek:
     if not prumer.dostupny:
         return _nedostupny(prumer.duvod or DUVOD_CHYBEJICI_POCET_ZAMESTNANCU)
@@ -208,7 +238,7 @@ def _cetnost(
         hodnota=hodnota,
         dostupny=True,
         uplny=False,
-        duvod=DUVOD_NEJEDNOZNACNA_KLASIFIKACE,
+        duvod=duvod_neuplny or DUVOD_NEJEDNOZNACNA_KLASIFIKACE,
     )
 
 

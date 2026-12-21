@@ -424,6 +424,7 @@ def _souhrn(
                 JEDNOTKA_CETNOST,
                 karta.stav,
                 karta.duvod,
+                dolni_hranice=karta.hodnota.startswith("nejméně "),
             )
         )
     karty.append(
@@ -434,6 +435,7 @@ def _souhrn(
             JEDNOTKA_LTIF,
             prehled.dalsi[3].stav,
             prehled.dalsi[3].duvod,
+            dolni_hranice=prehled.dalsi[3].hodnota.startswith("nejméně "),
         )
     )
     karty.append(
@@ -444,6 +446,7 @@ def _souhrn(
             JEDNOTKA_LTIF,
             prehled.dalsi[4].stav,
             prehled.dalsi[4].duvod,
+            dolni_hranice=prehled.dalsi[4].hodnota.startswith("nejméně "),
         )
     )
     dny = vyhodnoceni.podle_profilu.metodicke_dny
@@ -817,7 +820,17 @@ def _analyzy(
         True,
         None,
         (
-            ukazatel("pocet_urazu", "Jednotlivé úrazy v ukazateli", analyza.pocet_urazu, JEDNOTKA_POCET, analyza.stav),
+            ukazatel(
+                "pocet_urazu",
+                "Jednotlivé úrazy v ukazateli",
+                analyza.pocet_urazu,
+                JEDNOTKA_POCET,
+                analyza.stav,
+                dolni_hranice=(
+                    analyza.stav == STAV_NEUPLNY_ZOBRAZENI
+                    and "Známé minimum je 0." in analyza.informace
+                ),
+            ),
             ukazatel("pocet_zarazeni", "Počet zařazení", analyza.pocet_zarazeni, JEDNOTKA_POCET, analyza.stav),
             ukazatel(
                 "souhrny",
@@ -1545,6 +1558,8 @@ def _decimal(hodnota) -> Decimal | None:
 def _decimal_z_textu(text: str) -> Decimal | None:
     if text == "Nedostupné":
         return None
+    if text.startswith("nejméně "):
+        text = text.removeprefix("nejméně ")
     return Decimal(text.replace(",", "."))
 
 

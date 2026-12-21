@@ -64,6 +64,7 @@ from moduly.statistiky.jadro.modely import (
     SledovaneObdobi,
 )
 from moduly.statistiky.jadro.relativni import (
+    DUVOD_CHYBEJICI_DELKA_DPN,
     DUVOD_NEJEDNOZNACNA_KLASIFIKACE,
     ZakladniUkazatele,
     sestavit_vstupy_obdobi,
@@ -287,7 +288,7 @@ def spocitat_podle_profilu(
     if prubezny:
         duvod_ltifr = DUVOD_PRUBEZNA_DPN
     elif not uplny:
-        duvod_ltifr = DUVOD_NEJEDNOZNACNA_KLASIFIKACE
+        duvod_ltifr = _duvod_neuplneho_ltifr(urazy, obdobi, rozhodny_den, otisk)
     else:
         duvod_ltifr = None
     return VysledekPodleProfilu(
@@ -431,6 +432,41 @@ def _historie_s_profilem(
     return 0, (DUVOD_CHYBEJICI_UDAJE_DPN,), False
 
 
+def _duvod_neuplneho_ltifr(
+    urazy: list[AnonymizovanyPracovniUraz] | tuple[AnonymizovanyPracovniUraz, ...],
+    obdobi: SledovaneObdobi,
+    rozhodny_den: date,
+    otisk: OtiskStatistickehoProfilu,
+) -> str:
+    nejednoznacne = False
+    delka_chybi = False
+    for uraz in urazy:
+        klasifikace = klasifikovat_pracovni_uraz(uraz, obdobi, rozhodny_den=rozhodny_den)
+        if not klasifikace.zapocten:
+            continue
+        if klasifikace.metodicky_nejednoznacny or not klasifikace.dpn_urceno:
+            nejednoznacne = True
+        if (
+            otisk.minimalni_delka_dpn_ltifr >= 4
+            and not klasifikace.nad_tri_urceno
+            and not klasifikace.metodicky_nejednoznacny
+        ):
+            delka_chybi = True
+        elif (
+            klasifikace.s_dpn
+            and not ma_zaznam_obdobi_dpn(uraz)
+            and uraz.znama_delka_dpn is None
+            and not klasifikace.metodicky_nejednoznacny
+        ):
+            delka_chybi = True
+    casti = []
+    if nejednoznacne:
+        casti.append(DUVOD_NEJEDNOZNACNA_KLASIFIKACE)
+    if delka_chybi:
+        casti.append(DUVOD_CHYBEJICI_DELKA_DPN)
+    return " ".join(casti) if casti else DUVOD_NEJEDNOZNACNA_KLASIFIKACE
+
+
 def _citatel_ltifr(
     urazy: list[AnonymizovanyPracovniUraz] | tuple[AnonymizovanyPracovniUraz, ...],
     obdobi: SledovaneObdobi,
@@ -447,6 +483,8 @@ def _citatel_ltifr(
         if not klasifikace.zapocten:
             continue
         if klasifikace.metodicky_nejednoznacny or not klasifikace.dpn_urceno:
+            uplny = False
+        if otisk.minimalni_delka_dpn_ltifr >= 4 and not klasifikace.nad_tri_urceno:
             uplny = False
         dpn, muze_splnit = _ltifr_splnuje_delku(uraz, klasifikace.s_dpn, rozhodny_den, otisk)
         if (

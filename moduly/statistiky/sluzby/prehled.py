@@ -371,6 +371,27 @@ def _z_dostupneho(nazev: str, vysledek: DostupnyVysledek) -> ZobrazenyUkazatel:
     return ZobrazenyUkazatel(nazev, _relativni(vysledek.hodnota), stav, vysledek.duvod)
 
 
+def _text_cetnosti(hodnota: Decimal | int, *, zname_minimum: bool) -> str:
+    text = _relativni(hodnota)
+    if zname_minimum:
+        return f"nejméně {text}"
+    return text
+
+
+def _cetnost_je_zname_minimum(
+    *,
+    stav: str,
+    duvod: str | None,
+    jmenovatel_znamy: bool,
+) -> bool:
+    """Známé minimum jen při neúplném čitateli a spolehlivě známém kladném jmenovateli."""
+    if stav != STAV_NEUPLNY_ZOBRAZENI or not jmenovatel_znamy:
+        return False
+    if duvod and "Průběžný odhad" in duvod:
+        return False
+    return True
+
+
 def _z_prumeru(nazev: str, vysledek: DostupnyVysledek) -> ZobrazenyUkazatel:
     return _z_dostupneho(nazev, vysledek)
 
@@ -386,11 +407,17 @@ def _z_ltif(nazev: str, ukazatel) -> ZobrazenyUkazatel:
         stav = STAV_UPLNY_ZOBRAZENI
     else:
         stav = STAV_NEUPLNY_ZOBRAZENI
-    if stav == STAV_NEUPLNY_ZOBRAZENI and ukazatel.hodnota == 0:
-        return ZobrazenyUkazatel(
-            nazev, "Nedostupné", STAV_NEDOSTUPNY_ZOBRAZENI, ukazatel.duvod
-        )
-    return ZobrazenyUkazatel(nazev, _relativni(ukazatel.hodnota), stav, ukazatel.duvod)
+    zname_minimum = _cetnost_je_zname_minimum(
+        stav=stav,
+        duvod=ukazatel.duvod,
+        jmenovatel_znamy=ukazatel.jmenovatel is not None and ukazatel.jmenovatel > 0,
+    )
+    return ZobrazenyUkazatel(
+        nazev,
+        _text_cetnosti(ukazatel.hodnota, zname_minimum=zname_minimum),
+        stav,
+        ukazatel.duvod,
+    )
 
 
 def _z_odstupu(nazev: str, vysledek) -> ZobrazenyUkazatel:
@@ -781,9 +808,34 @@ def _zobrazit_cetnost(
         duvod = jadro.duvod
         if stav == STAV_PRUBEZNY_ZOBRAZENI and duvod is None:
             duvod = "Sledované období je průběžné."
-        return ZobrazenyUkazatel(nazev, _relativni(jadro.hodnota), stav, duvod)
+        zname_minimum = _cetnost_je_zname_minimum(
+            stav=stav,
+            duvod=duvod,
+            jmenovatel_znamy=True,
+        )
+        return ZobrazenyUkazatel(
+            nazev,
+            _text_cetnosti(jadro.hodnota, zname_minimum=zname_minimum),
+            stav,
+            duvod,
+        )
     if not chybi_aktualni:
-        return _z_dostupneho(nazev, jadro)
+        zobrazeny = _z_dostupneho(nazev, jadro)
+        if zobrazeny.hodnota == "Nedostupné":
+            return zobrazeny
+        zname_minimum = _cetnost_je_zname_minimum(
+            stav=zobrazeny.stav,
+            duvod=zobrazeny.duvod,
+            jmenovatel_znamy=jadro.dostupny and jadro.hodnota is not None,
+        )
+        if not zname_minimum:
+            return zobrazeny
+        return ZobrazenyUkazatel(
+            nazev,
+            _text_cetnosti(jadro.hodnota, zname_minimum=True),
+            zobrazeny.stav,
+            zobrazeny.duvod,
+        )
     if prumer is None:
         return ZobrazenyUkazatel(
             nazev,
@@ -834,7 +886,12 @@ def _bod_cetnosti(
     jadro = zakladni.cetnost_vsech
     if jadro.dostupny and jadro.hodnota is not None:
         hodnota = jadro.hodnota if type(jadro.hodnota) is Decimal else Decimal(jadro.hodnota)
-        return BodGrafu(popisek, hodnota, ukazatel.stav)
+        return BodGrafu(
+            popisek,
+            hodnota,
+            ukazatel.stav,
+            dolni_hranice=ukazatel.hodnota.startswith("nejméně "),
+        )
     prumer, _pouzite, _aktualni, _historicke = _prumer_dostupnych_zamestnancu(
         obdobi,
         rozhodny_den,

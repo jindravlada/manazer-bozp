@@ -26,6 +26,7 @@ from moduly.statistiky.jadro.modely import (
     SledovaneObdobi,
 )
 from moduly.statistiky.jadro.relativni import (
+    DUVOD_CHYBEJICI_DELKA_DPN,
     DUVOD_CHYBEJICI_HODINY,
     DUVOD_HODINY_NEUPLNEHO_OBDOBI,
     DUVOD_NEJEDNOZNACNA_KLASIFIKACE,
@@ -112,7 +113,9 @@ def spocitat_ltif(
             pocet_a,
             uplny_a,
             False,
-            DUVOD_NEJEDNOZNACNA_KLASIFIKACE if not uplny_a else None,
+            _duvod_neuplneho_citatele(urazy, obdobi, rozhodny_den, nad_tri=False)
+            if not uplny_a
+            else None,
             jmenovatel,
             duvod_jmenovatele,
             METODIKA_LTIFR_A,
@@ -123,7 +126,9 @@ def spocitat_ltif(
             pocet_b,
             uplny_b,
             False,
-            DUVOD_NEJEDNOZNACNA_KLASIFIKACE if not uplny_b else None,
+            _duvod_neuplneho_citatele(urazy, obdobi, rozhodny_den, nad_tri=True)
+            if not uplny_b
+            else None,
             jmenovatel,
             duvod_jmenovatele,
             METODIKA_LTIFR_B,
@@ -155,6 +160,31 @@ def spocitat_ltif(
     )
 
 
+def _duvod_neuplneho_citatele(
+    urazy: list[AnonymizovanyPracovniUraz] | tuple[AnonymizovanyPracovniUraz, ...],
+    obdobi: SledovaneObdobi,
+    rozhodny_den: date,
+    *,
+    nad_tri: bool,
+) -> str:
+    nejednoznacne = False
+    delka_chybi = False
+    for uraz in urazy:
+        klasifikace = klasifikovat_pracovni_uraz(uraz, obdobi, rozhodny_den=rozhodny_den)
+        if not klasifikace.zapocten:
+            continue
+        if klasifikace.metodicky_nejednoznacny or not klasifikace.dpn_urceno:
+            nejednoznacne = True
+        if nad_tri and not klasifikace.nad_tri_urceno and not klasifikace.metodicky_nejednoznacny:
+            delka_chybi = True
+    casti = []
+    if nejednoznacne:
+        casti.append(DUVOD_NEJEDNOZNACNA_KLASIFIKACE)
+    if delka_chybi:
+        casti.append(DUVOD_CHYBEJICI_DELKA_DPN)
+    return " ".join(casti) if casti else DUVOD_NEJEDNOZNACNA_KLASIFIKACE
+
+
 def _pocet_kvalifikovanych(
     urazy: list[AnonymizovanyPracovniUraz] | tuple[AnonymizovanyPracovniUraz, ...],
     obdobi: SledovaneObdobi,
@@ -174,7 +204,9 @@ def _pocet_kvalifikovanych(
         )
         if not klasifikace.zapocten:
             continue
-        if klasifikace.metodicky_nejednoznacny:
+        if klasifikace.metodicky_nejednoznacny or not klasifikace.dpn_urceno:
+            uplny = False
+        if nad_tri and not klasifikace.nad_tri_urceno:
             uplny = False
         dpn = (
             klasifikace.dpn_delsi_nez_3_kalendarni_dny

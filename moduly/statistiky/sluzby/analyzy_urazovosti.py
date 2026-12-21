@@ -323,6 +323,25 @@ def sestavit_analyzu_urazovosti(
         else:
             kumulativni = ()
     souhrny = _souhrny_ukazatele(vyhodnoceni, ukazatel)
+    uplnost = _uplnost_ukazatele_analyzy(vyhodnoceni, ukazatel)
+    stav = STAV_UPLNY_ZOBRAZENI
+    if not pripady and souhrny == 0:
+        if (
+            uplnost
+            and not vyhodnoceni.informace.neurcene_urazy
+            and not vyhodnoceni.prispevek_souhrnu.neurcene
+        ):
+            stav = STAV_NEDOSTUPNY_ZOBRAZENI
+        else:
+            stav = STAV_NEUPLNY_ZOBRAZENI
+    elif (
+        souhrny
+        or vyhodnoceni.informace.neurcene_urazy
+        or any(pripad.nejednoznacny for pripad in pripady)
+        or any(radek.kategorie == NEZJISTENO or radek.druha_kategorie == NEZJISTENO for radek in radky)
+        or not uplnost
+    ):
+        stav = STAV_NEUPLNY_ZOBRAZENI
     informace = _informace(
         pripady,
         cleneni,
@@ -334,18 +353,8 @@ def sestavit_analyzu_urazovosti(
         souhrny,
         vyhodnoceni.informace.neurcene_urazy,
         profil,
+        stav,
     )
-    stav = STAV_UPLNY_ZOBRAZENI
-    if not pripady and souhrny == 0:
-        stav = STAV_NEDOSTUPNY_ZOBRAZENI
-    elif (
-        souhrny
-        or vyhodnoceni.informace.neurcene_urazy
-        or any(pripad.nejednoznacny for pripad in pripady)
-        or any(radek.kategorie == NEZJISTENO or radek.druha_kategorie == NEZJISTENO for radek in radky)
-        or not _uplnost_ukazatele_analyzy(vyhodnoceni, ukazatel)
-    ):
-        stav = STAV_NEUPLNY_ZOBRAZENI
     sloupce = (
         ("Členění", "Druhé členění", "Počet", "Podíl", "Úplnost", "Poznámka")
         if zobrazeni == ZOBRAZENI_KOMBINACE
@@ -884,6 +893,7 @@ def _informace(
     souhrny,
     neurcene,
     profil,
+    stav: str,
 ) -> str:
     casti = [
         f"Ukazatel: {_NAZVY_UKAZATELU[ukazatel]}.",
@@ -918,7 +928,12 @@ def _informace(
     if neurcene:
         casti.append("Některé úrazy bez přesného data nelze spolehlivě zařadit do sledovaného období.")
     if not pripady and not souhrny:
-        casti.append("Pro zvolené členění nejsou dostupné žádné jednotlivé úrazy.")
+        if stav == STAV_NEUPLNY_ZOBRAZENI:
+            casti.append(
+                "Známé minimum je 0. Výsledek není úplný, protože u některých úrazů chybí údaj pro zařazení do ukazatele."
+            )
+        else:
+            casti.append("Pro zvolené členění nejsou dostupné žádné jednotlivé úrazy.")
     return " ".join(casti)
 
 

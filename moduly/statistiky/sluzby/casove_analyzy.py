@@ -501,11 +501,18 @@ def _hodnota_ukazatele(
         )
         return hodnota, stav, duvod, dolni
     if ukazatel in _CETNOSTI:
-        hodnota, stav, duvod = _hodnota_cetnosti(ukazatel, vyhodnoceni, obdobi, zdroj)
-        return hodnota, stav, duvod, False
+        hodnota, stav, duvod, dolni = _hodnota_cetnosti(
+            ukazatel, vyhodnoceni, obdobi, zdroj
+        )
+        return hodnota, stav, duvod, dolni
     if ukazatel in {UKAZATEL_LTIFR, UKAZATEL_LTISR}:
         hodnota, stav, duvod = _hodnota_ltif(ukazatel, vyhodnoceni, obdobi, zdroj)
-        return hodnota, stav, duvod, False
+        dolni = (
+            hodnota is not None
+            and stav == STAV_NEUPLNY_ZOBRAZENI
+            and (duvod is None or "Období výpočtu:" not in duvod)
+        )
+        return hodnota, stav, duvod, dolni
     if ukazatel == UKAZATEL_DNY_DPN:
         bod = _bod_dnu("", vyhodnoceni.podle_profilu.metodicke_dny)
         return (
@@ -573,11 +580,26 @@ def _hodnota_cetnosti(
     vyhodnoceni: VysledekSpolecnehoVyhodnoceni,
     obdobi: SledovaneObdobi,
     zdroj: _ZdrojVyhodnoceni,
-) -> tuple[Decimal | None, str, str | None]:
+) -> tuple[Decimal | None, str, str | None, bool]:
     pole, pocet_pole, vsechny = _CETNOSTI[ukazatel]
     zakladni = vyhodnoceni.podle_profilu.zakladni
     jadro = getattr(zakladni, pole)
     pocet = getattr(zakladni.absolutni, pocet_pole)
+    klic = {
+        UKAZATEL_CETNOST_VSECH: "celkem",
+        UKAZATEL_CETNOST_S_DPN: "s_dpn",
+        UKAZATEL_CETNOST_NAD_TRI: "nad_tri",
+    }[ukazatel]
+    citatel_uplny = True if vsechny else uplnost_poctu(vyhodnoceni, klic)
+    if pocet == 0 and _historicky_mesic_bez_evidence(
+        obdobi, zdroj.rozhodny_den, zdroj.rezim
+    ):
+        stav = (
+            STAV_NEDOSTUPNY_ZOBRAZENI
+            if citatel_uplny
+            else STAV_NEUPLNY_ZOBRAZENI
+        )
+        return None, stav, "Počet úrazů není úplný.", False
     zobrazeny = _zobrazit_cetnost(
         _NAZVY_UKAZATELU[ukazatel],
         jadro,
@@ -587,13 +609,14 @@ def _hodnota_cetnosti(
         zdroj.mesicni,
         zdroj.rocni,
         vyhodnoceni.podle_profilu.otisk.koeficient_cetnosti,
-        citatel_uplny=vsechny or zakladni.absolutni.metodicky_nejednoznacne == 0,
+        citatel_uplny=citatel_uplny,
     )
+    dolni = zobrazeny.hodnota.startswith("nejméně ")
     if zobrazeny.hodnota == "Nedostupné":
-        return None, STAV_NEDOSTUPNY_ZOBRAZENI, zobrazeny.duvod
+        return None, STAV_NEDOSTUPNY_ZOBRAZENI, zobrazeny.duvod, False
     if jadro.dostupny and jadro.hodnota is not None:
         hodnota = jadro.hodnota if type(jadro.hodnota) is Decimal else Decimal(jadro.hodnota)
-        return hodnota, zobrazeny.stav, zobrazeny.duvod
+        return hodnota, zobrazeny.stav, zobrazeny.duvod, dolni
     from moduly.statistiky.sluzby.prehled import _prumer_dostupnych_zamestnancu
 
     prumer, _pouzite, _aktualni, _historicke = _prumer_dostupnych_zamestnancu(
@@ -603,13 +626,13 @@ def _hodnota_cetnosti(
         zdroj.rocni,
     )
     if prumer is None or prumer == 0:
-        return None, STAV_NEDOSTUPNY_ZOBRAZENI, zobrazeny.duvod
+        return None, STAV_NEDOSTUPNY_ZOBRAZENI, zobrazeny.duvod, False
     hodnota = (
         Decimal(pocet)
         * vyhodnoceni.podle_profilu.otisk.koeficient_cetnosti
         / prumer
     )
-    return hodnota, zobrazeny.stav, zobrazeny.duvod
+    return hodnota, zobrazeny.stav, zobrazeny.duvod, False
 
 
 def _hodnota_ltif(

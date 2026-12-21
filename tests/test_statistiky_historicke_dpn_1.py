@@ -10,14 +10,21 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
+from moduly.statistiky.jadro.ltif import spocitat_ltif
 from moduly.statistiky.jadro.modely import (
     ZDROJ_HISTORICKY,
     ZDROJ_KNIHA_URAZU,
     AnonymizovanyPracovniUraz,
+    MesicniStatistickyVstup,
     SledovaneObdobi,
     SouhrnnyStatistickyUdaj,
 )
 from moduly.statistiky.jadro.profil import STANDARDNI_STATISTIKA, spocitat_podle_profilu
+from moduly.statistiky.jadro.relativni import (
+    DUVOD_CHYBEJICI_DELKA_DPN,
+    DUVOD_NEJEDNOZNACNA_KLASIFIKACE,
+    spocitat_zakladni_ukazatele,
+)
 from moduly.statistiky.jadro.souhrny import doplnit_vysledek_souhrny, sestavit_prispevek_souhrnu
 from moduly.statistiky.jadro.vypocet import (
     klasifikovat_pracovni_uraz,
@@ -153,6 +160,34 @@ class HistorickaKlasifikaceDpnTest(unittest.TestCase):
         self.assertEqual(vysledek.dpn_delsi_nez_3_kalendarni_dny, 0)
         self.assertFalse(vysledek.nad_tri_uplny)
 
+    def test_chybejici_delka_dela_cetnost_a_ltifr_b_neuplne(self) -> None:
+        uraz = _historicky(s_pracovni_neschopnosti=True)
+        vstupy = (MesicniStatistickyVstup(2018, 6, 100, 10_000),)
+        zaklad = spocitat_zakladni_ukazatele(
+            (uraz,),
+            SledovaneObdobi(date(2018, 6, 1), date(2018, 6, 30)),
+            vstupy,
+            rozhodny_den=date(2018, 6, 30),
+        )
+        self.assertEqual(zaklad.cetnost_s_dpn.hodnota, 1)
+        self.assertTrue(zaklad.cetnost_s_dpn.uplny)
+        self.assertFalse(zaklad.cetnost_dpn_delsi_nez_3.uplny)
+        self.assertEqual(zaklad.cetnost_dpn_delsi_nez_3.duvod, DUVOD_CHYBEJICI_DELKA_DPN)
+        self.assertNotEqual(
+            zaklad.cetnost_dpn_delsi_nez_3.duvod,
+            DUVOD_NEJEDNOZNACNA_KLASIFIKACE,
+        )
+        ltif = spocitat_ltif(
+            (uraz,),
+            SledovaneObdobi(date(2018, 6, 1), date(2018, 6, 30)),
+            vstupy,
+            rozhodny_den=date(2018, 6, 30),
+        )
+        self.assertEqual(ltif.ltifr_b.citatel, 0)
+        self.assertFalse(ltif.ltifr_b.citatel_uplny)
+        self.assertFalse(ltif.ltifr_b.uplny)
+        self.assertEqual(ltif.ltifr_b.duvod, DUVOD_CHYBEJICI_DELKA_DPN)
+
     def test_metodicke_dny_bez_pouzitelne_delky_nejsou_skutecna_nula(self) -> None:
         uraz = _historicky(s_pracovni_neschopnosti=True, znama_delka_dpn=12)
         vysledek = spocitat_podle_profilu(
@@ -269,3 +304,251 @@ class HistorickeDpnPrehledTest(unittest.TestCase):
         self.assertIn("nejméně 2", analyza.radky[0][2])
         dny = prehled.dalsi[5]
         self.assertNotEqual(dny.hodnota, "0")
+
+
+class HistorickeDpnRoky2024Test(unittest.TestCase):
+    bozp_skip_schema_guard = True
+
+    def setUp(self) -> None:
+        self.home = Path(tempfile.mkdtemp(prefix="statistiky-historicke-dpn-2024-"))
+        self._home_patch = patch.object(Path, "home", return_value=self.home)
+        self._home_patch.start()
+        import core.database.session as session_module
+        import core.services.storage_service as storage_module
+
+        importlib.reload(storage_module)
+        storage_module.storage_service.ensure_structure()
+        importlib.reload(session_module)
+        session_module.dispose_database_engine()
+        session_module.reconfigure_database_engine(force=True)
+        self.session = session_module
+        from core.database.database_initializer import initialize_database
+
+        initialize_database()
+        import moduly.statistiky.sluzby.analyzy_urazovosti as analyzy
+        import moduly.statistiky.sluzby.casove_analyzy as casove
+        import moduly.statistiky.sluzby.export_statistik as export
+        import moduly.statistiky.sluzby.historicka_evidence as historicka
+        import moduly.statistiky.sluzby.prehled as prehled
+        import moduly.statistiky.sluzby.spolecne_vyhodnoceni as sluzba
+        import moduly.statistiky.sluzby.statisticke_zazemi as zazemi
+
+        importlib.reload(historicka)
+        importlib.reload(zazemi)
+        importlib.reload(sluzba)
+        importlib.reload(prehled)
+        importlib.reload(casove)
+        importlib.reload(analyzy)
+        importlib.reload(export)
+        self.historicka = historicka
+        self.zazemi = zazemi
+        self.sluzba = sluzba
+        self.prehled = prehled
+        self.casove = casove
+        self.analyzy = analyzy
+        self.export = export
+
+    def tearDown(self) -> None:
+        self.session.dispose_database_engine()
+        self._home_patch.stop()
+        shutil.rmtree(self.home, ignore_errors=True)
+
+    def _pripravit(self, *, se_vstupy: bool) -> None:
+        self.zazemi.ulozit_hranici_zive_evidence(date(2025, 1, 1))
+        davka = self.historicka.zalozit_davku("2024")
+        self.historicka.ulozit_historicky_uraz(
+            davka_id=davka,
+            rok_vzniku=2024,
+            mesic_vzniku=1,
+            dpn_stav="Ne",
+            znama_delka_dpn=0,
+        )
+        self.historicka.ulozit_historicky_uraz(
+            davka_id=davka,
+            rok_vzniku=2024,
+            mesic_vzniku=2,
+            dpn_stav="Ano",
+        )
+        self.historicka.ulozit_historicky_uraz(
+            davka_id=davka,
+            rok_vzniku=2024,
+            mesic_vzniku=7,
+            dpn_stav="Ne",
+            znama_delka_dpn=0,
+        )
+        if se_vstupy:
+            for mesic in range(1, 13):
+                self.historicka.ulozit_historicky_vstup(
+                    davka_id=davka,
+                    rok=2024,
+                    mesic=mesic,
+                    prumerny_pocet_zamestnancu="100",
+                    odpracovane_hodiny=10_000,
+                )
+
+    def test_nula_zustane_nulou_a_neznama_delka_zustane_minimem(self) -> None:
+        self._pripravit(se_vstupy=True)
+        obdobi = SledovaneObdobi(date(2024, 1, 1), date(2024, 12, 31))
+        rozhodny = date(2025, 1, 2)
+        prehled = self.prehled.sestavit_souhrnny_prehled(
+            obdobi,
+            rozhodny_den=rozhodny,
+            rezim=self.sluzba.REZIM_HISTORICKA,
+            profil=STANDARDNI_STATISTIKA,
+        )
+        karty = {karta.nazev: karta for karta in (*prehled.karty, *prehled.dalsi)}
+        self.assertEqual(karty["S DPN"].hodnota, "1")
+        self.assertEqual(karty["S DPN"].stav, "uplny")
+        self.assertEqual(karty["S DPN delší než 3 dny"].hodnota, "nejméně 0")
+        self.assertEqual(karty["S DPN delší než 3 dny"].stav, "neuplny")
+        cetnost = karty["Četnost úrazů s DPN delší než 3 dny"]
+        self.assertEqual(cetnost.hodnota, "nejméně 0,00")
+        self.assertEqual(cetnost.stav, "neuplny")
+        self.assertEqual(cetnost.duvod, DUVOD_CHYBEJICI_DELKA_DPN)
+        self.assertFalse(prehled.vyhodnoceni.informace.uplne)
+
+        pocty = self.casove.sestavit_casovou_analyzu(
+            obdobi,
+            rozhodny_den=rozhodny,
+            rezim=self.sluzba.REZIM_HISTORICKA,
+            profil=STANDARDNI_STATISTIKA,
+            cleneni=self.casove.CLENENI_MESICNI,
+            ukazatel=self.casove.UKAZATEL_NAD_TRI,
+            zobrazeni=self.casove.ZOBRAZENI_VYVOJ,
+        )
+        radky = {radek[0]: radek for radek in pocty.radky}
+        self.assertEqual(radky["01/2024"][2], "0")
+        self.assertEqual(radky["01/2024"][3], "Úplný")
+        self.assertEqual(radky["02/2024"][2], "nejméně 0")
+        self.assertEqual(radky["02/2024"][3], "Neúplný")
+        self.assertEqual(radky["05/2024"][2], "Nedostupné")
+        self.assertEqual(radky["07/2024"][2], "0")
+        self.assertEqual(radky["07/2024"][3], "Úplný")
+
+        kumul = self.casove.sestavit_casovou_analyzu(
+            obdobi,
+            rozhodny_den=rozhodny,
+            rezim=self.sluzba.REZIM_HISTORICKA,
+            profil=STANDARDNI_STATISTIKA,
+            cleneni=self.casove.CLENENI_MESICNI,
+            ukazatel=self.casove.UKAZATEL_NAD_TRI,
+            zobrazeni=self.casove.ZOBRAZENI_KUMULATIVNI,
+        )
+        kumul_radky = {radek[0]: radek for radek in kumul.radky}
+        self.assertEqual(kumul_radky["01/2024"][2], "0")
+        self.assertEqual(kumul_radky["02/2024"][2], "nejméně 0")
+        self.assertEqual(kumul_radky["12/2024"][2], "nejméně 0")
+
+        cetnosti = self.casove.sestavit_casovou_analyzu(
+            obdobi,
+            rozhodny_den=rozhodny,
+            rezim=self.sluzba.REZIM_HISTORICKA,
+            profil=STANDARDNI_STATISTIKA,
+            cleneni=self.casove.CLENENI_MESICNI,
+            ukazatel=self.casove.UKAZATEL_CETNOST_NAD_TRI,
+            zobrazeni=self.casove.ZOBRAZENI_VYVOJ,
+        )
+        cetnost_radky = {radek[0]: radek for radek in cetnosti.radky}
+        self.assertEqual(cetnost_radky["01/2024"][2], "0,00")
+        self.assertEqual(cetnost_radky["01/2024"][3], "Úplný")
+        self.assertEqual(cetnost_radky["02/2024"][2], "nejméně 0,00")
+        self.assertEqual(cetnost_radky["02/2024"][3], "Neúplný")
+        self.assertEqual(cetnost_radky["05/2024"][2], "Nedostupné")
+        self.assertEqual(cetnost_radky["07/2024"][2], "0,00")
+        self.assertTrue(cetnosti.rady[0].body[1].dolni_hranice)
+        self.assertFalse(cetnosti.rady[0].body[0].dolni_hranice)
+
+        kumul_cetnost = self.casove.sestavit_casovou_analyzu(
+            obdobi,
+            rozhodny_den=rozhodny,
+            rezim=self.sluzba.REZIM_HISTORICKA,
+            profil=STANDARDNI_STATISTIKA,
+            cleneni=self.casove.CLENENI_MESICNI,
+            ukazatel=self.casove.UKAZATEL_CETNOST_NAD_TRI,
+            zobrazeni=self.casove.ZOBRAZENI_KUMULATIVNI,
+        )
+        kumul_cetnost_radky = {radek[0]: radek for radek in kumul_cetnost.radky}
+        self.assertEqual(kumul_cetnost_radky["01/2024"][2], "0,00")
+        self.assertEqual(kumul_cetnost_radky["02/2024"][2], "nejméně 0,00")
+        self.assertEqual(kumul_cetnost_radky["12/2024"][2], "nejméně 0,00")
+
+        analyza = self.analyzy.sestavit_analyzu_urazovosti(
+            obdobi,
+            rozhodny_den=rozhodny,
+            rezim=self.sluzba.REZIM_HISTORICKA,
+            profil=STANDARDNI_STATISTIKA,
+            cleneni=self.analyzy.CLENENI_MESIC,
+            ukazatel=self.analyzy.UKAZATEL_NAD_TRI,
+            zobrazeni=self.analyzy.ZOBRAZENI_SLOUPCE,
+        )
+        self.assertEqual(analyza.stav, "neuplny")
+        self.assertEqual(analyza.pocet_urazu, 0)
+        self.assertIn("Známé minimum je 0.", analyza.informace)
+        self.assertNotIn("nejsou dostupné žádné jednotlivé úrazy", analyza.informace)
+
+        from moduly.statistiky.jadro.export_model import (
+            PREHLED_ANALYZY,
+            PREHLED_CASOVE,
+            PREHLED_SOUHRN,
+            MistniVolbyExportu,
+            VyberPrehleduExportu,
+        )
+
+        snimek = self.export.sestavit_snimek_exportu(
+            zacatek=date(2024, 1, 1),
+            konec=date(2024, 12, 31),
+            rozhodny_den=rozhodny,
+            rezim=self.sluzba.REZIM_HISTORICKA,
+            profil=STANDARDNI_STATISTIKA,
+            den_struktury=rozhodny,
+            vyber=(
+                VyberPrehleduExportu(PREHLED_SOUHRN),
+                VyberPrehleduExportu(
+                    PREHLED_CASOVE,
+                    volby=MistniVolbyExportu(
+                        zobrazeni=self.casove.ZOBRAZENI_VYVOJ,
+                        ukazatel=self.casove.UKAZATEL_CETNOST_NAD_TRI,
+                        cleneni=self.casove.CLENENI_MESICNI,
+                    ),
+                ),
+                VyberPrehleduExportu(
+                    PREHLED_ANALYZY,
+                    volby=MistniVolbyExportu(
+                        zobrazeni=self.analyzy.ZOBRAZENI_SLOUPCE,
+                        ukazatel=self.analyzy.UKAZATEL_NAD_TRI,
+                        cleneni=self.analyzy.CLENENI_MESIC,
+                    ),
+                ),
+            ),
+        )
+        souhrn = next(polozka for polozka in snimek.prehledy if polozka.klic == PREHLED_SOUHRN)
+        export_karty = {karta.nazev: karta.hodnota for karta in souhrn.karty}
+        self.assertTrue(export_karty["S DPN delší než 3 dny"].dolni_hranice)
+        self.assertEqual(export_karty["S DPN delší než 3 dny"].hodnota, 0)
+        self.assertTrue(export_karty["Četnost úrazů s DPN delší než 3 dny"].dolni_hranice)
+        self.assertEqual(souhrn.stav, "neuplny")
+        cas = next(polozka for polozka in snimek.prehledy if polozka.klic == PREHLED_CASOVE)
+        export_body = {bod.popisek: bod for bod in cas.grafy[0].rady[0].body}
+        self.assertEqual(export_body["01/2024"].hodnota, 0)
+        self.assertFalse(export_body["01/2024"].dolni_hranice)
+        self.assertTrue(export_body["02/2024"].dolni_hranice)
+        self.assertIsNone(export_body["05/2024"].hodnota)
+        analyza_export = next(
+            polozka for polozka in snimek.prehledy if polozka.klic == PREHLED_ANALYZY
+        )
+        self.assertEqual(analyza_export.stav, "neuplny")
+
+    def test_bez_jmenovatele_neni_cetnost_zname_minimum(self) -> None:
+        self._pripravit(se_vstupy=False)
+        prehled = self.prehled.sestavit_souhrnny_prehled(
+            SledovaneObdobi(date(2024, 1, 1), date(2024, 12, 31)),
+            rozhodny_den=date(2025, 1, 2),
+            rezim=self.sluzba.REZIM_HISTORICKA,
+            profil=STANDARDNI_STATISTIKA,
+        )
+        cetnost = {karta.nazev: karta for karta in prehled.dalsi}[
+            "Četnost úrazů s DPN delší než 3 dny"
+        ]
+        self.assertEqual(cetnost.hodnota, "Nedostupné")
+        self.assertEqual(cetnost.stav, "nedostupny")
+        self.assertNotIn("nejméně", cetnost.hodnota)

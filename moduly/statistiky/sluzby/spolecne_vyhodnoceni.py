@@ -282,6 +282,12 @@ def spocitat_spolecne_vyhodnoceni(
     )
     if vysledek.zakladni.absolutni.metodicky_nejednoznacne:
         uplne = False
+    if not vysledek.zakladni.absolutni.nad_tri_uplny:
+        uplne = False
+        _pridej(
+            duvody,
+            "Hranice DPN delší než 3 dny není u všech úrazů určená.",
+        )
     informace = InformaceVyhodnoceni(
         dostupne=True,
         uplne=uplne,

@@ -34,6 +34,7 @@ from moduly.statistiky.jadro.relativni import (
     DostupnyVysledek,
     ZakladniUkazatele,
     _cetnost,
+    duvod_neuplne_cetnosti,
     _nedostupny,
     _podil_s_dpn,
 )
@@ -286,6 +287,7 @@ def doplnit_vysledek_souhrny(
             prumer,
             koeficient,
             citatel_uplny=citatel_uplny,
+            duvod_neuplny=duvod_neuplne_cetnosti(absolutni, nad_tri=False),
         ),
         cetnost_dpn_delsi_nez_3=_cetnost(
             absolutni.dpn_delsi_nez_3_kalendarni_dny,
@@ -296,6 +298,7 @@ def doplnit_vysledek_souhrny(
                 and absolutni.nad_tri_uplny
                 and absolutni.celkem_uplny
             ),
+            duvod_neuplny=duvod_neuplne_cetnosti(absolutni, nad_tri=True),
         ),
         podil_s_dpn_procenta=_podil_s_dpn(absolutni)
         if absolutni.s_dpn_uplny and absolutni.celkem_uplny
