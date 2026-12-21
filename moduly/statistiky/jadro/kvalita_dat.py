@@ -6,6 +6,7 @@ neopravuje a chybějící volitelný údaj nepovažuje za chybu evidence.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 STAV_UPLNY = "Úplný"
@@ -155,3 +156,116 @@ def kratky_duvod(duvod: str) -> str:
         return KRATKE_DUVODY[duvod]
     text = duvod.rstrip(".")
     return text
+
+
+_STRUCNE_DUVODY_KARET = {
+    "Zobrazené číslo je známé minimum.": "Známé minimum",
+    "Nejednoznačná klasifikace neumožňuje úplný čitatel.": "Nejednoznačná klasifikace",
+    "Průměrnou délku ukončené DPN nelze spojit se souhrnným údajem bez jednotlivých délek.": (
+        "Chybí jednotlivé délky DPN"
+    ),
+    "Pouze aktivní záznamy centrální evidence.": "Jen aktivní zaměstnanci",
+}
+_PREFIXY_STRUCNYCH_DUVODU = (
+    ("Chybí odpracované hodiny za ", "Chybí odpracované hodiny"),
+    ("Chybí počet zaměstnanců za ", "Chybí počet zaměstnanců"),
+    ("Průběžný odhad.", "Průběžný odhad"),
+    ("Období výpočtu:", "Zkrácené období výpočtu"),
+)
+_POPISEK_MESICE = re.compile(r"^(\d{2})/(\d{4})$")
+
+
+def strucny_duvod(duvod: str | None) -> str:
+    """Stručný důvod pro kartu. Podrobný text zůstává mimo kartu."""
+    if not duvod:
+        return ""
+    if duvod in _STRUCNE_DUVODY_KARET:
+        return _STRUCNE_DUVODY_KARET[duvod]
+    if duvod in KRATKE_DUVODY:
+        return KRATKE_DUVODY[duvod]
+    for prefix, strucny in _PREFIXY_STRUCNYCH_DUVODU:
+        if duvod.startswith(prefix):
+            return strucny
+    return kratky_duvod(duvod)
+
+
+def popisek_mesice(rok: int, mesic: int) -> str:
+    return f"{mesic:02d}/{rok}"
+
+
+def _nasledujici_mesic(rok: int, mesic: int) -> tuple[int, int]:
+    if mesic == 12:
+        return rok + 1, 1
+    return rok, mesic + 1
+
+
+def text_intervalu_mesicu(
+    mesice: tuple[tuple[int, int], ...] | list[tuple[int, int]],
+) -> str:
+    """Souvislé měsíce sloučí do intervalu. Mezery zůstanou oddělené."""
+    serazene = sorted(set(mesice))
+    if not serazene:
+        return ""
+    skupiny: list[tuple[tuple[int, int], tuple[int, int]]] = []
+    zacatek = predchozi = serazene[0]
+    for aktualni in serazene[1:]:
+        if aktualni == _nasledujici_mesic(*predchozi):
+            predchozi = aktualni
+            continue
+        skupiny.append((zacatek, predchozi))
+        zacatek = predchozi = aktualni
+    skupiny.append((zacatek, predchozi))
+    casti = []
+    for prvni, posledni in skupiny:
+        if prvni == posledni:
+            casti.append(popisek_mesice(*prvni))
+        else:
+            casti.append(f"{popisek_mesice(*prvni)}–{popisek_mesice(*posledni)}")
+    return ", ".join(casti)
+
+
+def _klic_mesice(identifikace: str) -> tuple[int, int] | None:
+    shoda = _POPISEK_MESICE.match(identifikace)
+    if shoda is None:
+        return None
+    mesic = int(shoda.group(1))
+    rok = int(shoda.group(2))
+    if mesic < 1 or mesic > 12:
+        return None
+    return rok, mesic
+
+
+def sloucene_mesicni_nalezy(
+    nalezy: tuple[NalezKvality, ...],
+) -> tuple[NalezKvality, ...]:
+    """Pro zobrazení sloučí souvislé měsíce se stejným stavem a důvody."""
+    if not nalezy or any(_klic_mesice(nalez.identifikace) is None for nalez in nalezy):
+        return nalezy
+    serazene = sorted(nalezy, key=lambda nalez: _klic_mesice(nalez.identifikace) or (0, 0))
+    vysledek: list[NalezKvality] = []
+    skupina = [serazene[0]]
+    for nalez in serazene[1:]:
+        predchozi = _klic_mesice(skupina[-1].identifikace)
+        aktualni = _klic_mesice(nalez.identifikace)
+        if (
+            predchozi is not None
+            and aktualni == _nasledujici_mesic(*predchozi)
+            and nalez.stav == skupina[0].stav
+            and nalez.duvody == skupina[0].duvody
+        ):
+            skupina.append(nalez)
+            continue
+        vysledek.append(_nalez_intervalu(skupina))
+        skupina = [nalez]
+    vysledek.append(_nalez_intervalu(skupina))
+    return tuple(vysledek)
+
+
+def _nalez_intervalu(skupina: list[NalezKvality]) -> NalezKvality:
+    klice = [_klic_mesice(nalez.identifikace) for nalez in skupina]
+    mesice = [klic for klic in klice if klic is not None]
+    return NalezKvality(
+        text_intervalu_mesicu(mesice),
+        skupina[0].stav,
+        skupina[0].duvody,
+    )

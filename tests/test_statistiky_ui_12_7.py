@@ -359,7 +359,8 @@ class StatistikyUi127Test(unittest.TestCase):
         )
         self.assertEqual(panel.prehled.karty[0].hodnota.text(), "1")
         self.assertIn("Úplný", panel.prehled.karty[0].stav.text())
-        self.assertIn("podle data uznání", panel.prehled.karty[0].toolTip())
+        self.assertIn("podle data uznání", panel.prehled.stav.text())
+        self.assertNotIn("podle data uznání", panel.prehled.karty[0].toolTip())
         self.assertEqual(
             panel.prehled.tabulka.item(0, 0).toolTip(),
             panel.prehled.tabulka.item(0, 0).text(),

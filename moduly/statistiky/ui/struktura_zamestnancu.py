@@ -167,6 +167,8 @@ class StrukturaZamestnancuPanel(QWidget):
         for karta in self.karty:
             karta.hodnota.setText("—")
             karta.stav.setText("")
+            karta.setToolTip("")
+            karta.stav.setToolTip("")
 
     def _rozmistnit_karty(self) -> None:
         sirka = max(self.width(), 1)

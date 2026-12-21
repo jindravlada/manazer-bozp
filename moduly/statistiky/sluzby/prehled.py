@@ -683,7 +683,9 @@ def _popisek_mesice(rok: int, mesic: int) -> str:
 
 
 def _seznam_mesicu(mesice: tuple[tuple[int, int], ...] | list[tuple[int, int]]) -> str:
-    return ", ".join(_popisek_mesice(rok, mesic) for rok, mesic in mesice)
+    from moduly.statistiky.jadro.kvalita_dat import text_intervalu_mesicu
+
+    return text_intervalu_mesicu(mesice)
 
 
 def _datum_text(den: date) -> str:

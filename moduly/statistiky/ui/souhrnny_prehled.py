@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from moduly.statistiky.jadro.kvalita_dat import strucny_duvod
 from moduly.statistiky.jadro.modely import SledovaneObdobi
 from moduly.statistiky.jadro.profil import StatistickyProfil
 from moduly.statistiky.sluzby.prehled import (
@@ -42,7 +43,7 @@ class _KartaUkazatele(QFrame):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("ContentCard")
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         layout = QVBoxLayout(self)
         self.nazev = QLabel()
         self.nazev.setObjectName("MutedText")
@@ -51,6 +52,8 @@ class _KartaUkazatele(QFrame):
         self.hodnota.setObjectName("PageTitle")
         self.stav = QLabel()
         self.stav.setObjectName("MutedText")
+        self.stav.setWordWrap(True)
+        self.stav.setMinimumHeight(36)
         layout.addWidget(self.nazev)
         layout.addWidget(self.hodnota)
         layout.addWidget(self.stav)
@@ -59,10 +62,16 @@ class _KartaUkazatele(QFrame):
         self.nazev.setText(ukazatel.nazev)
         self.hodnota.setText(ukazatel.hodnota)
         text = _STAV_TEXT.get(ukazatel.stav, ukazatel.stav)
-        if ukazatel.duvod:
-            text = f"{text}. {ukazatel.duvod}"
+        strucny = strucny_duvod(ukazatel.duvod)
+        if strucny:
+            text = f"{text}. {strucny}"
         self.stav.setText(text)
         self.stav.setWordWrap(True)
+        podrobne = (ukazatel.duvod or "").strip()
+        self.setToolTip(podrobne)
+        self.stav.setToolTip(podrobne)
+        self.nazev.setToolTip(podrobne)
+        self.hodnota.setToolTip(podrobne)
         self.setProperty("stav", ukazatel.stav)
         tmavy = self.palette().window().color().lightness() < 128
         barvy = {
@@ -139,6 +148,7 @@ class SouhrnnyPrehledPanel(QWidget):
     ) -> None:
         if zacatek > konec:
             self.stav_prehledu.setText("Začátek sledovaného období nesmí být po jeho konci.")
+            self.stav_prehledu.setToolTip("")
             return
         prehled = sestavit_souhrnny_prehled(
             SledovaneObdobi(zacatek, konec),
@@ -160,9 +170,12 @@ class SouhrnnyPrehledPanel(QWidget):
 
     def zneplatnit(self) -> None:
         self.stav_prehledu.setText("")
+        self.stav_prehledu.setToolTip("")
         for karta in (*self._karty, *self._dalsi):
             karta.hodnota.setText("—")
             karta.stav.setText("")
+            karta.setToolTip("")
+            karta.stav.setToolTip("")
         for graf in (
             self.graf_urazu,
             self.graf_cetnosti,
@@ -190,14 +203,14 @@ class SouhrnnyPrehledPanel(QWidget):
             self.stav_prehledu.setText("Výsledky jsou dostupné a úplné.")
         elif uplne:
             self.stav_prehledu.setText("Výsledky jsou dostupné. Sledované období je průběžné.")
+        elif prubezne:
+            self.stav_prehledu.setText(
+                "Výsledky jsou dostupné, ale nejsou úplné. Sledované období je průběžné."
+            )
         else:
-            duvody = " ".join(duvody_casti) if duvody_casti else "Některé údaje nejsou úplné."
-            if prubezne:
-                self.stav_prehledu.setText(
-                    f"Výsledky jsou dostupné, ale nejsou úplné. Sledované období je průběžné. {duvody}"
-                )
-            else:
-                self.stav_prehledu.setText(f"Výsledky jsou dostupné, ale nejsou úplné. {duvody}")
+            self.stav_prehledu.setText("Výsledky jsou dostupné, ale nejsou úplné.")
+        podrobnosti = " ".join(duvody_casti)
+        self.stav_prehledu.setToolTip(podrobnosti)
         for karta, ukazatel in zip(self._karty, prehled.karty, strict=True):
             karta.nastavit(ukazatel)
         for karta, ukazatel in zip(self._dalsi, prehled.dalsi, strict=True):

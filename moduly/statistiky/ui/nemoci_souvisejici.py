@@ -153,6 +153,8 @@ class NemociPrehledPanel(QWidget):
         for karta in self.karty:
             karta.hodnota.setText("—")
             karta.stav.setText("")
+            karta.setToolTip("")
+            karta.stav.setToolTip("")
 
     def _ukazat_ukazatel(self) -> None:
         viditelne = (self.zobrazeni.currentData() or ZOBRAZENI_PREHLED) != ZOBRAZENI_PREHLED
@@ -197,7 +199,6 @@ class NemociPrehledPanel(QWidget):
             self._ukazat_karty(True)
             for karta, ukazatel in zip(self.karty, prehled.karty, strict=True):
                 karta.nastavit(ukazatel)
-                karta.setToolTip(self._tooltip_karty(ukazatel, prehled.informace))
             self._rozmistnit_karty()
         elif prehled.zobrazeni == ZOBRAZENI_MEZIROCNI:
             self._ukazat_karty(False)
@@ -256,19 +257,6 @@ class NemociPrehledPanel(QWidget):
             self._karty_mrizka.takeAt(0)
         for index, karta in enumerate(self.karty):
             self._karty_mrizka.addWidget(karta, index // sloupce, index % sloupce)
-
-    def _tooltip_karty(self, ukazatel, informace: str) -> str:
-        stav = {
-            "uplny": "Úplný",
-            "neuplny": "Neúplný",
-            "prubezny": "Průběžný",
-            "nedostupny": "Nedostupný",
-        }.get(ukazatel.stav, ukazatel.stav)
-        casti = [ukazatel.nazev, f"Hodnota: {ukazatel.hodnota}", f"Stav: {stav}"]
-        if ukazatel.duvod:
-            casti.append(ukazatel.duvod)
-        casti.append(informace)
-        return "\n".join(casti)
 
     def _naplnit_tabulku(
         self,

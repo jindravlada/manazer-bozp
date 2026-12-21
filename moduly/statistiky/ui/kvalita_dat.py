@@ -31,11 +31,13 @@ from moduly.kniha_urazu.ui.accident_dialog import AccidentDialog
 from moduly.nastaveni.sluzby.settings_service import settings_service
 from moduly.nastaveni.ui.thp_worker_dialog import ThpWorkerDialog
 from moduly.statistiky.jadro.kvalita_dat import (
+    OBLAST_VSTUPY,
     OBLAST_ZAMESTNANCI,
     OBLASTI,
     POZNAMKA_DIAGNOSTIKA,
     OblastKvality,
     kratky_duvod,
+    sloucene_mesicni_nalezy,
 )
 from moduly.statistiky.jadro.modely import SledovaneObdobi
 from moduly.statistiky.jadro.profil import StatistickyProfil
@@ -78,6 +80,10 @@ class _KartaKvality(_KartaUkazatele):
         if not neutralni:
             return
         self.stav.setText("")
+        self.setToolTip("")
+        self.stav.setToolTip("")
+        self.nazev.setToolTip("")
+        self.hodnota.setToolTip("")
         tmavy = self.palette().window().color().lightness() < 128
         popredi, pozadi = ("#d1d5db", "#374151") if tmavy else ("#4b5563", "#f3f4f6")
         self.setStyleSheet(
@@ -205,6 +211,8 @@ class KvalitaDatPanel(QWidget):
         for karta in self.karty:
             karta.hodnota.setText("—")
             karta.stav.setText("")
+            karta.setToolTip("")
+            karta.stav.setToolTip("")
 
     def _zmena_oblasti(self) -> None:
         if (
@@ -359,8 +367,13 @@ class KvalitaDatPanel(QWidget):
         self.tabulka.clear()
         self.tabulka.setColumnCount(len(sloupce))
         self.tabulka.setHorizontalHeaderLabels(list(sloupce))
-        self.tabulka.setRowCount(len(oblast.nalezy))
-        for radek, nalez in enumerate(oblast.nalezy):
+        nalezy = (
+            sloucene_mesicni_nalezy(oblast.nalezy)
+            if oblast.klic == OBLAST_VSTUPY
+            else oblast.nalezy
+        )
+        self.tabulka.setRowCount(len(nalezy))
+        for radek, nalez in enumerate(nalezy):
             hodnoty = (nalez.identifikace, nalez.stav, "; ".join(nalez.duvody))
             for sloupec, hodnota in enumerate(hodnoty):
                 polozka = QTableWidgetItem(hodnota)
