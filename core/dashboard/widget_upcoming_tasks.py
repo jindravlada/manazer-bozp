@@ -46,6 +46,7 @@ from core.dashboard.attention_service import get_attention_items
 from core.dashboard.widget_accident_duties import (
     polozky_bez_nevyizenych_povinnosti_urazu,
 )
+from core.dashboard.vyska_radku_tabulky import VyskaRadkuTabulky
 from core.dashboard.widget_base import DashboardPanel
 from core.widgets.typed_table_sort import (
     create_typed_item,
@@ -137,6 +138,7 @@ class UpcomingTasksWidget(DashboardPanel):
         self.table.doubleClicked.connect(self._open_selected)
         self.table.itemSelectionChanged.connect(self._update_open_button)
         enable_typed_sorting(self.table)
+        self._vyska_radku = VyskaRadkuTabulky(self.table, COL_TITLE)
         # Výchozí řazení Termín → Priorita (nejstarší / po termínu nahoře).
         self.table.horizontalHeader().setSortIndicator(
             COL_DUE,
@@ -329,7 +331,7 @@ class UpcomingTasksWidget(DashboardPanel):
 
         if items:
             self.table.sortItems(COL_DUE, Qt.SortOrder.AscendingOrder)
-        self.table.resizeRowsToContents()
+        self._vyska_radku.po_naplneni()
         self._update_open_button()
 
     def _format_due_text(self, attention: AttentionItem, now: datetime) -> str:

@@ -30,6 +30,7 @@ from core.dashboard.attention_item import (
     priority_sort_rank,
 )
 from core.dashboard.attention_service import get_attention_items
+from core.dashboard.vyska_radku_tabulky import VyskaRadkuTabulky
 from core.dashboard.widget_base import DashboardPanel
 from core.theme.status_colors import STATUS_DONE_TEXT
 from core.widgets.typed_table_sort import (
@@ -222,6 +223,7 @@ class AccidentDutiesWidget(DashboardPanel):
         self.table.doubleClicked.connect(self._open_selected)
         self.table.itemSelectionChanged.connect(self._update_open_button)
         enable_typed_sorting(self.table)
+        self._vyska_radku = VyskaRadkuTabulky(self.table, COL_TITLE)
         self.table.horizontalHeader().setSortIndicator(
             COL_DUE,
             Qt.SortOrder.AscendingOrder,
@@ -332,5 +334,5 @@ class AccidentDutiesWidget(DashboardPanel):
                 self.table.setItem(row, COL_SOURCE, source_item)
         if items:
             self.table.sortItems(COL_DUE, Qt.SortOrder.AscendingOrder)
-        self.table.resizeRowsToContents()
+        self._vyska_radku.po_naplneni()
         self._update_open_button()
