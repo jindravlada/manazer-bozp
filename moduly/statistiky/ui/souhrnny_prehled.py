@@ -21,6 +21,7 @@ from moduly.statistiky.jadro.kvalita_dat import strucny_duvod
 from moduly.statistiky.jadro.modely import SledovaneObdobi
 from moduly.statistiky.jadro.profil import StatistickyProfil
 from moduly.statistiky.sluzby.prehled import (
+    NAZEV_GRAFU_KUMULATIVNI_CETNOSTI,
     STAV_NEDOSTUPNY_ZOBRAZENI,
     STAV_NEUPLNY_ZOBRAZENI,
     STAV_PRUBEZNY_ZOBRAZENI,
@@ -123,7 +124,7 @@ class SouhrnnyPrehledPanel(QWidget):
         layout.addWidget(grafy_nadpis)
         self._grafy_mrizka = QGridLayout()
         self.graf_urazu = GrafPrehledu("Vývoj pracovní úrazovosti v čase")
-        self.graf_cetnosti = GrafPrehledu("Kumulativní četnost a stanovený cíl")
+        self.graf_cetnosti = GrafPrehledu(NAZEV_GRAFU_KUMULATIVNI_CETNOSTI)
         self.graf_dnu = GrafPrehledu("Vývoj počtu dnů DPN")
         self.graf_organizace = GrafPrehledu("Pracovní úrazy podle organizačního zařazení")
         layout.addLayout(self._grafy_mrizka)

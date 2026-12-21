@@ -73,6 +73,8 @@ STAV_NEUPLNY_ZOBRAZENI = "neuplny"
 STAV_PRUBEZNY_ZOBRAZENI = "prubezny"
 STAV_NEDOSTUPNY_ZOBRAZENI = "nedostupny"
 
+NAZEV_GRAFU_KUMULATIVNI_CETNOSTI = "Kumulativní četnost všech pracovních úrazů"
+
 NEUVEDENE_PRACOVISTE = "Neuvedeno"
 _DVE_MISTA = Decimal("0.01")
 

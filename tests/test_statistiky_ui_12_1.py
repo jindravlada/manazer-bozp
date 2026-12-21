@@ -11,6 +11,7 @@ import shutil
 import tempfile
 import unittest
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
 
@@ -176,7 +177,10 @@ class StatistikyUiTest(unittest.TestCase):
         self.assertNotEqual(page._dalsi[7].hodnota.text(), "0")
         self.assertNotEqual(page._dalsi[8].hodnota.text(), "0")
         self.assertEqual(page.graf_urazu._nadpis, "Vývoj pracovní úrazovosti v čase")
-        self.assertEqual(page.graf_cetnosti._nadpis, "Kumulativní četnost a stanovený cíl")
+        self.assertEqual(
+            page.graf_cetnosti._nadpis,
+            "Kumulativní četnost všech pracovních úrazů",
+        )
         self.assertEqual(page.graf_dnu._nadpis, "Vývoj počtu dnů DPN")
         self.assertEqual(
             page.graf_organizace._nadpis,
@@ -201,6 +205,59 @@ class StatistikyUiTest(unittest.TestCase):
         page.resize(520, 700)
         page._rozmistnit()
         self.assertEqual(page._karty_mrizka.itemAtPosition(0, 1), None)
+        page.deleteLater()
+
+    def test_graf_kumulativni_cetnosti_sjednoti_nazev_a_cil_vsech_urazu(self) -> None:
+        from moduly.statistiky.jadro.modely import SledovaneObdobi
+        from moduly.statistiky.jadro.profil import STANDARDNI_STATISTIKA
+        from moduly.statistiky.sluzby.prehled import (
+            NAZEV_GRAFU_KUMULATIVNI_CETNOSTI,
+            sestavit_souhrnny_prehled,
+        )
+        from moduly.statistiky.sluzby.spolecne_vyhodnoceni import REZIM_SPOLECNA
+        from moduly.statistiky.sluzby.statisticke_zazemi import (
+            ulozit_mesicni_vstup,
+            ulozit_rocni_cil,
+        )
+        from moduly.statistiky.ui.okno_grafu import otevrit_maximalizovany_graf
+
+        self._create()
+        for mesic in range(1, 13):
+            ulozit_mesicni_vstup(
+                2026,
+                mesic,
+                prumerny_pocet_zamestnancu=Decimal("10"),
+                odpracovane_hodiny=1600,
+            )
+        ulozit_rocni_cil(
+            2026,
+            cetnost_vsech=Decimal("4.5"),
+            cetnost_s_dpn=Decimal("9.9"),
+            cetnost_dpn_delsi_nez_3=Decimal("1.1"),
+        )
+        page = self.page_module.StatistikyPage(dnes=self.dnes)
+        page.refresh()
+        self.assertEqual(page.graf_cetnosti._nadpis, NAZEV_GRAFU_KUMULATIVNI_CETNOSTI)
+        self.assertEqual(page.graf_cetnosti.chart().title(), NAZEV_GRAFU_KUMULATIVNI_CETNOSTI)
+        self.assertEqual(page.graf_cetnosti._cil, 4.5)
+        self.assertEqual(page.graf_urazu._nadpis, "Vývoj pracovní úrazovosti v čase")
+        self.assertEqual(page.graf_dnu._nadpis, "Vývoj počtu dnů DPN")
+        prehled = sestavit_souhrnny_prehled(
+            SledovaneObdobi(date(2026, 1, 1), self.dnes),
+            rozhodny_den=self.dnes,
+            rezim=REZIM_SPOLECNA,
+            profil=STANDARDNI_STATISTIKA,
+        )
+        self.assertEqual(prehled.cil_cetnosti, Decimal("4.5"))
+        self.assertNotEqual(prehled.cil_cetnosti, Decimal("9.9"))
+        self.assertNotEqual(prehled.cil_cetnosti, Decimal("1.1"))
+        okno = otevrit_maximalizovany_graf(page.graf_cetnosti)
+        QApplication.processEvents()
+        self.assertEqual(okno.windowTitle(), NAZEV_GRAFU_KUMULATIVNI_CETNOSTI)
+        self.assertEqual(okno.graf._nadpis, NAZEV_GRAFU_KUMULATIVNI_CETNOSTI)
+        self.assertEqual(okno.graf.chart().title(), NAZEV_GRAFU_KUMULATIVNI_CETNOSTI)
+        self.assertEqual(okno.graf._cil, 4.5)
+        okno.close()
         page.deleteLater()
 
     def test_qtcharts_je_dostupne_pro_linux_i_windows_balicek(self) -> None:

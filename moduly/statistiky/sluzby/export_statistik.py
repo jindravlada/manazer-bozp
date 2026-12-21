@@ -100,6 +100,7 @@ from moduly.statistiky.sluzby.nemoci_prehled import (
     sestavit_prehled_nemoci,
 )
 from moduly.statistiky.sluzby.prehled import (
+    NAZEV_GRAFU_KUMULATIVNI_CETNOSTI,
     STAV_NEDOSTUPNY_ZOBRAZENI,
     STAV_NEUPLNY_ZOBRAZENI,
     STAV_PRUBEZNY_ZOBRAZENI,
@@ -522,7 +523,7 @@ def _souhrn(
         _graf_bodu("vyvoj_urazu", "Vývoj počtu pracovních úrazů", TYP_GRAFU_CARA, JEDNOTKA_POCET, prehled.vyvoj_urazu),
         _graf_bodu(
             "kumulativni_cetnost",
-            "Kumulativní četnost",
+            NAZEV_GRAFU_KUMULATIVNI_CETNOSTI,
             TYP_GRAFU_CARA,
             JEDNOTKA_CETNOST,
             prehled.kumulativni_cetnost,

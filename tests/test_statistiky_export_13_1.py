@@ -224,6 +224,34 @@ class StatistikyExport131Test(unittest.TestCase):
         )
         page.deleteLater()
 
+    def test_export_kumulativni_cetnosti_sjednoti_nazev_a_cil_vsech_urazu(self) -> None:
+        from moduly.statistiky.sluzby.prehled import NAZEV_GRAFU_KUMULATIVNI_CETNOSTI
+
+        self._create()
+        for mesic in range(1, 13):
+            self.zazemi.ulozit_mesicni_vstup(
+                2026,
+                mesic,
+                prumerny_pocet_zamestnancu=Decimal("10"),
+                odpracovane_hodiny=1600,
+            )
+        self.zazemi.ulozit_rocni_cil(
+            2026,
+            cetnost_vsech=Decimal("4.5"),
+            cetnost_s_dpn=Decimal("9.9"),
+            cetnost_dpn_delsi_nez_3=Decimal("1.1"),
+        )
+        snimek = self._snimek()
+        souhrn = self._prehled(snimek, PREHLED_SOUHRN)
+        graf = next(polozka for polozka in souhrn.grafy if polozka.klic == "kumulativni_cetnost")
+        self.assertEqual(graf.nazev, NAZEV_GRAFU_KUMULATIVNI_CETNOSTI)
+        self.assertEqual(graf.rady[0].nazev, NAZEV_GRAFU_KUMULATIVNI_CETNOSTI)
+        self.assertEqual(graf.cil, Decimal("4.5"))
+        self.assertNotEqual(graf.cil, Decimal("9.9"))
+        self.assertNotEqual(graf.cil, Decimal("1.1"))
+        self.assertEqual(souhrn.grafy[0].nazev, "Vývoj počtu pracovních úrazů")
+        self.assertEqual(souhrn.grafy[2].nazev, "Vývoj dnů DPN")
+
     def test_casova_analyza_zachova_puvodni_hodnoty_bodu(self) -> None:
         self._create()
         volby = MistniVolbyExportu(zobrazeni="vyvoj", ukazatel="celkem", cleneni="mesicni")
