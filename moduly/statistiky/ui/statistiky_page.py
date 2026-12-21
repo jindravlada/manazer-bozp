@@ -1,7 +1,8 @@
 """Stránka modulu Statistiky a přehledy.
 
-Společné filtry platí pro analytické záložky. Nastavení a struktura
-zaměstnanců je nezobrazují. Souhrnný přehled zůstává z etapy 12.1.
+Společné filtry platí pro analytické záložky. Na záložkách bez těchto
+filtrů zůstane horní řádek viditelný a neaktivní. Souhrnný přehled
+zůstává z etapy 12.1.
 """
 
 from __future__ import annotations
@@ -289,6 +290,13 @@ class StatistikyPage(QWidget):
             parent = parent.parentWidget()
         return self.height()
 
+    def _vyska_filtru(self) -> int:
+        sirka = max(1, self.ovladani.width())
+        vyska = self.ovladani.heightForWidth(sirka)
+        if vyska > 0:
+            return vyska
+        return max(self.ovladani.minimumHeight(), self.ovladani.sizeHint().height())
+
     def _upravit_vysku_nastaveni(self) -> None:
         if ZALOZKY[self.tabs.currentIndex()] != "Nastavení":
             if self.tabs.maximumHeight() != 16777215:
@@ -296,6 +304,8 @@ class StatistikyPage(QWidget):
             return
         zahlavi = max(self.nadpis.height(), self.export_btn.height()) + self.layout().contentsMargins().top()
         zahlavi += self.layout().contentsMargins().bottom() + self.layout().spacing()
+        if self.ovladani.isVisible():
+            zahlavi += self._vyska_filtru() + self.layout().spacing()
         dostupna = max(1, self._vyska_viewportu() - zahlavi)
         panel = self.nastaveni.tabs.currentWidget()
         obsah = self.nastaveni.tabs.tabBar().sizeHint().height() + 8
@@ -674,12 +684,19 @@ class StatistikyPage(QWidget):
         if ZALOZKY[index] == "Souhrnný přehled":
             self._rozmistnit()
 
-    def _prizpusobit_filtry(self) -> None:
+    def _filtry_aktivni(self) -> bool:
         nazev = ZALOZKY[self.tabs.currentIndex()]
-        skryt = nazev in _BEZ_FILTRU or (
-            nazev == "Kvalita dat" and self.kvalita.oblast_zamestnancu()
-        )
-        self.ovladani.setVisible(not skryt)
+        if nazev in _BEZ_FILTRU:
+            return False
+        if nazev == "Kvalita dat" and self.kvalita.oblast_zamestnancu():
+            return False
+        return True
+
+    def _prizpusobit_filtry(self) -> None:
+        self.ovladani.setVisible(True)
+        aktivni = self._filtry_aktivni()
+        self.ovladani.setEnabled(aktivni)
+        self.prepocitat_btn.setEnabled(aktivni)
 
     def _zmena_podzalozky_nastaveni(self, _index: int) -> None:
         self._upravit_vysku_nastaveni()

@@ -183,7 +183,7 @@ class StatistikyStrukturaZamestnancu128BTest(unittest.TestCase):
         self.assertNotIn("Provoz Sever / Hala A", organizace)
         self.assertEqual(self.zazemi.nacti_mesicni_vstupy(), ())
 
-    def test_zalozka_je_jen_ke_cteni_a_skryva_filtry(self) -> None:
+    def test_zalozka_je_jen_ke_cteni_a_zneaktivni_filtry(self) -> None:
         self.settings.save_worker(
             first_name="Jan",
             last_name="Novák",
@@ -197,7 +197,9 @@ class StatistikyStrukturaZamestnancu128BTest(unittest.TestCase):
         self._app.processEvents()
         page.tabs.setCurrentIndex(ZALOZKY.index("Struktura zaměstnanců"))
         self._app.processEvents()
-        self.assertTrue(page.ovladani.isHidden())
+        self.assertFalse(page.ovladani.isHidden())
+        self.assertFalse(page.ovladani.isEnabled())
+        self.assertFalse(page.prepocitat_btn.isEnabled())
         panel = page.struktura
         self.assertIn("19.12.2026", panel.stav.text())
         self.assertEqual(panel.karty[0].hodnota.text(), "1")

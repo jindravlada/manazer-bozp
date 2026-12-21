@@ -548,8 +548,10 @@ class StatistikyUi123Test(unittest.TestCase):
 
         title_souhrn = self._umisteni(page.nadpis, page)
         vyska_title = page.nadpis.height()
+        y_zalozek = self._umisteni(page.tabs.tabBar(), page).y()
         self.assertLessEqual(title_souhrn.y(), 16)
         self.assertLessEqual(vyska_title, 32)
+        self.assertGreaterEqual(y_zalozek, page.ovladani.y() + page.ovladani.height())
 
         for _ in range(3):
             page.tabs.setCurrentIndex(ZALOZKY.index("Nastavení"))
@@ -564,7 +566,8 @@ class StatistikyUi123Test(unittest.TestCase):
                 panel_pos = self._umisteni(panel, page)
                 self.assertEqual(title.y(), title_souhrn.y())
                 self.assertEqual(page.nadpis.height(), vyska_title)
-                self.assertLessEqual(tabbar.y(), title.y() + page.nadpis.height() + 12)
+                self.assertEqual(tabbar.y(), y_zalozek)
+                self.assertFalse(page.ovladani.isHidden())
                 self.assertLessEqual(inner.y(), tabbar.y() + page.tabs.tabBar().height() + 12)
                 self.assertLessEqual(panel_pos.y(), inner.y() + page.nastaveni.tabs.tabBar().height() + 12)
                 self.assertGreaterEqual(panel_pos.y(), inner.y())
@@ -586,16 +589,13 @@ class StatistikyUi123Test(unittest.TestCase):
 
             scroll.resize(1100, 700)
             QApplication.processEvents()
+            y_po_zmene_sirky = self._umisteni(page.tabs.tabBar(), page).y()
             page.tabs.setCurrentIndex(ZALOZKY.index("Nastavení"))
             QApplication.processEvents()
             self.assertEqual(self._umisteni(page.nadpis, page).y(), title_souhrn.y())
             self.assertEqual(page.nadpis.height(), vyska_title)
-            self.assertLessEqual(
-                self._umisteni(page.tabs.tabBar(), page).y(),
-                self._umisteni(page.nadpis, page).y()
-                + max(page.nadpis.height(), page.export_btn.height())
-                + 12,
-            )
+            self.assertEqual(self._umisteni(page.tabs.tabBar(), page).y(), y_po_zmene_sirky)
+            self.assertFalse(page.ovladani.isHidden())
             scroll.resize(1280, 800)
             QApplication.processEvents()
             sirka = page.width()
