@@ -29,7 +29,7 @@ from moduly.statistiky.sluzby.analyzy_urazovosti import (
     CLENENI_DELKA,
     CLENENI_DEN,
     CLENENI_HODINA,
-    CLENENI_MISTO,
+    CLENENI_CHARAKTERISTIKA,
     CLENENI_ORGANIZACE,
     CLENENI_POHLAVI,
     CLENENI_PROFESE,
@@ -121,6 +121,7 @@ class StatistikyUi125Test(unittest.TestCase):
             "cz_isco_nazev": "Seřizovači a obsluha obráběcích strojů",
             "zdroj_urazu": "12 Stroje",
             "misto_urazu": "Dílna",
+            "charakteristika_pracoviste": "Výrobní prostory",
             "datum_narozeni": date(1990, 1, 1),
             "den_vzniku_pravniho_vztahu": date(2020, 1, 1),
         }
@@ -153,6 +154,8 @@ class StatistikyUi125Test(unittest.TestCase):
         nazvy = [nazev for _klic, nazev in CLENENI]
         self.assertIn("Měsíc v roce", nazvy)
         self.assertIn("Doba od začátku směny", nazvy)
+        self.assertIn("Charakteristika pracoviště", nazvy)
+        self.assertNotIn("Místo úrazu", nazvy)
         self.assertEqual(len(CLENENI), 16)
         self.assertNotIn(ZOBRAZENI_KOLAC, povolena_zobrazeni(CLENENI_ZDROJ))
         self.assertIn(ZOBRAZENI_KOLAC, povolena_zobrazeni(CLENENI_POHLAVI))
@@ -201,9 +204,9 @@ class StatistikyUi125Test(unittest.TestCase):
         analyza = self._analyza(cleneni=CLENENI_VEK)
         self.assertEqual(self._radek(analyza, "dospělí")[1], "1")
 
-    def test_historicke_misto_a_hodina_jsou_nezjistene(self) -> None:
+    def test_historicka_charakteristika_a_hodina_jsou_nezjistene(self) -> None:
         self.zazemi.ulozit_hranici_zive_evidence(date(2026, 1, 1))
-        davka = self.historicka.zalozit_davku("bez mista")
+        davka = self.historicka.zalozit_davku("bez charakteristiky")
         self.historicka.ulozit_historicky_uraz(
             davka_id=davka,
             rok_vzniku=2025,
@@ -212,13 +215,14 @@ class StatistikyUi125Test(unittest.TestCase):
             dpn_stav="Ano",
             dpn_od=date(2025, 3, 11),
             dpn_do=date(2025, 3, 20),
+            misto_urazu="sklad materiálu",
         )
-        misto = sestavit_analyzu_urazovosti(
+        charakteristika = sestavit_analyzu_urazovosti(
             SledovaneObdobi(date(2025, 1, 1), date(2025, 12, 31)),
             rozhodny_den=self.dnes,
             rezim=REZIM_HISTORICKA,
             profil=STANDARDNI_STATISTIKA,
-            cleneni=CLENENI_MISTO,
+            cleneni=CLENENI_CHARAKTERISTIKA,
             ukazatel=UKAZATEL_CELKEM,
             zobrazeni=ZOBRAZENI_SLOUPCE,
         )
@@ -231,8 +235,95 @@ class StatistikyUi125Test(unittest.TestCase):
             ukazatel=UKAZATEL_CELKEM,
             zobrazeni=ZOBRAZENI_SLOUPCE,
         )
-        self.assertEqual(self._radek(misto, NEZJISTENO)[1], "1")
+        self.assertEqual(self._radek(charakteristika, NEZJISTENO)[1], "1")
+        self.assertFalse(
+            any(radek[0] == "sklad materiálu" for radek in charakteristika.radky)
+        )
+        self.assertEqual(
+            charakteristika.nazev_grafu,
+            "Pracovní úrazy podle charakteristiky pracoviště",
+        )
         self.assertEqual(self._radek(hodina, NEZJISTENO)[1], "1")
+
+    def test_charakteristika_pracoviste_cte_zivou_i_historickou_evidenci(self) -> None:
+        self._create(
+            charakteristika_pracoviste="Výrobní prostory",
+            misto_urazu="Dílna",
+            workplace_name="Hala A",
+        )
+        ziva = self._analyza(cleneni=CLENENI_CHARAKTERISTIKA)
+        self.assertEqual(self._radek(ziva, "Výrobní prostory")[1], "1")
+        self.assertFalse(any(radek[0] == "Dílna" for radek in ziva.radky))
+        self.assertFalse(any(radek[0] == "Hala A" for radek in ziva.radky))
+        self.assertEqual(
+            ziva.nazev_grafu,
+            "Pracovní úrazy podle charakteristiky pracoviště",
+        )
+
+        self.zazemi.ulozit_hranici_zive_evidence(date(2026, 1, 1))
+        davka = self.historicka.zalozit_davku("s charakteristikou a časem")
+        self.historicka.ulozit_historicky_uraz(
+            davka_id=davka,
+            rok_vzniku=2025,
+            datum_vzniku=date(2025, 3, 10),
+            druh_urazu=DRUH_S_DPN_DELSI_NEZ_3,
+            dpn_stav="Ano",
+            dpn_od=date(2025, 3, 11),
+            dpn_do=date(2025, 3, 20),
+            pracoviste="Hala A",
+            charakteristika_pracoviste="výrobní hala",
+            misto_urazu="sklad materiálu",
+            cas_urazu="08:30",
+            doba_od_zacatku_smeny="02:15",
+        )
+        obdobi = SledovaneObdobi(date(2025, 1, 1), date(2025, 12, 31))
+        charakteristika = sestavit_analyzu_urazovosti(
+            obdobi,
+            rozhodny_den=self.dnes,
+            rezim=REZIM_HISTORICKA,
+            profil=STANDARDNI_STATISTIKA,
+            cleneni=CLENENI_CHARAKTERISTIKA,
+            ukazatel=UKAZATEL_CELKEM,
+            zobrazeni=ZOBRAZENI_SLOUPCE,
+        )
+        hodina = sestavit_analyzu_urazovosti(
+            obdobi,
+            rozhodny_den=self.dnes,
+            rezim=REZIM_HISTORICKA,
+            profil=STANDARDNI_STATISTIKA,
+            cleneni=CLENENI_HODINA,
+            ukazatel=UKAZATEL_CELKEM,
+            zobrazeni=ZOBRAZENI_SLOUPCE,
+        )
+        organizace = sestavit_analyzu_urazovosti(
+            obdobi,
+            rozhodny_den=self.dnes,
+            rezim=REZIM_HISTORICKA,
+            profil=STANDARDNI_STATISTIKA,
+            cleneni=CLENENI_ORGANIZACE,
+            ukazatel=UKAZATEL_CELKEM,
+            zobrazeni=ZOBRAZENI_SLOUPCE,
+        )
+        self.assertEqual(self._radek(charakteristika, "výrobní hala")[1], "1")
+        self.assertFalse(any(radek[0] == "Hala A" for radek in charakteristika.radky))
+        self.assertFalse(
+            any(radek[0] == "sklad materiálu" for radek in charakteristika.radky)
+        )
+        self.assertEqual(self._radek(hodina, "08")[1], "1")
+        self.assertEqual(self._radek(hodina, "02")[1], "0")
+        self.assertEqual(self._radek(organizace, "Hala A")[1], "1")
+
+        spolecne = sestavit_analyzu_urazovosti(
+            SledovaneObdobi(date(2025, 1, 1), date(2026, 12, 31)),
+            rozhodny_den=self.dnes,
+            rezim=REZIM_SPOLECNA,
+            profil=STANDARDNI_STATISTIKA,
+            cleneni=CLENENI_CHARAKTERISTIKA,
+            ukazatel=UKAZATEL_CELKEM,
+            zobrazeni=ZOBRAZENI_SLOUPCE,
+        )
+        self.assertEqual(self._radek(spolecne, "Výrobní prostory")[1], "1")
+        self.assertEqual(self._radek(spolecne, "výrobní hala")[1], "1")
 
     def test_delka_zamestnani_cte_uzivatelske_nastaveni(self) -> None:
         self.zazemi.ulozit_kategorie_delky_zamestnani(

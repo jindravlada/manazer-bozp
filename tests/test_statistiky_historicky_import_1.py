@@ -85,9 +85,18 @@ class HistorickyImportTest(unittest.TestCase):
             ).read_text(encoding="utf-8")
         )
         self.assertEqual(schema["properties"]["verze"]["const"], "1.0")
+        self.assertIn("cas_urazu", schema["$defs"]["uraz"]["properties"])
+        self.assertIn("misto_urazu", schema["$defs"]["uraz"]["properties"])
+        self.assertNotIn("cas_urazu", schema["$defs"]["uraz"]["required"])
+        self.assertNotIn("misto_urazu", schema["$defs"]["uraz"]["required"])
         vzor = json.loads(self.vzor.read_text(encoding="utf-8"))
         self.assertEqual(vzor["format"], "manazer-bozp-historicke-urazy")
         self.assertIsNone(vzor["urazy"][0].get("datum_vzniku"))
+        self.assertEqual(vzor["urazy"][0]["cas_urazu"], "08:30")
+        self.assertEqual(vzor["urazy"][0]["misto_urazu"], "sklad materiálu")
+        self.assertNotEqual(vzor["urazy"][0]["misto_urazu"], vzor["urazy"][0]["pracoviste"])
+        self.assertIsNone(vzor["urazy"][1].get("cas_urazu"))
+        self.assertIsNone(vzor["urazy"][1].get("misto_urazu"))
         self.assertIsNone(vzor["souhrny"][0]["pocet_s_dpn"])
         self.assertEqual(vzor["souhrny"][0]["pocet_celkem"], 0)
         balik = self.home / "balik.zip"
@@ -144,6 +153,10 @@ class HistorickyImportTest(unittest.TestCase):
         self.assertEqual(jen_rok.zdroj_urazu, "12")
         self.assertEqual(jen_rok.klasifikace_zdroju, "starší číselník zdrojů")
         self.assertEqual(jen_rok.dpn_delsi_nez_3, "Ano")
+        self.assertEqual(jen_rok.cas_urazu, "08:30")
+        self.assertEqual(jen_rok.misto_urazu, "sklad materiálu")
+        self.assertEqual(jen_rok.pracoviste, "Hala A")
+        self.assertEqual(jen_rok.charakteristika_pracoviste, "výrobní hala")
         bez_delky = [
             polozka
             for polozka in urazy
@@ -152,6 +165,8 @@ class HistorickyImportTest(unittest.TestCase):
         self.assertEqual(bez_delky.dpn_stav, "Ano")
         self.assertEqual(bez_delky.dpn_delsi_nez_3, "Ano")
         self.assertIsNone(bez_delky.znama_delka_dpn)
+        self.assertIsNone(bez_delky.cas_urazu)
+        self.assertIsNone(bez_delky.misto_urazu)
         souhrn = self.evidence.nacti_souhrnne_udaje(davka)[0]
         self.assertEqual(souhrn.pocet_celkem, 0)
         self.assertIsNone(souhrn.pocet_s_dpn)
@@ -241,3 +256,64 @@ class HistorickyImportTest(unittest.TestCase):
         with self.assertRaises(self.sluzba.HistorickyImportChyba):
             self.sluzba.importovat_historicka_data(rozpor)
         self.assertEqual(_pocet(self.database, "historicke_importni_davky"), 1)
+
+    def test_cas_a_misto_zustanou_oddelene_a_starsi_soubor_zustane_platny(self) -> None:
+        starsi = {
+            "format": "manazer-bozp-historicke-urazy",
+            "verze": "1.0",
+            "davka": {"oznaceni": "bez času a místa"},
+            "urazy": [
+                {
+                    "rok_vzniku": 2018,
+                    "pracoviste": "Hala A",
+                    "charakteristika_pracoviste": "výrobní hala",
+                    "doba_od_zacatku_smeny": "13:00",
+                }
+            ],
+        }
+        nahled = self.sluzba.nahled_importu(starsi)
+        self.assertTrue(nahled.platny)
+        davka = self.sluzba.importovat_historicka_data(starsi)
+        ulozeny = self.evidence.nacti_historicke_urazy(davka)[0]
+        self.assertIsNone(ulozeny.cas_urazu)
+        self.assertIsNone(ulozeny.misto_urazu)
+        self.assertEqual(ulozeny.pracoviste, "Hala A")
+        self.assertEqual(ulozeny.charakteristika_pracoviste, "výrobní hala")
+        self.assertEqual(ulozeny.doba_od_zacatku_smeny, "13:00")
+
+        platny = {
+            "format": "manazer-bozp-historicke-urazy",
+            "verze": "1.0",
+            "davka": {"oznaceni": "s časem a místem"},
+            "urazy": [
+                {
+                    "rok_vzniku": 2017,
+                    "cas_urazu": "23:59",
+                    "misto_urazu": "rampa",
+                    "pracoviste": "Hala B",
+                    "doba_od_zacatku_smeny": "13:00",
+                }
+            ],
+        }
+        nahled_platny = self.sluzba.nahled_importu(platny)
+        self.assertTrue(nahled_platny.platny)
+        davka_platna = self.sluzba.importovat_historicka_data(platny)
+        ulozeny_platny = self.evidence.nacti_historicke_urazy(davka_platna)[0]
+        self.assertEqual(ulozeny_platny.cas_urazu, "23:59")
+        self.assertEqual(ulozeny_platny.misto_urazu, "rampa")
+        self.assertEqual(ulozeny_platny.doba_od_zacatku_smeny, "13:00")
+
+        for neplatny_cas in ("8:30", "24:00", "23:60"):
+            spatny = {
+                "format": "manazer-bozp-historicke-urazy",
+                "verze": "1.0",
+                "davka": {"oznaceni": f"špatný čas {neplatny_cas}"},
+                "urazy": [{"rok_vzniku": 2016, "cas_urazu": neplatny_cas}],
+            }
+            nahled_spatny = self.sluzba.nahled_importu(spatny)
+            self.assertFalse(nahled_spatny.platny)
+            self.assertTrue(
+                any("Čas vzniku úrazu" in polozka.zprava for polozka in nahled_spatny.chyby)
+            )
+        self.assertEqual(_pocet(self.database, "historicke_importni_davky"), 2)
+        self.assertEqual(_pocet(self.database, "accidents"), 0)

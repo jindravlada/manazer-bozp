@@ -24,6 +24,8 @@ uveďte jen tehdy, když je historický zdroj opravdu obsahuje.
 
 - Neznámé datum vzniku úrazu nechte prázdné. Nevytvářejte 1. leden
   ani jiný náhradní den.
+- Neznámý čas vzniku úrazu ani neznámé místo vzniku úrazu neodhadujte
+  a nenahrazujte jiným polem.
 - Chybějící počet, délku, hodiny ani průměr nenahrazujte nulou.
   Nulu uveďte jen tehdy, když zdroj říká, že hodnota je nula.
 - Prázdný text nebo vynechané pole znamená chybějící údaj.
@@ -37,6 +39,15 @@ uveďte jen tehdy, když je historický zdroj opravdu obsahuje.
 - Odpracovanou dobu od začátku směny uveďte jako `doba_od_zacatku_smeny`
   ve tvaru `HH:MM`. Vynechané pole nebo `null` znamená nezjištěno.
   Hodnota `00:00` je známá nula. Starší soubory bez tohoto pole zůstanou platné.
+- Čas vzniku úrazu uveďte jako `cas_urazu` ve tvaru `HH:MM` v rozsahu
+  `00:00` až `23:59`. Tento údaj není doba od začátku směny a nesmí se
+  z ní odvozovat. Vynechané pole nebo `null` znamená nezjištěno.
+  Starší soubory bez tohoto pole zůstanou platné.
+- Místo vzniku úrazu uveďte jako `misto_urazu`. Jde o konkrétní místo,
+  kde k úrazu došlo. Není to organizační pracoviště `pracoviste` ani
+  charakteristika pracoviště `charakteristika_pracoviste`. Tyto údaje
+  se navzájem nenahrazují. Vynechané pole nebo `null` znamená nezjištěno.
+  Starší soubory bez tohoto pole zůstanou platné.
 
 ## Klasifikace zdrojů a příčin
 

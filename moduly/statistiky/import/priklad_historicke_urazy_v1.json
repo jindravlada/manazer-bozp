@@ -15,7 +15,10 @@
       "klasifikace_zdroju": "starší číselník zdrojů",
       "pricina_urazu": "31",
       "klasifikace_pricin": "starší číselník příčin",
-      "pracoviste": "Hala A"
+      "pracoviste": "Hala A",
+      "charakteristika_pracoviste": "výrobní hala",
+      "cas_urazu": "08:30",
+      "misto_urazu": "sklad materiálu"
     },
     {
       "rok_vzniku": 2017,

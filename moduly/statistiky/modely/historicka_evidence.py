@@ -124,6 +124,8 @@ class HistorickyPracovniUraz(Base):
     vek_let: Mapped[int | None] = mapped_column(Integer, nullable=True)
     delka_zamestnani_mesice: Mapped[int | None] = mapped_column(Integer, nullable=True)
     doba_od_zacatku_smeny: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    cas_urazu: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    misto_urazu: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class HistorickeDpnObdobi(Base):

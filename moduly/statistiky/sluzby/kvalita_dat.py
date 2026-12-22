@@ -523,8 +523,9 @@ def _urazy_v_obdobi(
                         "cinnost": ulozeny.cinnost_pri_urazu,
                         "zdroj": ulozeny.zdroj_urazu,
                         "pricina": ulozeny.pricina_urazu,
-                        "misto": None,
-                        "cas": None,
+                        "misto": ulozeny.misto_urazu,
+                        "charakteristika": ulozeny.charakteristika_pracoviste,
+                        "cas": ulozeny.cas_urazu,
                         "zsu_stav": ulozeny.zsu_stav,
                         "zsu_datum": ulozeny.zsu_datum,
                         "umrti_stav": ulozeny.umrti_stav,
@@ -572,6 +573,7 @@ def _pridat_zivy(vysledek, polozka, obdobi, rozhodny_den) -> None:
                 "zdroj": polozka.charakteristika.zdroj_urazu,
                 "pricina": polozka.charakteristika.pricina_urazu,
                 "misto": polozka.charakteristika.misto_urazu,
+                "charakteristika": polozka.charakteristika.charakteristika_pracoviste,
                 "cas": polozka.charakteristika.cas_urazu,
                 "zsu_stav": polozka.zsu_stav,
                 "zsu_datum": polozka.zsu_datum,
@@ -610,11 +612,12 @@ def _duvody_uplnosti_urazu(uraz, udaje: dict) -> tuple[str, ...]:
         duvody.append(DUVOD_CHYBI_ZDROJ)
     if not _text(udaje["pricina"]):
         duvody.append(DUVOD_CHYBI_PRICINA)
-    if udaje["ziva"]:
-        if not _text(udaje["misto"]):
-            duvody.append(DUVOD_CHYBI_MISTO)
-        if not _text(udaje["cas"]):
-            duvody.append(DUVOD_CHYBI_CAS)
+    if not _text(udaje["misto"]) and (
+        udaje["ziva"] or not _text(udaje.get("charakteristika"))
+    ):
+        duvody.append(DUVOD_CHYBI_MISTO)
+    if not _text(udaje["cas"]):
+        duvody.append(DUVOD_CHYBI_CAS)
     if _hospitalizace_ano_bez_udaju(uraz):
         duvody.append(DUVOD_HOSPITALIZACE_BEZ_DELKY)
     if udaje["zsu_stav"] == STAV_ANO and udaje["zsu_datum"] is None:

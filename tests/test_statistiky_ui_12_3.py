@@ -299,7 +299,13 @@ class StatistikyUi123Test(unittest.TestCase):
         self.assertIn("priprava_dat", obsah["instrukce"])
         self.assertIn("prevod_excel_externi_ai", obsah["instrukce"])
         self.assertEqual(obsah["schema"]["properties"]["verze"]["const"], "1.0")
+        self.assertIn("cas_urazu", obsah["schema"]["$defs"]["uraz"]["properties"])
+        self.assertIn("misto_urazu", obsah["schema"]["$defs"]["uraz"]["properties"])
+        self.assertIn("cas_urazu", obsah["instrukce"]["priprava_dat"])
+        self.assertIn("misto_urazu", obsah["instrukce"]["priprava_dat"])
+        self.assertIn("cas_urazu", obsah["instrukce"]["prevod_excel_externi_ai"])
         self.assertEqual(obsah["priklad"]["format"], "manazer-bozp-historicke-urazy")
+        self.assertEqual(obsah["priklad"]["urazy"][0]["cas_urazu"], "08:30")
         self.assertIn("zdroj_urazu", obsah["ciselniky"])
         self.assertNotEqual(obsah["format"], "manazer-bozp-historicke-urazy")
 

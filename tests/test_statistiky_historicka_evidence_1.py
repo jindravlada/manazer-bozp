@@ -117,6 +117,8 @@ class HistorickaEvidenceTest(unittest.TestCase):
         self.assertIn("rok_vzniku", urazy)
         self.assertIn("klasifikace_zdroju", urazy)
         self.assertIn("klasifikace_pricin", urazy)
+        self.assertIn("cas_urazu", urazy)
+        self.assertIn("misto_urazu", urazy)
         self.assertIn("davka_id", urazy)
         self.assertNotIn("accident_id", urazy)
         triggers = _triggers(self.database)
@@ -158,6 +160,8 @@ class HistorickaEvidenceTest(unittest.TestCase):
         self.assertEqual(ulozeny.klasifikace_zdroju, "starší číselník zdrojů")
         self.assertEqual(ulozeny.pricina_urazu, "31")
         self.assertEqual(ulozeny.klasifikace_pricin, "starší číselník příčin")
+        self.assertIsNone(ulozeny.cas_urazu)
+        self.assertIsNone(ulozeny.misto_urazu)
         with self.assertRaises(self.sluzba.HistorickaEvidenceChyba) as klasifikace:
             self.sluzba.ulozit_historicky_uraz(
                 davka_id=davka,
@@ -410,3 +414,101 @@ class HistorickaEvidenceTest(unittest.TestCase):
         self.assertIsNone(po_migraci[2016].znama_delka_dpn)
         self.assertEqual(po_migraci[2018].dpn_delsi_nez_3, STAV_NEZJISTENO)
         self.assertFalse(needs_release_440_schema(self.database))
+
+    def test_cas_a_misto_jsou_nepovinne_a_migrace_je_nedoplnuje(self) -> None:
+        davka = self.sluzba.zalozit_davku("čas a místo")
+        ulozeny_id = self.sluzba.ulozit_historicky_uraz(
+            davka_id=davka,
+            rok_vzniku=2018,
+            pracoviste="Hala A",
+            charakteristika_pracoviste="výrobní hala",
+            doba_od_zacatku_smeny="13:00",
+            cas_urazu="08:30",
+            misto_urazu="sklad materiálu",
+        )
+        ulozeny = self.sluzba.nacti_historicke_urazy(davka)[0]
+        self.assertEqual(ulozeny.id, ulozeny_id)
+        self.assertEqual(ulozeny.cas_urazu, "08:30")
+        self.assertEqual(ulozeny.misto_urazu, "sklad materiálu")
+        self.assertEqual(ulozeny.pracoviste, "Hala A")
+        self.assertEqual(ulozeny.charakteristika_pracoviste, "výrobní hala")
+        self.assertEqual(ulozeny.doba_od_zacatku_smeny, "13:00")
+
+        self.sluzba.ulozit_historicky_uraz(
+            davka_id=davka,
+            rok_vzniku=2017,
+            pracoviste="Hala B",
+            charakteristika_pracoviste="sklad",
+            doba_od_zacatku_smeny="02:15",
+        )
+        bez_udaju = [
+            polozka
+            for polozka in self.sluzba.nacti_historicke_urazy(davka)
+            if polozka.rok_vzniku == 2017
+        ][0]
+        self.assertIsNone(bez_udaju.cas_urazu)
+        self.assertIsNone(bez_udaju.misto_urazu)
+        self.assertEqual(bez_udaju.pracoviste, "Hala B")
+        self.assertEqual(bez_udaju.doba_od_zacatku_smeny, "02:15")
+
+        for neplatny in ("8:30", "24:00", "23:60", "08:30:00", "13"):
+            with self.assertRaises(self.sluzba.HistorickaEvidenceChyba) as chyba:
+                self.sluzba.ulozit_historicky_uraz(
+                    davka_id=davka,
+                    rok_vzniku=2016,
+                    cas_urazu=neplatny,
+                )
+            self.assertEqual(str(chyba.exception), self.sluzba.CHYBA_CAS_URAZU)
+
+        self.sluzba.ulozit_historicky_uraz(
+            davka_id=davka,
+            rok_vzniku=2016,
+            cas_urazu="00:00",
+            misto_urazu="  ",
+        )
+        pulnoc = [
+            polozka
+            for polozka in self.sluzba.nacti_historicke_urazy(davka)
+            if polozka.rok_vzniku == 2016
+        ][0]
+        self.assertEqual(pulnoc.cas_urazu, "00:00")
+        self.assertIsNone(pulnoc.misto_urazu)
+
+        connection = _pripojit(self.database)
+        try:
+            names = [
+                str(row[0])
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'trigger' "
+                    "AND name LIKE 'historicke_%'"
+                )
+            ]
+            for name in names:
+                connection.execute(f'DROP TRIGGER IF EXISTS "{name}"')
+            connection.execute(
+                "ALTER TABLE historicke_pracovni_urazy DROP COLUMN cas_urazu"
+            )
+            connection.execute(
+                "ALTER TABLE historicke_pracovni_urazy DROP COLUMN misto_urazu"
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        from core.database.database_initializer import initialize_database
+        from core.database.upgrade_guard import needs_release_440_schema
+
+        self.assertTrue(needs_release_440_schema(self.database))
+        initialize_database()
+        po_migraci = {
+            polozka.rok_vzniku: polozka
+            for polozka in self.sluzba.nacti_historicke_urazy(davka)
+        }
+        self.assertEqual(po_migraci[2018].pracoviste, "Hala A")
+        self.assertEqual(po_migraci[2018].doba_od_zacatku_smeny, "13:00")
+        self.assertIsNone(po_migraci[2018].cas_urazu)
+        self.assertIsNone(po_migraci[2018].misto_urazu)
+        self.assertIsNone(po_migraci[2017].cas_urazu)
+        self.assertIsNone(po_migraci[2017].misto_urazu)
+        self.assertEqual(po_migraci[2017].pracoviste, "Hala B")
+        self.assertFalse(needs_release_440_schema(self.database))
+        self.assertEqual(_pocet(self.database, "accidents"), 0)

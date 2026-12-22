@@ -82,9 +82,11 @@ from moduly.statistiky.jadro.relativni import (
 )
 from moduly.statistiky.jadro.souhrny import DUVOD_CHYBEJICI_UDAJ_SOUHRNU
 from moduly.statistiky.sluzby.nemoci_souvisejici import spocitat_evidenci
+from moduly.statistiky.sluzby.kvalita_dat import DUVOD_CHYBI_CAS, DUVOD_CHYBI_MISTO
 from moduly.statistiky.sluzby.spolecne_vyhodnoceni import (
     DUVOD_NEURCENY_URAZ,
     DUVOD_PREKRYV_KNIHY,
+    REZIM_HISTORICKA,
     REZIM_SPOLECNA,
     REZIM_ZIVA,
 )
@@ -295,6 +297,67 @@ class StatistikyKvalitaDatTest(unittest.TestCase):
         self.assertIn(DUVOD_PREKRYV_KNIHY, nalezy[f"Historický úraz {prekryv}"].duvody)
         ziva = self._prehled(rezim=REZIM_ZIVA).oblast(OBLAST_HISTORIE)
         self.assertEqual(ziva.celkem, 0)
+
+    def test_historicky_uraz_hlasi_chybejici_misto_a_cas(self) -> None:
+        self.zazemi.ulozit_hranici_zive_evidence(date(2026, 1, 1))
+        davka = self.historicka.zalozit_davku("kvalita místa")
+        s_charakteristikou = self.historicka.ulozit_historicky_uraz(
+            davka_id=davka,
+            rok_vzniku=2025,
+            datum_vzniku=date(2025, 6, 10),
+            druh_urazu=DRUH_S_DPN_DELSI_NEZ_3,
+            pracoviste="Hala A",
+            charakteristika_pracoviste="výrobní hala",
+            doba_od_zacatku_smeny="02:15",
+        )
+        bez_mista_i_charakteristiky = self.historicka.ulozit_historicky_uraz(
+            davka_id=davka,
+            rok_vzniku=2025,
+            datum_vzniku=date(2025, 6, 12),
+            druh_urazu=DRUH_S_DPN_DELSI_NEZ_3,
+            pracoviste="Hala C",
+            cas_urazu="09:15",
+        )
+        s_udaji = self.historicka.ulozit_historicky_uraz(
+            davka_id=davka,
+            rok_vzniku=2025,
+            datum_vzniku=date(2025, 6, 11),
+            druh_urazu=DRUH_S_DPN_DELSI_NEZ_3,
+            pracoviste="Hala B",
+            misto_urazu="rampa",
+            cas_urazu="08:30",
+        )
+        oblast = self._prehled(
+            obdobi=SledovaneObdobi(date(2025, 6, 1), date(2025, 6, 30)),
+            rozhodny_den=date(2025, 12, 31),
+            rezim=REZIM_HISTORICKA,
+        ).oblast(OBLAST_URAZY)
+        nalezy = {nalez.identifikace: nalez for nalez in oblast.nalezy}
+        self.assertNotIn(
+            DUVOD_CHYBI_MISTO,
+            nalezy[f"Historický úraz {s_charakteristikou}"].duvody,
+        )
+        self.assertIn(
+            DUVOD_CHYBI_CAS,
+            nalezy[f"Historický úraz {s_charakteristikou}"].duvody,
+        )
+        self.assertIn(
+            DUVOD_CHYBI_MISTO,
+            nalezy[f"Historický úraz {bez_mista_i_charakteristiky}"].duvody,
+        )
+        self.assertNotIn(
+            DUVOD_CHYBI_CAS,
+            nalezy[f"Historický úraz {bez_mista_i_charakteristiky}"].duvody,
+        )
+        if f"Historický úraz {s_udaji}" in nalezy:
+            self.assertNotIn(
+                DUVOD_CHYBI_MISTO,
+                nalezy[f"Historický úraz {s_udaji}"].duvody,
+            )
+            self.assertNotIn(
+                DUVOD_CHYBI_CAS,
+                nalezy[f"Historický úraz {s_udaji}"].duvody,
+            )
 
     def test_vstupy_rozlisi_chybejici_udaj_a_nulu(self) -> None:
         self.settings.save_worker(first_name="Jan", last_name="Novák")

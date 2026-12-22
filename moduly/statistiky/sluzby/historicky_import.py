@@ -110,6 +110,8 @@ _URAZ_KLICE = frozenset(
         "vek_let",
         "delka_zamestnani_mesice",
         "doba_od_zacatku_smeny",
+        "cas_urazu",
+        "misto_urazu",
     }
 )
 _SOUHRN_KLICE = frozenset(
@@ -464,11 +466,7 @@ def _overit_schema(hodnota, schema, koren, umisteni, chyby) -> None:
                 PolozkaValidaceImportu(
                     UROVEN_CHYBA,
                     umisteni,
-                    (
-                        "Odpracovaná doba od začátku směny musí být ve tvaru HH:MM."
-                        if schema["pattern"] == "^[0-9]+:[0-5][0-9]$"
-                        else "Datum musí být ve tvaru RRRR-MM-DD."
-                    ),
+                    _zprava_vzoru(schema["pattern"]),
                 )
             )
     if type(hodnota) is int and type(hodnota) is not bool:
@@ -523,7 +521,26 @@ def _sedi_vzor(hodnota: str, vzor: str) -> bool:
             and casti[1].isdigit()
             and int(casti[1]) <= 59
         )
+    if vzor == "^([01][0-9]|2[0-3]):[0-5][0-9]$":
+        return (
+            len(hodnota) == 5
+            and hodnota[2] == ":"
+            and hodnota[:2].isdigit()
+            and hodnota[3:].isdigit()
+            and 0 <= int(hodnota[:2]) <= 23
+            and 0 <= int(hodnota[3:]) <= 59
+        )
     return True
+
+
+def _zprava_vzoru(vzor: str) -> str:
+    if vzor == "^[0-9]+:[0-5][0-9]$":
+        return "Odpracovaná doba od začátku směny musí být ve tvaru HH:MM."
+    if vzor == "^([01][0-9]|2[0-3]):[0-5][0-9]$":
+        return (
+            "Čas vzniku úrazu musí být ve tvaru HH:MM v rozsahu 00:00 až 23:59."
+        )
+    return "Datum musí být ve tvaru RRRR-MM-DD."
 
 
 def _osobni_udaje(hodnota, umisteni, chyby) -> None:
@@ -615,6 +632,8 @@ def _uraz_z_json(polozka: dict) -> dict:
         "vek_let": polozka.get("vek_let"),
         "delka_zamestnani_mesice": polozka.get("delka_zamestnani_mesice"),
         "doba_od_zacatku_smeny": polozka.get("doba_od_zacatku_smeny"),
+        "cas_urazu": polozka.get("cas_urazu"),
+        "misto_urazu": polozka.get("misto_urazu"),
     }
 
 

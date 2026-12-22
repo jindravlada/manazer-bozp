@@ -46,6 +46,9 @@ CHYBA_OBDOBI_PORADI = "Ukončení období nesmí předcházet jeho zahájení."
 CHYBA_KLASIFIKACE_ZDROJ = "U zdroje úrazu musí zůstat označení použité klasifikace."
 CHYBA_KLASIFIKACE_PRICINA = "U příčiny úrazu musí zůstat označení použité klasifikace."
 CHYBA_TEXT = "Textový údaj musí být text, nebo chybět."
+CHYBA_CAS_URAZU = (
+    "Čas vzniku úrazu musí být ve tvaru HH:MM v rozsahu 00:00 až 23:59, nebo chybět."
+)
 CHYBA_SOUHRN_UDAJ = "Souhrnný údaj musí obsahovat aspoň jednu hodnotu."
 CHYBA_POCET = "Počet musí být nezáporné celé číslo, nebo chybět."
 CHYBA_PRUMER = "Průměrná délka musí být nezáporné číslo, nebo chybět."
@@ -144,6 +147,8 @@ class UlozenyHistorickyUraz:
     vek_let: int | None
     delka_zamestnani_mesice: int | None
     doba_od_zacatku_smeny: str | None = None
+    cas_urazu: str | None = None
+    misto_urazu: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -438,6 +443,8 @@ def ulozit_historicky_uraz(
     vek_let: int | None = None,
     delka_zamestnani_mesice: int | None = None,
     doba_od_zacatku_smeny: str | None = None,
+    cas_urazu: str | None = None,
+    misto_urazu: str | None = None,
 ) -> int:
     """Uloží jeden anonymizovaný historický úraz. Chybějící datum nedoplní."""
     priprava = _pripravit_uraz(
@@ -481,6 +488,8 @@ def ulozit_historicky_uraz(
         vek_let=vek_let,
         delka_zamestnani_mesice=delka_zamestnani_mesice,
         doba_od_zacatku_smeny=doba_od_zacatku_smeny,
+        cas_urazu=cas_urazu,
+        misto_urazu=misto_urazu,
     )
     if uraz_id is not None:
         _kladne_id(uraz_id, CHYBA_URAZ)
@@ -886,6 +895,8 @@ def _pripravit_uraz(**udaje) -> dict:
         "vek_let": _volitelny_pocet(udaje["vek_let"]),
         "delka_zamestnani_mesice": _volitelny_pocet(udaje["delka_zamestnani_mesice"]),
         "doba_od_zacatku_smeny": _volitelna_doba_smeny(udaje.get("doba_od_zacatku_smeny")),
+        "cas_urazu": _volitelny_cas_urazu(udaje.get("cas_urazu")),
+        "misto_urazu": _volitelny_text(udaje.get("misto_urazu")),
     }
 
 
@@ -980,6 +991,8 @@ def _nacteny_uraz(
         vek_let=row.vek_let,
         delka_zamestnani_mesice=row.delka_zamestnani_mesice,
         doba_od_zacatku_smeny=row.doba_od_zacatku_smeny,
+        cas_urazu=row.cas_urazu,
+        misto_urazu=row.misto_urazu,
     )
 
 
@@ -1294,6 +1307,29 @@ def _volitelna_doba_smeny(value: object) -> str | None:
         return normalizovat_dobu_od_zacatku_smeny(value)
     except ValueError as exc:
         raise HistorickaEvidenceChyba(str(exc)) from exc
+
+
+def _volitelny_cas_urazu(value: object) -> str | None:
+    """Čas vzniku úrazu. Nesmí se zaměnit s dobou od začátku směny."""
+    if value is None:
+        return None
+    if type(value) is not str:
+        raise HistorickaEvidenceChyba(CHYBA_CAS_URAZU)
+    text = value.strip()
+    if not text:
+        return None
+    if (
+        len(text) != 5
+        or text[2] != ":"
+        or not text[:2].isdigit()
+        or not text[3:].isdigit()
+    ):
+        raise HistorickaEvidenceChyba(CHYBA_CAS_URAZU)
+    hodiny = int(text[:2])
+    minuty = int(text[3:])
+    if hodiny > 23 or minuty > 59:
+        raise HistorickaEvidenceChyba(CHYBA_CAS_URAZU)
+    return text
 
 
 def _povinny_text(value: object, chyba: str) -> str:

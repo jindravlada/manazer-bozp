@@ -46,7 +46,7 @@ from moduly.statistiky.sluzby.ziva_evidence import _zaradit, nacti_urazy
 
 CLENENI_ORGANIZACE = "organizace"
 CLENENI_PROFESE = "profese"
-CLENENI_MISTO = "misto"
+CLENENI_CHARAKTERISTIKA = "charakteristika_pracoviste"
 CLENENI_ZDROJ = "zdroj"
 CLENENI_PRICINA = "pricina"
 CLENENI_CINNOST = "cinnost"
@@ -111,7 +111,7 @@ _VICENASOBNA = frozenset(
 CLENENI = (
     (CLENENI_ORGANIZACE, "Organizační zařazení"),
     (CLENENI_PROFESE, "Profese"),
-    (CLENENI_MISTO, "Místo úrazu"),
+    (CLENENI_CHARAKTERISTIKA, "Charakteristika pracoviště"),
     (CLENENI_ZDROJ, "Zdroj úrazu"),
     (CLENENI_PRICINA, "Příčina úrazu"),
     (CLENENI_CINNOST, "Činnost při úrazu"),
@@ -146,7 +146,7 @@ _NAZVY_UKAZATELU = dict(UKAZATELE)
 _PODLE_CLENENI = {
     CLENENI_ORGANIZACE: "organizačního zařazení",
     CLENENI_PROFESE: "profese",
-    CLENENI_MISTO: "místa úrazu",
+    CLENENI_CHARAKTERISTIKA: "charakteristiky pracoviště",
     CLENENI_ZDROJ: "zdroje úrazu",
     CLENENI_PRICINA: "příčiny úrazu",
     CLENENI_CINNOST: "činnosti při úrazu",
@@ -209,7 +209,7 @@ class _Pripad:
     pracoviste: str | None
     cz_isco_kod: str | None
     cz_isco_nazev: str | None
-    misto_urazu: str | None
+    charakteristika_pracoviste: str | None
     zdroj_urazu: str | None
     pricina_urazu: str | None
     klasifikace_zdroju: str | None
@@ -412,7 +412,7 @@ def _nacti_pripady(
                     pracoviste=polozka.charakteristika.pracoviste,
                     cz_isco_kod=polozka.charakteristika.cz_isco_kod,
                     cz_isco_nazev=polozka.charakteristika.cz_isco_nazev,
-                    misto_urazu=polozka.charakteristika.misto_urazu,
+                    charakteristika_pracoviste=polozka.charakteristika.charakteristika_pracoviste,
                     zdroj_urazu=polozka.charakteristika.zdroj_urazu,
                     pricina_urazu=polozka.charakteristika.pricina_urazu,
                     klasifikace_zdroju=KLASIFIKACE_KNIHY_ZDROJU,
@@ -441,7 +441,7 @@ def _nacti_pripady(
                     pracoviste=polozka.charakteristika.pracoviste,
                     cz_isco_kod=polozka.charakteristika.cz_isco_kod,
                     cz_isco_nazev=polozka.charakteristika.cz_isco_nazev,
-                    misto_urazu=polozka.charakteristika.misto_urazu,
+                    charakteristika_pracoviste=polozka.charakteristika.charakteristika_pracoviste,
                     zdroj_urazu=polozka.charakteristika.zdroj_urazu,
                     pricina_urazu=polozka.charakteristika.pricina_urazu,
                     klasifikace_zdroju=KLASIFIKACE_KNIHY_ZDROJU,
@@ -473,7 +473,7 @@ def _nacti_pripady(
                     pracoviste=ulozeny.pracoviste,
                     cz_isco_kod=ulozeny.cz_isco_kod,
                     cz_isco_nazev=ulozeny.cz_isco_nazev,
-                    misto_urazu=None,
+                    charakteristika_pracoviste=ulozeny.charakteristika_pracoviste,
                     zdroj_urazu=ulozeny.zdroj_urazu,
                     pricina_urazu=ulozeny.pricina_urazu,
                     klasifikace_zdroju=ulozeny.klasifikace_zdroju or KLASIFIKACE_NEUVEDENA_ZDROJU,
@@ -484,7 +484,7 @@ def _nacti_pripady(
                     pohlavi=ulozeny.pohlavi,
                     vek_let=ulozeny.vek_let,
                     delka_zamestnani_mesice=ulozeny.delka_zamestnani_mesice,
-                    cas_urazu=None,
+                    cas_urazu=ulozeny.cas_urazu,
                     doba_od_zacatku_smeny=ulozeny.doba_od_zacatku_smeny,
                     vekova_kategorie=_zaradit(ulozeny.vek_let, vekove, mesice=False),
                     kategorie_delky=_zaradit(
@@ -503,7 +503,7 @@ def _pripad_z_urazu(uraz, obdobi, rozhodny_den, **udaje) -> _Pripad:
         pracoviste=udaje["pracoviste"],
         cz_isco_kod=udaje["cz_isco_kod"],
         cz_isco_nazev=udaje["cz_isco_nazev"],
-        misto_urazu=udaje["misto_urazu"],
+        charakteristika_pracoviste=udaje["charakteristika_pracoviste"],
         zdroj_urazu=udaje["zdroj_urazu"],
         pricina_urazu=udaje["pricina_urazu"],
         klasifikace_zdroju=udaje["klasifikace_zdroju"],
@@ -555,8 +555,8 @@ def _hodnoty(
         return (_text_nebo_nezjisteno(pripad.pracoviste),)
     if cleneni == CLENENI_PROFESE:
         return (popisky_profesi.get(_klic_profese(pripad), _profese(pripad)),)
-    if cleneni == CLENENI_MISTO:
-        return (_text_nebo_nezjisteno(pripad.misto_urazu),)
+    if cleneni == CLENENI_CHARAKTERISTIKA:
+        return (_text_nebo_nezjisteno(pripad.charakteristika_pracoviste),)
     if cleneni == CLENENI_ZDROJ:
         return _vicenasobne(pripad.zdroj_urazu, pripad.klasifikace_zdroju)
     if cleneni == CLENENI_PRICINA:
