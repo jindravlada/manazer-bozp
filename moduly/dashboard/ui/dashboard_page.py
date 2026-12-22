@@ -1,3 +1,4 @@
+import shiboken6
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer
 from PySide6.QtGui import QFont, QFontMetrics, QIcon, QPixmap
 from PySide6.QtWidgets import (
@@ -511,7 +512,7 @@ class DashboardPage(QWidget):
         if self._top_sync_pending:
             return
         self._top_sync_pending = True
-        QTimer.singleShot(0, self._run_top_sync)
+        QTimer.singleShot(0, self, self._run_top_sync)
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802
         content = self.scroll_area.widget()
@@ -525,6 +526,8 @@ class DashboardPage(QWidget):
 
     def _run_top_sync(self) -> None:
         self._top_sync_pending = False
+        if not shiboken6.isValid(self) or not self.isVisible():
+            return
         predchozi = None
         for _ in range(4):
             self._sync_top_row()

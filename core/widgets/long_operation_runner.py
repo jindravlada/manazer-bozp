@@ -334,7 +334,7 @@ class _ThreadWatcher(QObject):
         operation = next((item for item in _OPEN if item.thread is thread), None)
         if operation is None or operation.done.is_set():
             return
-        QTimer.singleShot(0, lambda op=operation: _finalize_operation(op))
+        QTimer.singleShot(0, self, lambda op=operation: _finalize_operation(op))
 
 
 _thread_watcher: _ThreadWatcher | None = None

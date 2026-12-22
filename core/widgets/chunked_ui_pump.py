@@ -89,7 +89,7 @@ class ChunkedUiPump(QObject):
             self._complete(generation, "succeeded")
             return True
 
-        QTimer.singleShot(0, lambda: self._run_batch(generation))
+        QTimer.singleShot(0, self, lambda: self._run_batch(generation))
         return True
 
     def request_cancel(self) -> None:
@@ -136,7 +136,7 @@ class ChunkedUiPump(QObject):
             self._complete(generation, "succeeded")
             return
 
-        QTimer.singleShot(0, lambda: self._run_batch(generation))
+        QTimer.singleShot(0, self, lambda: self._run_batch(generation))
 
     def _complete(
         self,

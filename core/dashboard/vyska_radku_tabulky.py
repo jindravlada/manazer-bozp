@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shiboken6
 from PySide6.QtCore import QEvent, QObject, QTimer
 from PySide6.QtWidgets import QTableWidget
 
@@ -30,6 +31,8 @@ class VyskaRadkuTabulky(QObject):
 
     def prizpusobit(self) -> None:
         table = self._table
+        if not shiboken6.isValid(self) or not shiboken6.isValid(table):
+            return
         if table.rowCount() == 0:
             self._sirka = -1
             return
@@ -47,7 +50,7 @@ class VyskaRadkuTabulky(QObject):
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802
         if watched is self._table and event.type() == QEvent.Type.Show:
-            QTimer.singleShot(0, self.po_naplneni)
+            QTimer.singleShot(0, self, self.po_naplneni)
         return False
 
     def _po_zmene_sloupce(self, index: int, stara: int, nova: int) -> None:
@@ -55,7 +58,7 @@ class VyskaRadkuTabulky(QObject):
             return
         # Šířka sloupce je platná až po dokončení změny rozložení.
         self._odlozeno = True
-        QTimer.singleShot(0, self._po_odlozene_zmene)
+        QTimer.singleShot(0, self, self._po_odlozene_zmene)
 
     def _po_odlozene_zmene(self) -> None:
         self._odlozeno = False

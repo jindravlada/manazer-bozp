@@ -31,6 +31,7 @@ class MainWindowMinimumSizeTestCase(unittest.TestCase):
         self.window.close()
         self.window.deleteLater()
         self.window = None
+        self._app.processEvents()
 
     def test_minimum_size_hint_fits_small_display(self) -> None:
         hint = self.window.minimumSizeHint()

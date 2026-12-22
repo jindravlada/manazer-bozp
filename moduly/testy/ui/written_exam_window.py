@@ -780,7 +780,7 @@ class WrittenExamWindow(QDialog):
         self._handover = present_written_handover(self, self._schedule_return)
 
     def _schedule_return(self) -> None:
-        QTimer.singleShot(0, self._return_to_manager)
+        QTimer.singleShot(0, self, self._return_to_manager)
 
     def _dismiss_handover(self) -> None:
         box = self._handover

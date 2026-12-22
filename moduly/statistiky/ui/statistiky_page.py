@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import date
 
 from PySide6.QtCore import QDate, QEventLoop, Qt
+from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QComboBox,
     QDateEdit,
@@ -323,6 +324,14 @@ class StatistikyPage(QWidget):
             return False
         self._zrusit_vypocet()
         return True
+
+    def ukoncit_bezici_vypocet(self) -> None:
+        """Zruší výpočet a počká na doběhnutí workeru. Vlákno se neukončuje násilně."""
+        self._zastavit_vypocet()
+
+    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
+        self.ukoncit_bezici_vypocet()
+        super().closeEvent(event)
 
     def otevrit_export(self) -> None:
         self.refresh()

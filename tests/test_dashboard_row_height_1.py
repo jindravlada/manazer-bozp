@@ -113,7 +113,9 @@ class VyskaRadkuPlochyTests(unittest.TestCase):
             )
             self._over_vysku(nadchazejici.table, COL_NADCHZEJICI)
             self._over_vysku(povinnosti_panel.table, COL_POVINNOST)
+            host.close()
             host.deleteLater()
+            self._app.processEvents()
 
     def _over_vysku(self, table, sloupec: int) -> None:
         self.assertTrue(table.wordWrap())

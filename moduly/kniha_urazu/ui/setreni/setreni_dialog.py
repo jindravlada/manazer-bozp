@@ -270,7 +270,7 @@ class _PrepocetVyskyScrollu(QObject):
         except RuntimeError:
             return False
         if obj is viewport and event.type() == QEvent.Type.LayoutRequest:
-            QTimer.singleShot(0, self._prepocitej)
+            QTimer.singleShot(0, self, self._prepocitej)
         return False
 
     def _prepocitej(self) -> None:

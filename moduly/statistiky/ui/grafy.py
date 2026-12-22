@@ -1996,7 +1996,7 @@ class _PohledGrafuPrehledu(QChartView):
         if not isinstance(rodic, GrafPrehledu) or rodic is self or self._zadost_rozmeru:
             return
         self._zadost_rozmeru = True
-        QTimer.singleShot(0, self._dokoncit_zadost_rozmeru)
+        QTimer.singleShot(0, self, self._dokoncit_zadost_rozmeru)
 
     def _dokoncit_zadost_rozmeru(self) -> None:
         self._zadost_rozmeru = False

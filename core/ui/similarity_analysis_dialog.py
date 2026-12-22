@@ -247,7 +247,7 @@ class SimilarityAnalysisDialog(QDialog):
         self._apply_controls_for_state()
 
         if auto_start:
-            QTimer.singleShot(0, self._start_analysis)
+            QTimer.singleShot(0, self, self._start_analysis)
 
     def exec(self) -> int:  # noqa: A003
         prepare_work_dialog_maximized(self)

@@ -956,7 +956,7 @@ class AudityKnowledgeEditorDialog(QDialog):
         self._release_scheduled = True
         if self not in _PENDING_DIALOG_RELEASE:
             _PENDING_DIALOG_RELEASE.append(self)
-        QTimer.singleShot(0, self._defer_release)
+        QTimer.singleShot(0, self, self._defer_release)
 
     def _defer_release(self) -> None:
         if self._save_runner.is_running() or (

@@ -212,6 +212,72 @@ class StatistikyVlaknoVypoctuTest(unittest.TestCase):
         page.hide()
         page.deleteLater()
 
+    def test_zavreni_behem_vypoctu_docka_ukonceni_workeru(self) -> None:
+        self._create()
+        page = self._page()
+        page.show()
+        page._parametry = dict(
+            zacatek=date(2026, 1, 1),
+            konec=self.dnes,
+            rozhodny_den=self.dnes,
+            rezim=page.zdroj.currentData(),
+            profil=page._vybrany_profil(),
+        )
+        page._zneplatnit_vysledky()
+        puvodni = spocitat_zalozku_ve_vlakne
+
+        def pomaly(kontext, pozadavek):
+            time.sleep(0.3)
+            kontext.check_cancel()
+            return puvodni(kontext, pozadavek)
+
+        with patch(
+            "moduly.statistiky.ui.statistiky_page.spocitat_zalozku_ve_vlakne",
+            side_effect=pomaly,
+        ):
+            page._spustit_vypocet("Souhrnný přehled")
+            self.assertTrue(page._runner.is_running())
+            page.close()
+        self.assertFalse(page._runner.is_running())
+        self.assertIsNone(page._runner._thread)
+        page.deleteLater()
+        self._app.processEvents()
+
+    def test_zavreni_hlavniho_okna_behem_vypoctu_docka_workeru(self) -> None:
+        from core.windows.main_window import MainWindow
+
+        self._create()
+        window = MainWindow()
+        window.show()
+        self._app.processEvents()
+        page = window._page_widgets["statistiky"]
+        puvodni = spocitat_zalozku_ve_vlakne
+
+        def pomaly(kontext, pozadavek):
+            time.sleep(0.3)
+            kontext.check_cancel()
+            return puvodni(kontext, pozadavek)
+
+        with patch(
+            "moduly.statistiky.ui.statistiky_page.spocitat_zalozku_ve_vlakne",
+            side_effect=pomaly,
+        ):
+            page._parametry = dict(
+                zacatek=date(2026, 1, 1),
+                konec=self.dnes,
+                rozhodny_den=self.dnes,
+                rezim=page.zdroj.currentData(),
+                profil=page._vybrany_profil(),
+            )
+            page._zneplatnit_vysledky()
+            page._spustit_vypocet("Souhrnný přehled")
+            self.assertTrue(page._runner.is_running())
+            window.close()
+        self.assertFalse(page._runner.is_running())
+        self.assertIsNone(page._runner._thread)
+        window.deleteLater()
+        self._app.processEvents()
+
     def test_zastaraly_vysledek_se_nezobrazi(self) -> None:
         self._create()
         page = self._page()

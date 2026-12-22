@@ -171,7 +171,7 @@ def follow_visible_width(toolbar: QWidget, host: QWidget) -> None:
     viewport.installEventFilter(follower)
     toolbar.setProperty("_follows_visible_width", True)
     follower.apply()
-    QTimer.singleShot(0, follower.apply)
+    QTimer.singleShot(0, follower, follower.apply)
 
 
 def _is_stretch(item: QLayoutItem) -> bool:

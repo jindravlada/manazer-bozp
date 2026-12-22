@@ -624,6 +624,10 @@ class MainWindow(QMainWindow):
         if callable(confirm) and not confirm():
             event.ignore()
             return
+        statistiky = self._page_widgets.get("statistiky")
+        ukoncit = getattr(statistiky, "ukoncit_bezici_vypocet", None)
+        if callable(ukoncit):
+            ukoncit()
         super().closeEvent(event)
 
     def current_page_widget(self) -> QWidget | None:

@@ -42,6 +42,20 @@ class AgendaGlobalSearchUx1TestCase(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls._app = QApplication.instance() or QApplication([])
 
+    def setUp(self) -> None:
+        self._widgety = []
+
+    def tearDown(self) -> None:
+        for widget in self._widgety:
+            widget.close()
+            widget.deleteLater()
+        self._widgety.clear()
+        self._app.processEvents()
+
+    def _uchovat(self, widget):
+        self._widgety.append(widget)
+        return widget
+
     def test_opener_shows_agenda_not_ukoly(self) -> None:
         task = task_service.create_task(title="GS UX1 úkol opener")
         service = GlobalSearchService(result_opener=build_default_search_result_opener())
@@ -65,7 +79,7 @@ class AgendaGlobalSearchUx1TestCase(unittest.TestCase):
 
     def test_agenda_open_task_switches_tab_and_opens_dialog(self) -> None:
         task = task_service.create_task(title="GS UX1 agenda open_task")
-        page = AgendaPage()
+        page = self._uchovat(AgendaPage())
         page.tabs.setCurrentIndex(1)
 
         with patch("moduly.agenda.ui.agenda_page.TaskDialog") as mock_dialog:
@@ -82,7 +96,7 @@ class AgendaGlobalSearchUx1TestCase(unittest.TestCase):
         self.assertEqual(selected.source_id, task.id)
 
     def test_main_window_global_search_stays_on_agenda(self) -> None:
-        window = MainWindow()
+        window = self._uchovat(MainWindow())
         task = task_service.create_task(title="GS UX1 main window")
         result = GlobalSearchResult(
             entity_type=SOURCE_TYPE_TASK,
