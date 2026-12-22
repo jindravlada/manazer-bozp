@@ -14,8 +14,12 @@ Postup z kořene rozbaleného balíčku:
 1. Spusťte build_windows.bat.
 2. Skript založí .venv, nainstaluje requirements.txt a requirements-build.txt,
    sestaví program přes PyInstaller a vytvoří instalátor přes installer.iss.
+   Součástí závislostí je openpyxl a jeho knihovna et_xmlfile pro export XLSX.
+   Sestavení přibalí QtCharts a po sestavení ověří, že balíček obsahuje
+   Qt6Charts.dll a QtCharts.pyd.
 3. Hotový instalátor je v adresáři installer\.
    Název je Manazer_BOZP_4_4_0_Setup.exe.
+   Šablony ODT se berou ze složky moduly, včetně statistické zprávy.
 
 Uživatelská databáze se do instalátoru nekopíruje.
 Data zůstávají v %LOCALAPPDATA%\manazer-bozp a aktualizace je nepřepíše.

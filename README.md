@@ -26,13 +26,18 @@ Po stažení nastavte soubor jako spustitelný a spusťte jej.
 
 Tento balíček je sestavený na Ubuntu 22.04 pro starší Linux. Po stažení ho rovněž nastavte jako spustitelný.
 
-Připravovaný soubor verze 4.4.0: `Manazer-BOZP-4.4.0-x86_64.AppImage`.
+Připravované soubory verze 4.4.0:
 
-AppImage verze 4.4.0 zatím není dostupný.
+- `Manazer-BOZP-4.4.0-x86_64.AppImage`
+- `Manazer-BOZP-4.4.0-oldlinux-x86_64.AppImage`
+
+AppImage verze 4.4.0 zatím není veřejně dostupný.
 
 ### Windows
 
 **Poslední dostupná verze: Manažer BOZP 4.3.1 – instalační program**
+
+Připravovaný soubor verze 4.4.0: `Manazer_BOZP_4_4_0_Setup.exe`.
 
 Instalátor verze 4.4.0 zatím není dostupný.
 
@@ -132,7 +137,7 @@ Sestavení na Windows předpokládá:
 
 Sestavení se spouští skriptem `build_windows.bat`. Skript hledá `ISCC.exe` na `PATH` nebo v běžném umístění Inno Setup 6.
 
-Instalátor 4.3.1 byl na Windows sestaven a prakticky ověřen. Instalátor 4.4.0 se zatím nesestavoval. Automatizované testy se na Windows nespouštějí. Poslední kompletní modulová regrese doběhla 19. 12. 2026. Tři testy převodu do PDF zůstaly neověřené kvůli vypršení času při spouštění LibreOffice ze snapu. Tři další neúspěšné testy se poté upravily a jejich moduly prošly cíleně. Kompletní regrese se po této úpravě znovu nespouštěla. Pád jednoprocesového `python -m tests` zůstává nevyřešený.
+Instalátor 4.3.1 byl na Windows sestaven a prakticky ověřen. Instalátor 4.4.0 se zatím nesestavoval. Automatizované testy se na Windows nespouštějí. Vývoj verze 4.4.0 je uzavřený na commitu `f1ec8ac`. Dne 22. 12. 2026 doběhla kompletní modulová regrese všech 978 modulů: 978 úspěšných, 0 neúspěšných, 0 přerušených. Testů uspělo 8564, neuspělo 0 a 8 jich bylo přeskočeno. Pád jednoprocesového `python -m tests` zůstává nevyřešený.
 
 ## Data
 

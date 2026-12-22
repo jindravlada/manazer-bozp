@@ -18,15 +18,16 @@
 
 Datum vydání:
 
-Připravuje se. Interní sestavení 19. 12. 2026.
+Připravuje se.
 
 Změny od veřejné verze 4.3.1.
 
 Statistiky a přehledy
 
 - Nový modul Statistiky a přehledy počítá ukazatele pracovní úrazovosti z živé evidence i z importované historie. Součástí jsou relativní ukazatele, dny DPN, LTIFR, LTISR, hospitalizace a následky úrazu.
-- Lze nastavit metodiku, roční cíle a statistické profily. Historická data se importují z připraveného balíčku a opakovaný import stejné období nepřepisuje bez kontroly.
-- Analýzy úrazovosti umožňují členění, kombinace a Paretův diagram. Časové analýzy zahrnují měsíc, měsíc v roce, den v týdnu, hodinu úrazu a dobu od začátku směny.
+- Lze nastavit metodiku, roční cíle a statistické profily. Historická data se importují z připraveného balíčku a opakovaný import stejné období nepřepisuje bez kontroly. U historického úrazu lze doplnit nepovinný čas a místo vzniku. Analýzy člení i podle charakteristiky pracoviště.
+- Chybějící historický údaj se nedopočítává jako nula. Neúplný odstup od posledního úrazu se ukáže jako nejvýše známá hodnota. Historická DPN bez délky zůstane u hranice nad 3 dny známým minimem, pokud je tento údaj potvrzený.
+- Analýzy úrazovosti umožňují členění, kombinace a Paretův diagram. Časové analýzy zahrnují měsíc, měsíc v roce, den v týdnu, hodinu úrazu, dobu od začátku směny, meziroční porovnání a klouzavých 12 dokončených měsíců.
 - Samostatné záložky vyhodnocují vyšetřování a opatření, nemoci související s prací, strukturu zaměstnanců a kvalitu dat.
 - Statistické výstupy lze exportovat do ODT, XLSX, CSV a PNG. Export je anonymní a neobsahuje nastavení.
 
@@ -36,7 +37,7 @@ Kniha úrazů
 - Záznam o úrazu lze aktualizovat. Aktualizace mají vlastní povinnosti, příjemce, termíny, přílohy a historii. Splněné povinnosti se v běžném zobrazení skrývají a zůstávají dohledatelné.
 - Druh úrazu se kontroluje neblokujícím upozorněním. Druh Bez pracovní neschopnosti zůstává samostatnou kategorií i při později zapsané DPN a neshoda se signalizuje k ověření.
 - Statistický údaj CZ-ISCO se ukládá z druhu vykonávané práce v záznamu úrazu. Pozdější změna CZ-ISCO u zaměstnance už zapsaný úraz nemění.
-- Podklady k nemocenskému se evidují po souvislých úsecích DPN. Mimořádné lékařské prohlídky mají sjednocenou signalizaci.
+- Podklady k nemocenskému se evidují po souvislých úsecích DPN. Povinnosti ČSSZ a ÚSSZ se signalizují podle odeslání těchto podkladů. Mimořádné lékařské prohlídky mají sjednocenou signalizaci i při opakované DPN.
 - Administrativní uzavírání pracovního úrazu bylo z Knihy úrazů odstraněno. Vyšetřování mimořádné události zůstává.
 
 Pracovní plocha a zaměstnanci

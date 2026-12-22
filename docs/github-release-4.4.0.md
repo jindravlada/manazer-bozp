@@ -8,8 +8,13 @@ Pro instalaci stačí stáhnout a spustit příslušný instalační balíček p
 
 ### Balíčky
 
+Připravované názvy souborů:
+
 - Linux: `Manazer-BOZP-4.4.0-x86_64.AppImage`
-- Starší Linux a Windows se připraví před veřejným vydáním.
+- Starší Linux, sestavení na Ubuntu 22.04: `Manazer-BOZP-4.4.0-oldlinux-x86_64.AppImage`
+- Windows 10/11: `Manazer_BOZP_4_4_0_Setup.exe`
+
+Veřejné balíčky verze 4.4.0 zatím nejsou dostupné. Ke stažení zůstává vydání 4.3.1.
 
 Kontrolní součty budou v souboru `SHA256SUMS` přiloženém k vydání.
 
@@ -26,7 +31,8 @@ Změny od veřejné verze 4.3.1.
 Statistiky a přehledy
 
 - Nový modul počítá ukazatele pracovní úrazovosti z živé evidence i z importované historie, včetně relativních ukazatelů, dnů pracovní neschopnosti, hospitalizace a následků úrazu.
-- Analýzy umožňují členění, kombinace, Paretův diagram a časové pohledy podle měsíce, dne v týdnu, hodiny úrazu a doby od začátku směny.
+- Historická data se importují z připraveného balíčku. U historického úrazu lze doplnit nepovinný čas a místo vzniku. Chybějící údaj se nedopočítává jako nula. Neúplný odstup od posledního úrazu se ukáže jako nejvýše známá hodnota. Historická DPN bez délky zůstane u hranice nad 3 dny známým minimem, pokud je tento údaj potvrzený.
+- Analýzy umožňují členění, kombinace, Paretův diagram a časové pohledy podle měsíce, dne v týdnu, hodiny úrazu, doby od začátku směny, meziročního porovnání a klouzavých 12 dokončených měsíců.
 - Samostatně se vyhodnocuje vyšetřování a opatření, nemoci související s prací, struktura zaměstnanců a kvalita dat.
 - Výstupy lze exportovat do ODT, XLSX, CSV a PNG. Export je anonymní.
 
@@ -35,7 +41,7 @@ Kniha úrazů
 - Evidence vede opakovaná období pracovní neschopnosti, hospitalizace, statistické následky a datum úmrtí.
 - Záznam o úrazu lze aktualizovat. Aktualizace mají vlastní povinnosti, příjemce, termíny, přílohy a historii.
 - Druh úrazu se kontroluje upozorněním, které uložení nezastaví. Statistické CZ-ISCO se ukládá z druhu vykonávané práce v záznamu úrazu.
-- Podklady k nemocenskému se evidují po souvislých úsecích pracovní neschopnosti.
+- Podklady k nemocenskému se evidují po souvislých úsecích pracovní neschopnosti. Povinnosti ČSSZ a ÚSSZ se signalizují podle jejich odeslání.
 
 Pracovní plocha a zaměstnanci
 
@@ -49,9 +55,9 @@ Ochrana dat při aktualizaci
 
 ## Ověření a omezení
 
-- Interní sestavení běžného linuxového AppImage 4.4.0 je z 19. 12. 2026. AppImage se spustil v izolaci a hlásí verzi 4.4.0. V balíčku jsou QtCharts, openpyxl a všech 30 šablon ODT.
+- Vývoj verze 4.4.0 je uzavřený na commitu `f1ec8ac`.
+- 22. 12. 2026 doběhla kompletní modulová regrese všech 978 modulů. Úspěšných modulů bylo 978, neúspěšných 0 a přerušených 0. Testů uspělo 8564, neuspělo 0 a 8 jich bylo přeskočeno. Otisk provozní databáze se před během a po něm shodoval.
 - Na izolované kopii databáze veřejné verze 4.3.1 vznikla před změnou schématu záloha `pre-migration-4.3.1-to-4.4.0`. Prošla kontrolou integrity se stavem použitelná s varováním a zachovala historický záznam i přílohu. Varování se týká jen chybějícího souboru nastavení, ne databáze ani příloh. Opakované spuštění hotovou zálohu nepřepsalo.
-- Statistické grafy a exporty ODT, XLSX, CSV a PNG prošly cílenými testy. AppImage pro starší Linux a instalátor Windows se v této přípravě nesestavují.
-- Poslední kompletní modulová regrese doběhla 19. 12. 2026. Tři testy převodu do PDF zůstaly neověřené kvůli vypršení času při spouštění LibreOffice ze snapu.
-- Tři další neúspěšné testy se poté upravily a jejich moduly prošly cíleně. Kompletní regrese se po této úpravě znovu nespouštěla.
+- Statistické grafy a exporty ODT, XLSX, CSV a PNG prošly cílenými testy. Zdrojový strom obsahuje 30 šablon ODT včetně `StatistickaZprava.odt`.
+- Veřejné AppImage a Windows instalátor verze 4.4.0 se v této etapě nesestavují. Dřívější interní AppImage není balíčkem připravovaného vydání.
 - Pád kompletního běhu `python -m tests` v jednom procesu zůstává nevyřešený. Regrese se proto spouští po modulech.
