@@ -124,7 +124,9 @@ class OdlozeneZalozkyTest(unittest.TestCase):
             return self.accident_service.create_accident(**data)
 
     def _page(self):
-        return self.page_module.StatistikyPage(dnes=self.dnes)
+        page = self.page_module.StatistikyPage(dnes=self.dnes)
+        page.refresh()
+        return page
 
     def test_otevreni_spocita_jen_aktivni_zalozku(self) -> None:
         self._create()

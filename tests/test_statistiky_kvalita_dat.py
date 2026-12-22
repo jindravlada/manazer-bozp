@@ -496,6 +496,7 @@ class StatistikyKvalitaDatTest(unittest.TestCase):
     def test_zalozka_je_diagnosticka_a_respektuje_filtry(self) -> None:
         uraz = self._create()
         page = self.page_module.StatistikyPage(dnes=self.dnes)
+        page.refresh()
         page.resize(1200, 800)
         page.show()
         self._app.processEvents()
@@ -570,6 +571,7 @@ class StatistikyKvalitaDatTest(unittest.TestCase):
         uraz = self._create()
         worker = self.settings.save_worker(first_name="Eva", last_name="Neúplná")
         page = self.page_module.StatistikyPage(dnes=self.dnes)
+        page.refresh()
         page.tabs.setCurrentIndex(ZALOZKY.index("Kvalita dat"))
         panel = page.kvalita
         with patch(

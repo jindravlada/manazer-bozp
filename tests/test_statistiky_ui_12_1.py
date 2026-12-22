@@ -138,6 +138,10 @@ class StatistikyUiTest(unittest.TestCase):
     def test_souhrn_ukaze_skutecne_udaje_a_chybejici_jako_nedostupne(self) -> None:
         self._create()
         page = self.page_module.StatistikyPage(dnes=self.dnes)
+        self.assertIsNone(page._parametry)
+        self.assertFalse(page._runner.is_running())
+        self.assertEqual(page._karty[0].hodnota.text(), "—")
+        page.refresh()
         self.assertEqual(page.od.date().toPython(), date(2026, 1, 1))
         self.assertEqual(page.do.date().toPython(), self.dnes)
         self.assertEqual(page.rozhodny.date().toPython(), self.dnes)

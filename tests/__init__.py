@@ -29,9 +29,11 @@ else:
         print(f"Testy se nespouštějí: {exc}", file=sys.stderr)
         raise SystemExit(2) from None
 
+    import faulthandler
     import os
     import unittest
 
+    faulthandler.enable(file=sys.stderr, all_threads=True)
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     # Zapne ensure_current_schema_if_needed() v db_isolation (pouze testy).
     os.environ["MANAGER_BOZP_TEST_AUTO_SCHEMA"] = "1"

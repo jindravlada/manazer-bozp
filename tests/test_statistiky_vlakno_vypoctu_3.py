@@ -104,7 +104,9 @@ class StatistikyVlaknoVypoctuTest(unittest.TestCase):
             return self.accident_service.create_accident(**data)
 
     def _page(self):
-        return self.page_module.StatistikyPage(dnes=self.dnes)
+        page = self.page_module.StatistikyPage(dnes=self.dnes)
+        page.refresh()
+        return page
 
     def test_dialog_ma_nazev_a_prodlevu(self) -> None:
         self._create()
@@ -331,3 +333,74 @@ class StatistikyVlaknoVypoctuTest(unittest.TestCase):
         self.assertGreater(page.casove.tabulka.rowCount(), 0)
         self.assertEqual(page.casove.cleneni.currentData(), "rocni")
         page.deleteLater()
+
+    def test_konstrukce_stranky_nespusti_vypocet(self) -> None:
+        self._create()
+        page = self.page_module.StatistikyPage(dnes=self.dnes)
+        self.assertIsNone(page._parametry)
+        self.assertFalse(page._runner.is_running())
+        self.assertEqual(page._karty[0].hodnota.text(), "—")
+        self.assertGreater(page.profil.count(), 0)
+        page.refresh()
+        self.assertEqual(page._karty[0].hodnota.text(), "1")
+        self.assertEqual(page._posledni_stav, "succeeded")
+        page.deleteLater()
+
+    def test_konstrukce_hlavniho_okna_nespusti_statistiky(self) -> None:
+        from core.windows.main_window import MainWindow
+
+        self._create()
+        window = MainWindow()
+        page = window._page_widgets["statistiky"]
+        dashboard = window._page_widgets["dashboard"]
+        self.assertIsNone(page._parametry)
+        self.assertFalse(page._runner.is_running())
+        self.assertEqual(page._karty[0].hodnota.text(), "—")
+        self.assertTrue(dashboard.days_without_accident.content.text())
+        self.assertIn("Aktivní opatření", dashboard.stats.content.text())
+        window.close()
+        window.deleteLater()
+        self._app.processEvents()
+
+    def test_otevreni_statistik_spusti_jeden_prepocet(self) -> None:
+        from core.windows.main_window import MainWindow
+
+        self._create()
+        window = MainWindow()
+        page = window._page_widgets["statistiky"]
+        with patch.object(page, "refresh", wraps=page.refresh) as refresh:
+            window._show("statistiky")
+            self.assertEqual(refresh.call_count, 1)
+        self.assertEqual(page._karty[0].hodnota.text(), "1")
+        window._show("dashboard")
+        with patch.object(page, "refresh", wraps=page.refresh) as refresh:
+            window._open_statistiky()
+            self.assertEqual(refresh.call_count, 1)
+        self.assertEqual(page._karty[0].hodnota.text(), "1")
+        window.close()
+        window.deleteLater()
+        self._app.processEvents()
+
+    def test_opakovane_otevreni_opusteni_a_zmena_filtru(self) -> None:
+        from core.windows.main_window import MainWindow
+
+        self._create()
+        window = MainWindow()
+        page = window._page_widgets["statistiky"]
+        for _ in range(3):
+            window._show("statistiky")
+            self.assertEqual(page._karty[0].hodnota.text(), "1")
+            self.assertFalse(page._runner.is_running())
+            window._show("dashboard")
+            self.assertFalse(page._runner.is_running())
+        window._show("statistiky")
+        page.od.setDate(QDate(2026, 1, 1))
+        page.do.setDate(QDate(2026, 1, 31))
+        page.refresh()
+        self.assertEqual(page._karty[0].hodnota.text(), "0")
+        window._show("dashboard")
+        window._show("statistiky")
+        self.assertEqual(page._karty[0].hodnota.text(), "0")
+        window.close()
+        window.deleteLater()
+        self._app.processEvents()

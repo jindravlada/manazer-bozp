@@ -93,7 +93,9 @@ class StatistikyUi122Test(unittest.TestCase):
         shutil.rmtree(self.home, ignore_errors=True)
 
     def _page(self):
-        return self.page_module.StatistikyPage(dnes=self.dnes)
+        page = self.page_module.StatistikyPage(dnes=self.dnes)
+        page.refresh()
+        return page
 
     def _create(self, **kwargs):
         data = {

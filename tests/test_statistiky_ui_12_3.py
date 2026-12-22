@@ -119,7 +119,9 @@ class StatistikyUi123Test(unittest.TestCase):
         shutil.rmtree(self.home, ignore_errors=True)
 
     def _page(self):
-        return self.page_module.StatistikyPage(dnes=self.dnes)
+        page = self.page_module.StatistikyPage(dnes=self.dnes)
+        page.refresh()
+        return page
 
     def test_zalozky_nastaveni_jsou_dokoncene(self) -> None:
         page = self._page()

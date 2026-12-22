@@ -1123,10 +1123,6 @@ class MainWindow(QMainWindow):
 
     def _open_statistiky(self):
         self._show("statistiky")
-        page = self._page_widgets.get("statistiky")
-        refresh = getattr(page, "refresh", None)
-        if callable(refresh):
-            refresh()
 
     def _open_sprava_dat(self, tab_key: str | None = None) -> None:
         self._show("sprava_dat")

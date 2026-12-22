@@ -298,6 +298,7 @@ class StatistikyUi124Test(unittest.TestCase):
     def test_zalozka_prepina_zobrazeni_a_zustane_stabilni(self) -> None:
         self._create()
         page = self.page_module.StatistikyPage(dnes=self.dnes)
+        page.refresh()
         page.tabs.setCurrentIndex(ZALOZKY.index("Časové analýzy"))
         self.assertFalse(page.ovladani.isHidden())
         self.assertEqual(page.casove.graf._nadpis, "Pracovní úrazy celkem")
@@ -500,6 +501,7 @@ class StatistikyUi124Test(unittest.TestCase):
     def test_graf_necha_misto_tabulce_a_poznamka_ma_tooltip(self) -> None:
         self._create()
         page = self.page_module.StatistikyPage(dnes=self.dnes)
+        page.refresh()
         page.tabs.setCurrentIndex(ZALOZKY.index("Časové analýzy"))
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)

@@ -214,7 +214,8 @@ class StatistikyPage(QWidget):
         self._runner.failed.connect(self._po_chybe)
         self._napojit_prekresleni()
         self._prizpusobit_rezim()
-        self.refresh()
+        self._naplnit_profily()
+        self.nastaveni.nacist()
 
     @property
     def stav_prehledu(self) -> QLabel:

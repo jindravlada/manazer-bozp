@@ -193,6 +193,7 @@ class StatistikyStrukturaZamestnancu128BTest(unittest.TestCase):
             cz_isco=CZ_ISCO,
         )
         page = self.page_module.StatistikyPage(dnes=self.dnes)
+        page.refresh()
         page.show()
         self._app.processEvents()
         page.tabs.setCurrentIndex(ZALOZKY.index("Struktura zaměstnanců"))
@@ -246,6 +247,7 @@ class StatistikyStrukturaZamestnancu128BTest(unittest.TestCase):
             employment_start_date=date(2026, 6, 19),
         )
         page = self.page_module.StatistikyPage(dnes=self.dnes)
+        page.refresh()
         page.show()
         self._app.processEvents()
         page.tabs.setCurrentIndex(ZALOZKY.index("Struktura zaměstnanců"))
@@ -279,6 +281,7 @@ class StatistikyStrukturaZamestnancu128BTest(unittest.TestCase):
         )
         self.settings.save_worker(first_name="Petr", last_name="BezÚdajů")
         page = self.page_module.StatistikyPage(dnes=self.dnes)
+        page.refresh()
         page.resize(1200, 800)
         page.show()
         self._app.processEvents()
@@ -346,6 +349,7 @@ class StatistikyStrukturaZamestnancu128BTest(unittest.TestCase):
             birth_date=date(1990, 1, 1),
         )
         page = self.page_module.StatistikyPage(dnes=self.dnes)
+        page.refresh()
         page.show()
         self._app.processEvents()
         page.tabs.setCurrentIndex(ZALOZKY.index("Struktura zaměstnanců"))

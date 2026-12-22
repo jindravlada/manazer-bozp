@@ -45,6 +45,11 @@ _MOUNT_WRITABLE_ROOT = """
 class ProcessIsolationTest(unittest.TestCase):
     bozp_skip_schema_guard = True
 
+    def test_isolated_process_enables_faulthandler(self) -> None:
+        import faulthandler
+
+        self.assertTrue(faulthandler.is_enabled())
+
     def test_imported_unittest_is_not_a_test_signal(self) -> None:
         self.assertIn("unittest", sys.modules)
         self.assertFalse(isolation.launch_is_test(["main.py"], {}))
