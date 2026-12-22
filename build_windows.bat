@@ -76,6 +76,15 @@ if errorlevel 1 (
     exit /b 1
 )
 
+"%VENV_PY%" packaging\overit_distribucni_balicek.py --balicek dist\ManazerBOZP --zdroj .
+if errorlevel 1 (
+    echo.
+    echo BALICEK NEOBSAHUJE QTCHARTS, XLSX KNIHOVNY NEBO SABLONY ODT. Instalator nebyl vytvoren.
+    if exist installer rmdir /s /q installer
+    pause
+    exit /b 1
+)
+
 set "ISCC="
 where ISCC.exe >nul 2>&1
 if not errorlevel 1 (

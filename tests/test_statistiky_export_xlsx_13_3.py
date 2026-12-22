@@ -130,6 +130,11 @@ class StatistikyExportXlsx133Test(unittest.TestCase):
         linux = Path("build_release.sh").read_text(encoding="utf-8")
         self.assertIn("--hidden-import openpyxl", linux)
         self.assertIn("--hidden-import et_xmlfile", linux)
+        self.assertIn("overit_distribucni_balicek.py", linux)
+        oldlinux = Path("build_old_release.sh").read_text(encoding="utf-8")
+        self.assertIn("--hidden-import openpyxl", oldlinux)
+        self.assertIn("--hidden-import et_xmlfile", oldlinux)
+        self.assertIn("overit_distribucni_balicek.py", oldlinux)
         from core.packaging.windows_qt_bundle import pyinstaller_arguments
 
         windows = pyinstaller_arguments([])

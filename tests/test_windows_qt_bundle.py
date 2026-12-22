@@ -154,6 +154,7 @@ class WindowsQtBundleTestCase(unittest.TestCase):
         self.assertIn("windows_qt_bundle --build", bat)
         self.assertNotIn("@build\\qt-binaries.args", bat)
         self.assertIn("windows_qt_bundle --check dist\\ManazerBOZP", bat)
+        self.assertIn("overit_distribucni_balicek.py --balicek dist\\ManazerBOZP", bat)
         self.assertIn("os.add_dll_directory", hook)
         self.assertIn("PySide6", hook)
         self.assertIn("shiboken6", hook)

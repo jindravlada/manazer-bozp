@@ -277,3 +277,7 @@ class StatistikyUiTest(unittest.TestCase):
         text = linux.read_text(encoding="utf-8")
         self.assertIn("PySide6.QtCharts", text)
         self.assertIn("libQt6Charts.so.6", text)
+        oldlinux = Path(__file__).resolve().parents[1] / "build_old_release.sh"
+        old_text = oldlinux.read_text(encoding="utf-8")
+        self.assertIn("PySide6.QtCharts", old_text)
+        self.assertIn("libQt6Charts.so.6", old_text)

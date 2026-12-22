@@ -153,6 +153,10 @@ if [ ! -f "$PORTAL_PLUGIN" ]; then
   exit 1
 fi
 
+python3 "$PROJECT_DIR/packaging/overit_distribucni_balicek.py" \
+  --balicek "dist/$APP_NAME" \
+  --zdroj "$PROJECT_DIR"
+
 echo "== AppDir =="
 mkdir -p AppDir/usr/bin
 cp -r "dist/$APP_NAME/"* AppDir/usr/bin/

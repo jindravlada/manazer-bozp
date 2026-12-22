@@ -134,16 +134,27 @@ echo "== Vytvářím venv =="
       --add-data "/src/core:core" \
       --add-data "/src/ciselniky:ciselniky" \
       --add-data "/src/zdroje:zdroje" \
+      --hidden-import PySide6.QtCharts \
       --hidden-import openpyxl \
       --hidden-import et_xmlfile \
       "${ADD_THEME_BINARIES[@]}" \
       /src/main.py
+
+    QT_CHARTS_LIB="dist/ManazerBOZP/_internal/PySide6/Qt/lib/libQt6Charts.so.6"
+    if [ ! -f "$QT_CHARTS_LIB" ]; then
+      echo "Chybí knihovna QtCharts ($QT_CHARTS_LIB)."
+      exit 1
+    fi
 
     PORTAL_PLUGIN="dist/ManazerBOZP/_internal/PySide6/Qt/plugins/platformthemes/libqxdgdesktopportal.so"
     if [ ! -f "$PORTAL_PLUGIN" ]; then
       echo "Chybí Qt platform-theme plugin xdgdesktopportal ($PORTAL_PLUGIN)."
       exit 1
     fi
+
+    python3 -B /src/packaging/overit_distribucni_balicek.py \
+      --balicek dist/ManazerBOZP \
+      --zdroj /src
 
     echo "== Připravuji AppDir =="
     APP_DISPLAY_NAME="$(python3 -B -c "from core.version import app_display_name; print(app_display_name())")"
