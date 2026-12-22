@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import date
 
 from moduly.statistiky.jadro.dny_dpn import (
+    STAV_NEUPLNY,
     DnyOdPoslednihoUrazu,
     spocitat_dny_od_posledniho_urazu,
 )
@@ -18,6 +19,13 @@ from moduly.statistiky.sluzby.spolecne_vyhodnoceni import (
 )
 
 REZIM_PRACOVNI_PLOCHY = REZIM_SPOLECNA
+
+
+def text_odstupu(hodnota: int, *, stav: str) -> str:
+    """Úplný odstup zůstane číslem. Neúplný je horní mez známé hodnoty."""
+    if stav == STAV_NEUPLNY:
+        return f"nejvýše {hodnota}"
+    return str(hodnota)
 
 
 def spocitat_odstup_pro_evidenci(

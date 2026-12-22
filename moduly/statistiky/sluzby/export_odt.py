@@ -268,11 +268,12 @@ def _tabulka_karet(prehled: PrehledExportu, snimek: SnimekExportuStatistik) -> T
     radky = []
     for karta in prehled.karty:
         hodnota, jednotka = _zobrazeni_karty(karta, prehled, snimek)
-        bunka = (
-            textova_bunka(f"nejméně {hodnota}")
-            if karta.hodnota.dolni_hranice and hodnota is not None
-            else ciselna_bunka(hodnota)
-        )
+        if karta.hodnota.horni_hranice and hodnota is not None:
+            bunka = textova_bunka(f"nejvýše {hodnota}")
+        elif karta.hodnota.dolni_hranice and hodnota is not None:
+            bunka = textova_bunka(f"nejméně {hodnota}")
+        else:
+            bunka = ciselna_bunka(hodnota)
         radky.append(
             (
                 textova_bunka(karta.nazev),

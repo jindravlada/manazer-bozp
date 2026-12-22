@@ -39,7 +39,10 @@ from moduly.statistiky.sluzby.historicka_evidence import (
     nacti_historicke_vstupy,
     nacti_souhrnne_udaje,
 )
-from moduly.statistiky.sluzby.odstup_urazu import spocitat_odstup_pro_evidenci
+from moduly.statistiky.sluzby.odstup_urazu import (
+    spocitat_odstup_pro_evidenci,
+    text_odstupu,
+)
 from moduly.statistiky.sluzby.spolecne_vyhodnoceni import (
     REZIM_HISTORICKA,
     REZIM_SPOLECNA,
@@ -426,7 +429,16 @@ def _z_odstupu(nazev: str, vysledek) -> ZobrazenyUkazatel:
     if vysledek.stav == STAV_NEDOSTUPNY or vysledek.hodnota is None:
         text = vysledek.duvod or "Nedostupné"
         return ZobrazenyUkazatel(nazev, text, STAV_NEDOSTUPNY_ZOBRAZENI, vysledek.duvod)
-    return _z_dnu(nazev, vysledek)
+    if vysledek.stav == STAV_UPLNY:
+        stav = STAV_UPLNY_ZOBRAZENI
+    else:
+        stav = STAV_NEUPLNY_ZOBRAZENI
+    return ZobrazenyUkazatel(
+        nazev,
+        text_odstupu(int(vysledek.hodnota), stav=vysledek.stav),
+        stav,
+        vysledek.duvod,
+    )
 
 
 def _z_dnu(nazev: str, vysledek) -> ZobrazenyUkazatel:

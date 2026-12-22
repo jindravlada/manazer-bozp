@@ -485,6 +485,7 @@ def _souhrn(
             JEDNOTKA_DNY,
             prehled.dalsi[7].stav,
             prehled.dalsi[7].duvod,
+            horni_hranice=prehled.dalsi[7].hodnota.startswith("nejvýše "),
         )
     )
     karty.append(
@@ -497,6 +498,7 @@ def _souhrn(
             JEDNOTKA_DNY,
             prehled.dalsi[8].stav,
             prehled.dalsi[8].duvod,
+            horni_hranice=prehled.dalsi[8].hodnota.startswith("nejvýše "),
         )
     )
     tabulka = TabulkaExportu(

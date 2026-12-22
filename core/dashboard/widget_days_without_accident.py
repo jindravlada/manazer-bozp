@@ -4,7 +4,10 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QSizePolicy
 
 from core.dashboard.widget_base import DashboardPanel
-from moduly.statistiky.sluzby.odstup_urazu import spocitat_odstup_pro_evidenci
+from moduly.statistiky.sluzby.odstup_urazu import (
+    spocitat_odstup_pro_evidenci,
+    text_odstupu,
+)
 
 
 class DaysWithoutAccidentWidget(DashboardPanel):
@@ -41,7 +44,7 @@ class DaysWithoutAccidentWidget(DashboardPanel):
             self.content.setText(vysledek.duvod or "Není evidován žádný pracovní úraz.")
             return
 
-        days = vysledek.hodnota
+        days = text_odstupu(int(vysledek.hodnota), stav=vysledek.stav)
         last_date = odstup.datum_posledniho_urazu
         datum = "" if last_date is None else last_date.strftime("%d.%m.%Y")
         if self.compact:
