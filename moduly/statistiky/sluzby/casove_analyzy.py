@@ -16,7 +16,6 @@ from decimal import Decimal
 from moduly.statistiky.jadro.modely import SledovaneObdobi
 from moduly.statistiky.jadro.profil import StatistickyProfil
 from moduly.statistiky.sluzby.historicka_evidence import (
-    nacti_historicke_urazy,
     nacti_historicke_vstupy,
     nacti_souhrnne_udaje,
 )
@@ -831,15 +830,9 @@ def _mesic_ma_dolozene_urazy(rok: int, mesic: int, zdroj: _ZdrojVyhodnoceni) -> 
 
 
 def _historicky_mesic_dolozen(rok: int, mesic: int) -> bool:
-    for souhrn in nacti_souhrnne_udaje():
-        if souhrn.rok == rok and souhrn.mesic == mesic and souhrn.pocet_celkem is not None:
-            return True
-    for uraz in nacti_historicke_urazy():
-        if uraz.datum_vzniku is not None and uraz.datum_vzniku.year == rok and uraz.datum_vzniku.month == mesic:
-            return True
-        if uraz.rok_vzniku == rok and uraz.mesic_vzniku == mesic and uraz.datum_vzniku is None:
-            return True
-    return False
+    from moduly.statistiky.sluzby.uplnost_evidence import historicky_mesic_dolozen
+
+    return historicky_mesic_dolozen(rok, mesic)
 
 
 def _dokoncene_mesice_ve_filtru(

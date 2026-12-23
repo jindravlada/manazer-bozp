@@ -913,6 +913,18 @@ def prepare_database_for_startup(
             settings_path=settings_path,
         )
 
+    from moduly.statistiky.sluzby.historicka_uplnost_schema_migration import (
+        needs_historicka_uplnost_schema,
+        prepare_historicka_uplnost_schema,
+    )
+
+    if needs_historicka_uplnost_schema(database_path):
+        prepare_historicka_uplnost_schema(
+            workspace_root=workspace_root,
+            database_path=database_path,
+            settings_path=settings_path,
+        )
+
     result: PrepareDatabaseResult
 
     def init_with_release_420_backup() -> None:
@@ -1494,6 +1506,16 @@ def prepare_database_for_startup(
     )
 
     prepare_inspection_expected_end_1_schema(
+        workspace_root=workspace_root,
+        database_path=database_path,
+        settings_path=settings_path,
+    )
+
+    from moduly.statistiky.sluzby.historicka_uplnost_schema_migration import (
+        prepare_historicka_uplnost_schema,
+    )
+
+    prepare_historicka_uplnost_schema(
         workspace_root=workspace_root,
         database_path=database_path,
         settings_path=settings_path,

@@ -458,7 +458,7 @@ def _souhrn(
             None if prehled.dalsi[5].stav == STAV_NEDOSTUPNY_ZOBRAZENI else dny.hodnota,
             JEDNOTKA_DNY,
             prehled.dalsi[5].stav,
-            prehled.dalsi[5].duvod,
+            _duvod_s_napovedou(prehled.dalsi[5]),
             dolni_hranice=prehled.dalsi[5].hodnota.startswith("nejméně "),
         )
     )
@@ -472,7 +472,7 @@ def _souhrn(
             else _decimal(prumer.hodnota),
             JEDNOTKA_DNY,
             prehled.dalsi[6].stav,
-            prehled.dalsi[6].duvod,
+            _duvod_s_napovedou(prehled.dalsi[6]),
         )
     )
     karty.append(
@@ -484,7 +484,7 @@ def _souhrn(
             else prehled.odstup.od_posledniho_urazu.hodnota,
             JEDNOTKA_DNY,
             prehled.dalsi[7].stav,
-            prehled.dalsi[7].duvod,
+            _duvod_s_napovedou(prehled.dalsi[7]),
             horni_hranice=prehled.dalsi[7].hodnota.startswith("nejvýše "),
         )
     )
@@ -497,7 +497,7 @@ def _souhrn(
             else prehled.odstup.od_posledniho_urazu_s_dpn.hodnota,
             JEDNOTKA_DNY,
             prehled.dalsi[8].stav,
-            prehled.dalsi[8].duvod,
+            _duvod_s_napovedou(prehled.dalsi[8]),
             horni_hranice=prehled.dalsi[8].hodnota.startswith("nejvýše "),
         )
     )
@@ -571,12 +571,18 @@ def _souhrn(
         True,
         None,
         tuple(karty),
-        (tabulka,),
+        (tabulka, _tabulka_potvrzeni_uplnosti()),
         grafy,
         "Souhrnný přehled používá společné filtry, rozhodné datum a metodický profil.",
         stav,
         duvody,
-        (_NAZVY_REZIMU[filtry.rezim],),
+        (
+            _NAZVY_REZIMU[filtry.rezim],
+            prehled.dalsi[5].napoveda or "",
+            prehled.dalsi[6].napoveda or "",
+            prehled.dalsi[7].napoveda or "",
+            prehled.dalsi[8].napoveda or "",
+        ),
     )
 
 
@@ -1570,3 +1576,35 @@ def _uplnost_text(zapocteno: int, celkem: int) -> str:
     if celkem <= 0:
         return "Úplnost údajů nelze určit."
     return f"Zahrnuto {zapocteno} z {celkem} zaměstnanců."
+
+
+def _duvod_s_napovedou(karta) -> str | None:
+    duvod = karta.duvod
+    napoveda = getattr(karta, "napoveda", None)
+    if duvod and napoveda:
+        return f"{duvod} {napoveda}"
+    return duvod or napoveda
+
+
+def _tabulka_potvrzeni_uplnosti() -> TabulkaExportu:
+    from moduly.statistiky.sluzby.uplnost_evidence import nacti_potvrzeni_uplnosti
+
+    radky = tuple(
+        (
+            textova_bunka(f"{polozka.obdobi_od.day}.{polozka.obdobi_od.month}.{polozka.obdobi_od.year}"),
+            textova_bunka(f"{polozka.obdobi_do.day}.{polozka.obdobi_do.month}.{polozka.obdobi_do.year}"),
+            textova_bunka(polozka.potvrzeno_dne.strftime("%d.%m.%Y %H:%M")),
+            textova_bunka(polozka.poznamka or ""),
+        )
+        for polozka in nacti_potvrzeni_uplnosti()
+    )
+    return TabulkaExportu(
+        "Potvrzená úplnost historické evidence",
+        (
+            SloupecExportu("od", "Od"),
+            SloupecExportu("do", "Do"),
+            SloupecExportu("potvrzeno", "Potvrzeno dne"),
+            SloupecExportu("poznamka", "Poznámka"),
+        ),
+        radky,
+    )

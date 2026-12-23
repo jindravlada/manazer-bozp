@@ -22,6 +22,7 @@ from moduly.statistiky.jadro.hospitalizace import (
 )
 from moduly.statistiky.jadro.kvalita_dat import (
     OBLAST_HISTORIE,
+    OBLAST_UPLNOST_OBDOBI,
     OBLAST_NEJEDNOZNACNE,
     OBLAST_NEMOCI,
     OBLAST_URAZY,
@@ -31,6 +32,7 @@ from moduly.statistiky.jadro.kvalita_dat import (
     POZNAMKA_VOLITELNY,
     STAV_NEUPLNY,
     STAV_ROZPORNY,
+    STAV_UPLNY,
     NalezKvality,
     PrehledKvalityDat,
     sestavit_oblast,
@@ -186,6 +188,15 @@ def sestavit_prehled_kvality_dat(
                 dict(OBLASTI)[OBLAST_HISTORIE],
                 _nalezy_historie(obdobi, rozhodny_den, rezim),
                 poznamka=historie_poznamka,
+            ),
+            sestavit_oblast(
+                OBLAST_UPLNOST_OBDOBI,
+                dict(OBLASTI)[OBLAST_UPLNOST_OBDOBI],
+                _nalezy_uplnosti_obdobi(obdobi, rezim),
+                poznamka=(
+                    "Nepotvrzená úplnost období není chybou jednotlivých záznamů. "
+                    "Potvrzení nenahrazuje chybějící statistické vstupy."
+                ),
             ),
             sestavit_oblast(
                 OBLAST_VSTUPY,
@@ -344,6 +355,47 @@ def _nalezy_historie(
                 tuple(duvody),
             )
         )
+    return tuple(nalezy)
+
+
+def _nalezy_uplnosti_obdobi(
+    obdobi: SledovaneObdobi,
+    rezim: str,
+) -> tuple[NalezKvality, ...]:
+    from moduly.statistiky.sluzby.uplnost_evidence import (
+        DUVOD_CASTECNE_OBDOBI,
+        DUVOD_NEPOTVRZENE_OBDOBI,
+        mesic_je_castecne_potvrzen,
+        mesic_je_cely_potvrzen,
+    )
+
+    if rezim == REZIM_ZIVA:
+        return ()
+    hranice = nacti_hranici_zive_evidence()
+    if hranice is None:
+        return ()
+    nalezy: list[NalezKvality] = []
+    rok, mesic = obdobi.zacatek.year, obdobi.zacatek.month
+    while (rok, mesic) <= (obdobi.konec.year, obdobi.konec.month):
+        prvni = date(rok, mesic, 1)
+        posledni = date(rok, mesic, monthrange(rok, mesic)[1])
+        if posledni < hranice and posledni >= obdobi.zacatek and prvni <= obdobi.konec:
+            identifikace = f"{mesic:02d}/{rok}"
+            if mesic_je_cely_potvrzen(rok, mesic):
+                nalezy.append(NalezKvality(identifikace, STAV_UPLNY, ()))
+            elif mesic_je_castecne_potvrzen(rok, mesic):
+                nalezy.append(
+                    NalezKvality(identifikace, STAV_NEUPLNY, (DUVOD_CASTECNE_OBDOBI,))
+                )
+            else:
+                nalezy.append(
+                    NalezKvality(identifikace, STAV_NEUPLNY, (DUVOD_NEPOTVRZENE_OBDOBI,))
+                )
+        if mesic == 12:
+            rok += 1
+            mesic = 1
+        else:
+            mesic += 1
     return tuple(nalezy)
 
 

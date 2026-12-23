@@ -25,6 +25,7 @@ _TABULKY = (
     "historicke_uraz_hospitalizace",
     "historicke_souhrnne_udaje",
     "historicke_statisticke_vstupy",
+    "historicka_uplnost_evidence",
 )
 _OSOBNI = (
     "jmeno",

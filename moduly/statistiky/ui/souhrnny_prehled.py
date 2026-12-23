@@ -68,7 +68,11 @@ class _KartaUkazatele(QFrame):
             text = f"{text}. {strucny}"
         self.stav.setText(text)
         self.stav.setWordWrap(True)
-        podrobne = (ukazatel.duvod or "").strip()
+        podrobne = "\n".join(
+            text
+            for text in ((ukazatel.duvod or "").strip(), (ukazatel.napoveda or "").strip())
+            if text
+        )
         self.setToolTip(podrobne)
         self.stav.setToolTip(podrobne)
         self.nazev.setToolTip(podrobne)

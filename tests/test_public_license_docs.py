@@ -113,7 +113,7 @@ class PublicLicenseDocsTestCase(unittest.TestCase):
         if published != APP_VERSION:
             self.assertIn(prepared_linux_name, linux_section)
             self.assertIn(
-                f"AppImage verze {APP_VERSION} zatím není dostupný.",
+                f"AppImage verze {APP_VERSION} zatím není veřejně dostupný.",
                 linux_section,
             )
             self.assertNotIn(

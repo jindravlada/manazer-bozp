@@ -212,6 +212,12 @@ def odstranit_davku(davka_id: int) -> None:
     _kladne_id(davka_id, CHYBA_DAVKA)
     from core.database.session import transaction
 
+    from moduly.statistiky.sluzby.uplnost_evidence import (
+        potvrzeni_dotcena_davkou,
+        zrusit_potvrzeni_v_session,
+    )
+
+    dotcena = potvrzeni_dotcena_davkou(davka_id)
     with transaction() as session:
         row = session.get(HistorickaImportniDavka, davka_id)
         if row is None:
@@ -241,6 +247,7 @@ def odstranit_davku(davka_id: int) -> None:
                 HistorickyStatistickyVstup.davka_id == davka_id
             )
         )
+        zrusit_potvrzeni_v_session(session, dotcena)
         session.delete(row)
 
 
@@ -276,7 +283,12 @@ def zapsat_importni_davku(
         raise HistorickaEvidenceChyba(CHYBA_PRAZDNY)
     pripravene_urazy = [_pripravit_uraz(davka_id=1, **polozka) for polozka in urazy]
     from core.database.session import transaction
+    from moduly.statistiky.sluzby.uplnost_evidence import (
+        potvrzeni_dotcena_importem,
+        zrusit_potvrzeni_v_session,
+    )
 
+    dotcena = potvrzeni_dotcena_importem(urazy, souhrny)
     try:
         with transaction() as session:
             if session.scalar(
@@ -299,6 +311,7 @@ def zapsat_importni_davku(
                 _zapsat_souhrn_v_davce(session, int(davka.id), polozka)
             for polozka in vstupy:
                 _zapsat_vstup_v_davce(session, int(davka.id), polozka)
+            zrusit_potvrzeni_v_session(session, dotcena)
             return int(davka.id)
     except IntegrityError as exc:
         raise HistorickaEvidenceChyba(_zprava_integrity(exc)) from exc
@@ -493,7 +506,31 @@ def ulozit_historicky_uraz(
     )
     if uraz_id is not None:
         _kladne_id(uraz_id, CHYBA_URAZ)
-    from core.database.session import transaction
+    from core.database.session import get_session, transaction
+    from moduly.statistiky.sluzby.uplnost_evidence import (
+        potvrzeni_dotcena_zmenou_urazu,
+        zrusit_potvrzeni_v_session,
+    )
+
+    puvodni_rok = puvodni_mesic = puvodni_datum = None
+    if uraz_id is not None:
+        session = get_session()
+        try:
+            puvodni = session.get(HistorickyPracovniUraz, uraz_id)
+            if puvodni is not None:
+                puvodni_rok = puvodni.rok_vzniku
+                puvodni_mesic = puvodni.mesic_vzniku
+                puvodni_datum = puvodni.datum_vzniku
+        finally:
+            session.close()
+    dotcena = potvrzeni_dotcena_zmenou_urazu(
+        puvodni_rok=puvodni_rok,
+        puvodni_mesic=puvodni_mesic,
+        puvodni_datum=puvodni_datum,
+        novy_rok=priprava["rok_vzniku"],
+        novy_mesic=priprava["mesic_vzniku"],
+        nove_datum=priprava["datum_vzniku"],
+    )
 
     try:
         with transaction() as session:
@@ -553,6 +590,7 @@ def ulozit_historicky_uraz(
                         ukonceni=obdobi.ukonceni,
                     )
                 )
+            zrusit_potvrzeni_v_session(session, dotcena)
             return int(row.id)
     except IntegrityError as exc:
         raise HistorickaEvidenceChyba(_zprava_integrity(exc)) from exc
@@ -636,7 +674,28 @@ def ulozit_souhrnny_udaj(
         raise HistorickaEvidenceChyba(CHYBA_SOUHRN_UDAJ)
     if souhrn_id is not None:
         _kladne_id(souhrn_id, CHYBA_ULOZENI)
-    from core.database.session import transaction
+    from core.database.session import get_session, transaction
+    from moduly.statistiky.sluzby.uplnost_evidence import (
+        potvrzeni_dotcena_zmenou_souhrnu,
+        zrusit_potvrzeni_v_session,
+    )
+
+    puvodni_rok = puvodni_mesic = None
+    if souhrn_id is not None:
+        session = get_session()
+        try:
+            puvodni = session.get(HistorickySouhrnnyUdaj, souhrn_id)
+            if puvodni is not None:
+                puvodni_rok = puvodni.rok
+                puvodni_mesic = puvodni.mesic
+        finally:
+            session.close()
+    dotcena = potvrzeni_dotcena_zmenou_souhrnu(
+        puvodni_rok=puvodni_rok,
+        puvodni_mesic=puvodni_mesic,
+        novy_rok=rok,
+        novy_mesic=mesic,
+    )
 
     try:
         with transaction() as session:
@@ -660,6 +719,7 @@ def ulozit_souhrnny_udaj(
             row.klasifikace_zdroju = _volitelny_text(klasifikace_zdroju)
             row.klasifikace_pricin = _volitelny_text(klasifikace_pricin)
             session.flush()
+            zrusit_potvrzeni_v_session(session, dotcena)
             return int(row.id)
     except IntegrityError as exc:
         raise HistorickaEvidenceChyba(_zprava_integrity(exc)) from exc

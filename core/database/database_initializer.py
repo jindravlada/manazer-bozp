@@ -304,6 +304,7 @@ def initialize_database() -> None:
     from moduly.statistiky.modely.historicka_evidence import (  # noqa: F401
         HistorickaHospitalizace,
         HistorickaImportniDavka,
+        HistorickaUplnostEvidence,
         HistorickeDpnObdobi,
         HistorickyPracovniUraz,
         HistorickySouhrnnyUdaj,
@@ -1431,6 +1432,7 @@ def _ensure_historicka_evidence() -> None:
         HistorickaImportniDavka,
         HistorickeDpnObdobi,
         HistorickyPracovniUraz,
+        HistorickaUplnostEvidence,
         HistorickySouhrnnyUdaj,
         HistorickyStatistickyVstup,
     )
@@ -1442,9 +1444,14 @@ def _ensure_historicka_evidence() -> None:
         HistorickaHospitalizace,
         HistorickySouhrnnyUdaj,
         HistorickyStatistickyVstup,
+        HistorickaUplnostEvidence,
     )
     if not any(_table_exists(model.__tablename__) for model in models):
         return
+    if any(_table_exists(model.__tablename__) for model in models[:-1]) and not _table_exists(
+        HistorickaUplnostEvidence.__tablename__
+    ):
+        HistorickaUplnostEvidence.__table__.create(bind=_db_engine(), checkfirst=True)
     for model in models:
         if _table_exists(model.__tablename__):
             _ensure_mapped_columns(model)

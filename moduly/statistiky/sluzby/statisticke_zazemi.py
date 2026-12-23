@@ -489,16 +489,24 @@ def ulozit_hranici_zive_evidence(den: date | None) -> None:
     except HistorickaEvidenceChyba as exc:
         raise ZazemiChyba(str(exc)) from exc
 
+    from moduly.statistiky.sluzby.uplnost_evidence import (
+        potvrzeni_dotcena_hranici,
+        zrusit_potvrzeni_v_session,
+    )
+
+    dotcena = potvrzeni_dotcena_hranici(den)
     with transaction() as session:
         row = session.get(UlozenaHraniceEvidence, 1)
         if den is None:
             if row is not None:
                 session.delete(row)
+            zrusit_potvrzeni_v_session(session, dotcena)
             return
         if row is None:
             row = UlozenaHraniceEvidence(id=1)
             session.add(row)
         row.hranice_zive_evidence = den
+        zrusit_potvrzeni_v_session(session, dotcena)
 
 
 def nacti_hranici_zive_evidence() -> date | None:

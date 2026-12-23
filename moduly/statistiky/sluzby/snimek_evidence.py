@@ -45,6 +45,7 @@ class SnimekEvidence:
     vekove_kategorie: tuple[KategorieRozsahu, ...]
     kategorie_delky_zamestnani: tuple[KategorieRozsahu, ...]
     nemoci: tuple[UlozenaNemoc, ...]
+    potvrzeni_uplnosti: tuple = ()
     vyhodnoceni: dict[tuple, object] = field(default_factory=dict)
 
 
@@ -87,6 +88,9 @@ def nacti_snimek_evidence() -> SnimekEvidence:
         nacti_mesicni_vstupy_z_databaze,
         nacti_vekove_kategorie_z_databaze,
     )
+    from moduly.statistiky.sluzby.uplnost_evidence import (
+        nacti_potvrzeni_uplnosti_z_databaze,
+    )
     from moduly.statistiky.sluzby.ziva_evidence import nacti_knihu_z_databaze
 
     kniha, dpn, hospitalizace = nacti_knihu_z_databaze()
@@ -102,6 +106,7 @@ def nacti_snimek_evidence() -> SnimekEvidence:
         vekove_kategorie=nacti_vekove_kategorie_z_databaze(),
         kategorie_delky_zamestnani=nacti_kategorie_delky_zamestnani_z_databaze(),
         nemoci=nacti_nemoci_z_databaze(),
+        potvrzeni_uplnosti=nacti_potvrzeni_uplnosti_z_databaze(),
     )
 
 

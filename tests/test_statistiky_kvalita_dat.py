@@ -504,7 +504,7 @@ class StatistikyKvalitaDatTest(unittest.TestCase):
         self._app.processEvents()
         self.assertFalse(page.ovladani.isHidden())
         panel = page.kvalita
-        self.assertEqual(panel.oblast.count(), 6)
+        self.assertEqual(panel.oblast.count(), 7)
         self.assertIn("Kvalita dat", [label.text() for label in panel.findChildren(QLabel)])
         self.assertNotIn(
             "Tato část bude doplněna v další etapě.",

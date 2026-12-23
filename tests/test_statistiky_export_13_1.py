@@ -350,7 +350,7 @@ class StatistikyExport131Test(unittest.TestCase):
                 ),
             )
         )
-        self.assertEqual(len(snimek.prehledy), 6)
+        self.assertEqual(len(snimek.prehledy), 7)
         urazy = self._prehled(snimek, PREHLED_KVALITA, OBLAST_URAZY)
         diagnostika = self.kvalita.sestavit_prehled_kvality_dat(
             SledovaneObdobi(self.zacatek, self.konec),

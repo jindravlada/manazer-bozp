@@ -16,6 +16,7 @@ STAV_ROZPORNY = "Rozporný"
 OBLAST_URAZY = "urazy"
 OBLAST_NEJEDNOZNACNE = "nejednoznacne"
 OBLAST_HISTORIE = "historie"
+OBLAST_UPLNOST_OBDOBI = "uplnost_obdobi"
 OBLAST_VSTUPY = "vstupy"
 OBLAST_NEMOCI = "nemoci"
 OBLAST_ZAMESTNANCI = "zamestnanci"
@@ -24,6 +25,7 @@ OBLASTI = (
     (OBLAST_URAZY, "Úplnost údajů pracovních úrazů"),
     (OBLAST_NEJEDNOZNACNE, "Metodicky nejednoznačné a rozporné záznamy"),
     (OBLAST_HISTORIE, "Úplnost historických statistických dat"),
+    (OBLAST_UPLNOST_OBDOBI, "Potvrzená úplnost historického období"),
     (OBLAST_VSTUPY, "Chybějící měsíční vstupy"),
     (OBLAST_NEMOCI, "Úplnost evidence nemocí souvisejících s prací"),
     (OBLAST_ZAMESTNANCI, "Úplnost centrální evidence aktivních zaměstnanců"),
@@ -142,6 +144,8 @@ KRATKE_DUVODY = {
     "Souhrnný údaj nemá všechny potřebné počty.": "Neúplný souhrnný údaj",
     "Souhrnný údaj nelze započítat, protože sledované období nepokrývá celé jeho období.": "Souhrn mimo celé období",
     "Souhrnný údaj k rozhodnému dni ještě neskončil.": "Souhrn po rozhodném dni",
+    "Úplnost historické evidence za toto období není potvrzena.": "Nepotvrzená úplnost období",
+    "Měsíc je potvrzen jen zčásti, proto se nepovažuje za úplný.": "Částečně potvrzený měsíc",
     "Klasifikace úrazu je k rozhodnému dni metodicky nejednoznačná nebo rozporná.": "Nejednoznačná klasifikace",
     "Neplatný nebo neúplný interval DPN není započítán.": "Neplatný interval DPN",
     "Potvrzená absence hospitalizace je v rozporu s uvedenou hospitalizací.": "Rozpor hospitalizace",

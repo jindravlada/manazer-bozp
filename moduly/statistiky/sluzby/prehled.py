@@ -12,6 +12,11 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
+from moduly.statistiky.jadro.metodika_ukazatelu import (
+    text_metodiky_dnu_dpn,
+    text_odstupu_od_urazu,
+    text_prumerne_delky_dpn,
+)
 from moduly.statistiky.jadro.dny_dpn import (
     STAV_NEDOSTUPNY,
     STAV_NEUPLNY,
@@ -88,6 +93,7 @@ class ZobrazenyUkazatel:
     hodnota: str
     stav: str
     duvod: str | None
+    napoveda: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -256,10 +262,32 @@ def sestavit_souhrnny_prehled(
         cetnost_nad_3,
         ltifr,
         ltisr,
-        _z_dnu("Celkový počet dnů DPN", vyhodnoceni.podle_profilu.metodicke_dny),
-        _z_prumeru("Průměrná délka ukončené DPN", zakladni.prumerna_delka_ukoncene_dpn),
-        _z_odstupu("Doba od posledního pracovního úrazu", odstup.od_posledniho_urazu),
-        _z_odstupu("Doba od posledního úrazu s DPN", odstup.od_posledniho_urazu_s_dpn),
+        _z_dnu(
+            "Celkový počet dnů DPN",
+            vyhodnoceni.podle_profilu.metodicke_dny,
+            napoveda=text_metodiky_dnu_dpn(profil),
+        ),
+        _z_prumeru(
+            "Průměrná délka ukončené DPN",
+            zakladni.prumerna_delka_ukoncene_dpn,
+            napoveda=text_prumerne_delky_dpn(),
+        ),
+        _z_odstupu(
+            "Doba od posledního pracovního úrazu",
+            odstup.od_posledniho_urazu,
+            datum_urazu=odstup.datum_posledniho_urazu,
+            rozhodny_den=rozhodny_den,
+            rezim=rezim,
+            s_dpn=False,
+        ),
+        _z_odstupu(
+            "Doba od posledního úrazu s DPN",
+            odstup.od_posledniho_urazu_s_dpn,
+            datum_urazu=odstup.datum_posledniho_urazu_s_dpn,
+            rozhodny_den=rozhodny_den,
+            rezim=rezim,
+            s_dpn=True,
+        ),
     )
     mesice = _mesice(obdobi)
     vyvoj_urazu = []
@@ -397,8 +425,22 @@ def _cetnost_je_zname_minimum(
     return True
 
 
-def _z_prumeru(nazev: str, vysledek: DostupnyVysledek) -> ZobrazenyUkazatel:
-    return _z_dostupneho(nazev, vysledek)
+def _z_prumeru(
+    nazev: str,
+    vysledek: DostupnyVysledek,
+    *,
+    napoveda: str | None = None,
+) -> ZobrazenyUkazatel:
+    zobrazeny = _z_dostupneho(nazev, vysledek)
+    if napoveda is None:
+        return zobrazeny
+    return ZobrazenyUkazatel(
+        zobrazeny.nazev,
+        zobrazeny.hodnota,
+        zobrazeny.stav,
+        zobrazeny.duvod,
+        napoveda,
+    )
 
 
 def _z_ltif(nazev: str, ukazatel) -> ZobrazenyUkazatel:
@@ -425,26 +467,53 @@ def _z_ltif(nazev: str, ukazatel) -> ZobrazenyUkazatel:
     )
 
 
-def _z_odstupu(nazev: str, vysledek) -> ZobrazenyUkazatel:
+def _z_odstupu(
+    nazev: str,
+    vysledek,
+    *,
+    datum_urazu: date | None = None,
+    rozhodny_den: date | None = None,
+    rezim: str | None = None,
+    s_dpn: bool = False,
+) -> ZobrazenyUkazatel:
+    napoveda = None
+    if rozhodny_den is not None and rezim is not None:
+        napoveda = text_odstupu_od_urazu(
+            datum_urazu=datum_urazu,
+            rozhodny_den=rozhodny_den,
+            rezim=rezim,
+            s_dpn=s_dpn,
+        )
     if vysledek.stav == STAV_NEDOSTUPNY or vysledek.hodnota is None:
         text = vysledek.duvod or "Nedostupné"
-        return ZobrazenyUkazatel(nazev, text, STAV_NEDOSTUPNY_ZOBRAZENI, vysledek.duvod)
+        return ZobrazenyUkazatel(
+            nazev, text, STAV_NEDOSTUPNY_ZOBRAZENI, vysledek.duvod, napoveda
+        )
     if vysledek.stav == STAV_UPLNY:
         stav = STAV_UPLNY_ZOBRAZENI
     else:
         stav = STAV_NEUPLNY_ZOBRAZENI
+    duvod = vysledek.duvod
+    if stav == STAV_UPLNY_ZOBRAZENI and rozhodny_den is not None:
+        datum = "neuvedeno" if datum_urazu is None else (
+            f"{datum_urazu.day}.{datum_urazu.month}.{datum_urazu.year}"
+        )
+        duvod = (
+            f"{datum} · k {rozhodny_den.day}.{rozhodny_den.month}.{rozhodny_den.year} · dny"
+        )
     return ZobrazenyUkazatel(
         nazev,
         text_odstupu(int(vysledek.hodnota), stav=vysledek.stav),
         stav,
-        vysledek.duvod,
+        duvod,
+        napoveda,
     )
 
 
-def _z_dnu(nazev: str, vysledek) -> ZobrazenyUkazatel:
+def _z_dnu(nazev: str, vysledek, *, napoveda: str | None = None) -> ZobrazenyUkazatel:
     if vysledek.stav == STAV_NEDOSTUPNY or vysledek.hodnota is None:
         return ZobrazenyUkazatel(
-            nazev, "Nedostupné", STAV_NEDOSTUPNY_ZOBRAZENI, vysledek.duvod
+            nazev, "Nedostupné", STAV_NEDOSTUPNY_ZOBRAZENI, vysledek.duvod, napoveda
         )
     if vysledek.stav == STAV_PRUBEZNY:
         stav = STAV_PRUBEZNY_ZOBRAZENI
@@ -454,7 +523,7 @@ def _z_dnu(nazev: str, vysledek) -> ZobrazenyUkazatel:
         stav = STAV_NEUPLNY_ZOBRAZENI
     if stav == STAV_NEUPLNY_ZOBRAZENI and vysledek.hodnota == 0:
         return ZobrazenyUkazatel(
-            nazev, "Nedostupné", STAV_NEDOSTUPNY_ZOBRAZENI, vysledek.duvod
+            nazev, "Nedostupné", STAV_NEDOSTUPNY_ZOBRAZENI, vysledek.duvod, napoveda
         )
     if stav == STAV_NEUPLNY_ZOBRAZENI:
         return ZobrazenyUkazatel(
@@ -462,8 +531,11 @@ def _z_dnu(nazev: str, vysledek) -> ZobrazenyUkazatel:
             text_poctu(int(vysledek.hodnota), uplny=False),
             stav,
             vysledek.duvod,
+            napoveda,
         )
-    return ZobrazenyUkazatel(nazev, _cele(vysledek.hodnota), stav, vysledek.duvod)
+    return ZobrazenyUkazatel(
+        nazev, _cele(vysledek.hodnota), stav, vysledek.duvod, napoveda
+    )
 
 
 def _bod_dostupneho(popisek: str, vysledek: DostupnyVysledek) -> BodGrafu:
@@ -517,24 +589,11 @@ def _historicky_mesic_bez_evidence(
     rozhodny_den: date,
     rezim: str,
 ) -> bool:
-    if rezim == REZIM_ZIVA:
-        return False
-    hranice = nacti_hranici_zive_evidence()
-    if hranice is None or obdobi.konec >= hranice:
-        return False
-    for ulozeny in nacti_historicke_urazy():
-        uraz = _historicky_uraz(ulozeny, rozhodny_den)
-        if uraz_patri_do_obdobi(uraz, obdobi, rozhodny_den):
-            return False
-        if ulozeny.rok_vzniku == obdobi.zacatek.year and ulozeny.datum_vzniku is None:
-            if ulozeny.mesic_vzniku in {None, obdobi.zacatek.month}:
-                return False
-    for souhrn in nacti_souhrnne_udaje():
-        if souhrn_patri_do_obdobi(souhrn, obdobi, rozhodny_den) or souhrn_muze_patrit_do_obdobi(
-            souhrn, obdobi, rozhodny_den
-        ):
-            return False
-    return True
+    from moduly.statistiky.sluzby.uplnost_evidence import (
+        historicky_mesic_bez_dolozene_uplnosti,
+    )
+
+    return historicky_mesic_bez_dolozene_uplnosti(obdobi, rozhodny_den, rezim)
 
 
 def _bod_dnu(popisek: str, vysledek) -> BodGrafu:

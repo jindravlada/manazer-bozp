@@ -72,6 +72,7 @@ _HISTORICAL_USER_TABLES = (
     "historicke_uraz_hospitalizace",
     "historicke_souhrnne_udaje",
     "historicke_statisticke_vstupy",
+    "historicka_uplnost_evidence",
 )
 
 _CREATE_FAILED = (

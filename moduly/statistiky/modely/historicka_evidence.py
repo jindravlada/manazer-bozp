@@ -198,6 +198,25 @@ class HistorickySouhrnnyUdaj(Base):
     klasifikace_pricin: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
 
+class HistorickaUplnostEvidence(Base):
+    """Výslovné potvrzení úplnosti historické evidence za období.
+
+    Potvrzení je nezávislé na importní dávce. Nevytváří nulové souhrny
+    a nenahrazuje statistické vstupy.
+    """
+
+    __tablename__ = "historicka_uplnost_evidence"
+    __table_args__ = (
+        CheckConstraint("obdobi_od <= obdobi_do", name="ck_historicka_uplnost_obdobi"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    obdobi_od: Mapped[date] = mapped_column(Date, nullable=False)
+    obdobi_do: Mapped[date] = mapped_column(Date, nullable=False)
+    potvrzeno_dne: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    poznamka: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 class HistorickyStatistickyVstup(Base):
     __tablename__ = "historicke_statisticke_vstupy"
     __table_args__ = (
