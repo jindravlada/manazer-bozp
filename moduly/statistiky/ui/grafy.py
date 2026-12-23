@@ -39,6 +39,7 @@ from core.widgets.persistent_tooltips import (
     hide_persistent_tooltip,
     show_persistent_tooltip,
 )
+from moduly.statistiky.sluzby.analyzy_urazovosti import kratke_popisky_pareto
 from moduly.statistiky.sluzby.prehled import (
     STAV_NEDOSTUPNY_ZOBRAZENI,
     STAV_NEUPLNY_ZOBRAZENI,
@@ -1068,10 +1069,9 @@ class _PohledGrafuPrehledu(QChartView):
         graf = self._pripravit()
         sada = QBarSet("Počet")
         sada.setColor(_barva_stavu(STAV_UPLNY_ZOBRAZENI, _tmavy(self)))
-        popisky = []
+        popisky = list(kratke_popisky_pareto(tuple(nazev for nazev, _pocet in skupiny)))
         maximum = 0
-        for nazev, pocet in skupiny:
-            popisky.append(nazev)
+        for _nazev, pocet in skupiny:
             sada.append(pocet)
             maximum = max(maximum, pocet)
         sloupce = QBarSeries()
@@ -1090,10 +1090,13 @@ class _PohledGrafuPrehledu(QChartView):
         osa_x.append(popisky)
         osa_x.setLabelsVisible(False)
         osa_y = _osa_poctu(maximum)
+        osa_y.setTitleText("Počet")
         osa_podilu = QValueAxis()
         osa_podilu.setMin(0)
         osa_podilu.setMax(100)
         osa_podilu.setLabelFormat("%d")
+        osa_podilu.setTitleText("%")
+        osa_podilu.setTickCount(6)
         graf.addAxis(osa_x, Qt.AlignmentFlag.AlignBottom)
         graf.addAxis(osa_y, Qt.AlignmentFlag.AlignLeft)
         graf.addAxis(osa_podilu, Qt.AlignmentFlag.AlignRight)
@@ -1338,7 +1341,14 @@ class _PohledGrafuPrehledu(QChartView):
         hranice = QRectF(chart.rect()).adjusted(4, 4, -4, -4)
         obsazene: list[QRectF] = []
         for text, kotva, posuny in self._kandidati_popisku_hodnot():
-            umisteni = self._umistit_popisek(text, kotva, posuny, obsazene, hranice)
+            umisteni = self._umistit_popisek(
+                text,
+                kotva,
+                posuny,
+                obsazene,
+                hranice,
+                posouvat=self._rezim != "pareto",
+            )
             if umisteni is None:
                 continue
             polozka = QGraphicsSimpleTextItem(text, chart)
@@ -1458,19 +1468,18 @@ class _PohledGrafuPrehledu(QChartView):
                         (
                             _text_popisku_hodnoty(pocet, cele=True),
                             kotva,
-                            ((-12, -22), (-12, 6)),
+                            ((-12, -22), (-28, -22), (4, -22), (-12, -36), (-12, 8)),
                         )
                     )
             if cara is not None:
                 for index, hodnota in enumerate(self._pareto_kumulace):
+                    text = f"{_text_hodnoty(hodnota, False)} %"
                     kotva = chart.mapToPosition(QPointF(float(index), float(hodnota)), cara)
                     kandidati.append(
                         (
-                            f"{_text_hodnoty(hodnota, False)} %",
+                            text,
                             kotva,
-                            self._posuny_popisku_spojnice(
-                                f"{_text_hodnoty(hodnota, False)} %"
-                            ),
+                            self._posuny_popisku_spojnice(text),
                         )
                     )
             return tuple(kandidati)
@@ -1503,6 +1512,8 @@ class _PohledGrafuPrehledu(QChartView):
         posuny: tuple[tuple[float, float], ...],
         obsazene: list[QRectF],
         hranice: QRectF,
+        *,
+        posouvat: bool = True,
     ) -> QRectF | None:
         metriky = QFontMetrics(self._pismo_hodnot_grafu())
         sirka = max(12, metriky.horizontalAdvance(text) + 2)
@@ -1512,6 +1523,8 @@ class _PohledGrafuPrehledu(QChartView):
         for dx, dy in posuny:
             rect = QRectF(kotva.x() + dx, kotva.y() + dy, sirka, vyska)
             if not hranice.contains(rect):
+                if not posouvat:
+                    continue
                 posunuty = QRectF(rect)
                 if posunuty.left() < hranice.left():
                     posunuty.moveLeft(hranice.left())
@@ -1800,7 +1813,9 @@ class _PohledGrafuPrehledu(QChartView):
         metriky = QFontMetrics(self._pismo_popisku_kategorii())
         nejdelsi = max((metriky.horizontalAdvance(text) for text in popisky), default=40)
         slot = self._sirka_pro_svisle_popisky() / max(len(popisky), 1)
-        vodorovne = bool(popisky) and nejdelsi + 12 <= slot
+        vodorovne = bool(popisky) and (
+            self._rezim == "pareto" or nejdelsi + 12 <= slot
+        )
         self._svisle_popisky_vodorovne = vodorovne
         if vodorovne:
             dole = metriky.height() + 18
@@ -1812,8 +1827,10 @@ class _PohledGrafuPrehledu(QChartView):
                 max(320, 72 + krok * max(len(popisky), 1)),
                 max(260, dole + 210),
             )
-        vpravo = 72 if self._rezim == "pareto" else 36
-        graf.setMargins(QMargins(16, 8, vpravo, dole))
+        vlevo = 52 if self._rezim == "pareto" else 16
+        vpravo = 64 if self._rezim == "pareto" else 36
+        nahore = 22 if self._rezim == "pareto" else 8
+        graf.setMargins(QMargins(vlevo, nahore, vpravo, dole))
 
     def _pismo_popisku_kategorii(self) -> QFont:
         return _pismo_kategorii(self.font(), self._velikost_pisma_kategorii)
@@ -1849,7 +1866,7 @@ class _PohledGrafuPrehledu(QChartView):
             self._pripravit_rozmer_vodorovnych_kategorii(chart, popisky)
         else:
             popisky = (
-                [nazev for nazev, _hodnota in self._pareto]
+                list(kratke_popisky_pareto(tuple(nazev for nazev, _hodnota in self._pareto)))
                 if self._rezim == "pareto"
                 else [nazev for nazev, _hodnota in self._skupiny]
             )
@@ -1949,7 +1966,7 @@ class _PohledGrafuPrehledu(QChartView):
             sirka_textu = polozka.boundingRect().width()
             vyska_textu = polozka.boundingRect().height()
             polozka.setTransformOriginPoint(0, 0)
-            if self._svisle_popisky_vodorovne:
+            if self._svisle_popisky_vodorovne or self._rezim == "pareto":
                 polozka.setRotation(0)
                 polozka.setPos(kotva.x() - sirka_textu / 2, plot.bottom() + 4)
             else:

@@ -7,6 +7,7 @@ Vícenásobné zařazení jednoho úrazu započte do každé uvedené kategorie.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
@@ -170,6 +171,9 @@ _ZAKLAD_NADPISU = {
     UKAZATEL_SMRTELNE: "Smrtelné pracovní úrazy",
 }
 _RIZIKOVA_CLENENI = frozenset({CLENENI_ORGANIZACE, CLENENI_PROFESE})
+_KLASIFIKACE_PRIPONA = re.compile(r"\s*\[[^\]]+\]\s*$")
+_KOD_KATEGORIE = re.compile(r"^(\d+(?:[./-]\d+)*)\b")
+_MAX_KRATKY_POPISEK = 12
 
 
 @dataclass(frozen=True, slots=True)
@@ -360,6 +364,13 @@ def sestavit_analyzu_urazovosti(
         if zobrazeni == ZOBRAZENI_KOMBINACE
         else ("Kategorie", "Počet", "Podíl", "Úplnost", "Poznámka")
     )
+    kody_pareto = (
+        mapa_popisku_pareto(tuple(nazev for nazev, _pocet in skupiny))
+        if zobrazeni == ZOBRAZENI_PARETO
+        else {}
+    )
+    if zobrazeni == ZOBRAZENI_PARETO:
+        sloupce = (*sloupce, "Kód")
     return AnalyzaUrazovosti(
         cleneni=cleneni,
         druhe_cleneni=druhe_cleneni,
@@ -369,7 +380,9 @@ def sestavit_analyzu_urazovosti(
         nazev_grafu=_nazev_grafu(ukazatel, cleneni, druhe_cleneni, zobrazeni, vicenasobne),
         informace=informace,
         sloupce=sloupce,
-        radky=tuple(_radek_tabulky(radek, zobrazeni) for radek in radky),
+        radky=tuple(
+            _radek_tabulky(radek, zobrazeni, kody_pareto) for radek in radky
+        ),
         skupiny=skupiny,
         kombinace=kombinace,
         kumulativni=kumulativni,
@@ -952,7 +965,45 @@ def _nazev_grafu(
     return nazev
 
 
-def _radek_tabulky(radek: RadekAnalyzyUrazovosti, zobrazeni: str) -> tuple[str, ...]:
+def _ocistit_nazev_pareto(nazev: str) -> str:
+    ocisteny = _KLASIFIKACE_PRIPONA.sub("", nazev).strip()
+    return ocisteny or nazev
+
+
+def kratke_popisky_pareto(nazvy: tuple[str, ...]) -> tuple[str, ...]:
+    """Krátké jednoznačné popisky osy X. Úplný název zůstává v tabulce."""
+    ocistene = tuple(_ocistit_nazev_pareto(nazev) for nazev in nazvy)
+    kody = []
+    for text in ocistene:
+        shoda = _KOD_KATEGORIE.match(text)
+        kody.append(shoda.group(1) if shoda else None)
+    nalezene = [kod for kod in kody if kod]
+    kody_jednoznacne = len(nalezene) == len(set(nalezene))
+    vysledek: list[str] = []
+    pouzite: set[str] = set()
+    for index, (ocisteny, kod) in enumerate(zip(ocistene, kody), start=1):
+        if kod and kody_jednoznacne:
+            popisek = kod
+        elif len(ocisteny) <= _MAX_KRATKY_POPISEK and ocistene.count(ocisteny) == 1:
+            popisek = ocisteny
+        else:
+            popisek = f"P{index}"
+        if popisek in pouzite:
+            popisek = f"P{index}"
+        pouzite.add(popisek)
+        vysledek.append(popisek)
+    return tuple(vysledek)
+
+
+def mapa_popisku_pareto(nazvy: tuple[str, ...]) -> dict[str, str]:
+    return dict(zip(nazvy, kratke_popisky_pareto(nazvy), strict=True))
+
+
+def _radek_tabulky(
+    radek: RadekAnalyzyUrazovosti,
+    zobrazeni: str,
+    kody_pareto: dict[str, str] | None = None,
+) -> tuple[str, ...]:
     if zobrazeni == ZOBRAZENI_KOMBINACE:
         return (
             radek.kategorie,
@@ -962,10 +1013,13 @@ def _radek_tabulky(radek: RadekAnalyzyUrazovosti, zobrazeni: str) -> tuple[str, 
             radek.uplnost,
             radek.poznamka,
         )
-    return (
+    zaklad = (
         radek.kategorie,
         str(radek.pocet),
         radek.podil,
         radek.uplnost,
         radek.poznamka,
     )
+    if zobrazeni == ZOBRAZENI_PARETO:
+        return (*zaklad, (kody_pareto or {}).get(radek.kategorie, ""))
+    return zaklad

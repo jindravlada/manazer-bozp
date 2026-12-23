@@ -33,6 +33,7 @@ from moduly.statistiky.jadro.export_model import (
 )
 from moduly.statistiky.jadro.profil import STANDARDNI_STATISTIKA
 from moduly.statistiky.sluzby.prehled import STAV_UPLNY_ZOBRAZENI
+from moduly.statistiky.sluzby.analyzy_urazovosti import kratke_popisky_pareto
 from moduly.statistiky.ui.grafy import GrafPrehledu
 from moduly.statistiky.ui.okno_grafu import otevrit_maximalizovany_graf
 from moduly.statistiky.ui.vykresleni_grafu_exportu import (
@@ -108,7 +109,12 @@ class StatistikyGrafKategorieTest(unittest.TestCase):
             self.assertEqual(len(graf._skupiny_rad), pocet)
         else:
             self.assertEqual(len(graf._skupiny), pocet)
-        self.assertEqual(set(texty), {_nazev(index) for index in range(pocet)})
+        ocekavane = (
+            set(kratke_popisky_pareto(tuple(_nazev(index) for index in range(pocet))))
+            if graf._rezim == "pareto"
+            else {_nazev(index) for index in range(pocet)}
+        )
+        self.assertEqual(set(texty), ocekavane)
         for text in texty:
             self.assertNotIn("...", text)
             self.assertNotIn("…", text)
@@ -160,6 +166,27 @@ class StatistikyGrafKategorieTest(unittest.TestCase):
         graf.nastavit_pareto(skupiny, tuple(float(index + 1) * 10 for index in range(10)))
         QApplication.processEvents()
         self._overit_kategorie(graf, 10)
+        self.assertTrue(all(polozka.rotation() == 0 for polozka in graf._pohled._popisky_kategorii))
+        graf.deleteLater()
+
+    def test_pareto_pouzije_kody_a_pomocne_identifikatory(self) -> None:
+        skupiny = (
+            ("12 Stroje [současný číselník zdrojů Knihy úrazů]", 8),
+            ("14 Dopravní prostředky [současný číselník zdrojů Knihy úrazů]", 5),
+            ("Specialisté v oblasti výchovy a vzdělávání kromě učitelů", 3),
+            ("Nezjištěno", 1),
+        )
+        self.assertEqual(
+            kratke_popisky_pareto(tuple(nazev for nazev, _pocet in skupiny)),
+            ("12", "14", "P3", "Nezjištěno"),
+        )
+        graf = self._graf()
+        graf.nastavit_pareto(skupiny, (47.1, 76.5, 94.1, 100.0))
+        QApplication.processEvents()
+        texty = _texty_kategorii(graf)
+        self.assertEqual(texty, ("12", "14", "P3", "Nezjištěno"))
+        self.assertTrue(all("číselník" not in text for text in texty))
+        self.assertTrue(all(len(text) <= 12 for text in texty))
         graf.deleteLater()
 
     def test_maximalizace_a_schranka_neorezou_kategorie(self) -> None:

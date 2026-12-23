@@ -120,17 +120,18 @@ def vykreslit_graf_exportu(
         graf_painter.end()
         if pro_odt:
             return graf_obrazek
+        hlavicka = _vyska_hlavicky(graf)
         obrazek = QImage(
             sirka * _MERITKO,
-            (vyska + _HLAVICKA) * _MERITKO,
+            (vyska + hlavicka) * _MERITKO,
             QImage.Format.Format_ARGB32,
         )
         obrazek.fill(QColor("#ffffff"))
         painter = QPainter(obrazek)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        _nakreslit_hlavicku(painter, graf, prehled, snimek, sirka * _MERITKO)
-        painter.drawImage(0, _HLAVICKA * _MERITKO, graf_obrazek)
+        _nakreslit_hlavicku(painter, graf, prehled, snimek, sirka * _MERITKO, hlavicka)
+        painter.drawImage(0, hlavicka * _MERITKO, graf_obrazek)
         painter.end()
         return obrazek
     finally:
@@ -398,7 +399,9 @@ def _rozmer_grafu(graf: GrafExportu, *, pro_odt: bool = False) -> tuple[int, int
         return sirka, vyska
     if graf.typ in {TYP_GRAFU_PARETO, TYP_GRAFU_CARA, TYP_GRAFU_RADY, TYP_GRAFU_SLOUPCE_SVISLE}:
         sirka = max(_SIRKA, 280 + int(80 * meritko) * max(pocet, 1))
-        if graf.typ in {TYP_GRAFU_PARETO, TYP_GRAFU_SLOUPCE_SVISLE}:
+        if graf.typ == TYP_GRAFU_PARETO:
+            return sirka, max(_VYSKA, int(420 * meritko))
+        if graf.typ == TYP_GRAFU_SLOUPCE_SVISLE:
             return sirka, max(_VYSKA, int(340 * meritko) + int(10 * meritko) * max(nejdelsi, 1))
     return max(sirka, _SIRKA), _VYSKA
 
@@ -410,6 +413,10 @@ def _zajistit_popisky_casove_osy(widget: GrafPrehledu, graf: GrafExportu) -> Non
     popisky = tuple(bod.popisek for bod in graf.rady[0].body)
     if not popisky:
         return
+    if graf.typ == TYP_GRAFU_PARETO:
+        from moduly.statistiky.sluzby.analyzy_urazovosti import kratke_popisky_pareto
+
+        popisky = kratke_popisky_pareto(popisky)
     for osa in chart.axes(Qt.Orientation.Horizontal):
         if isinstance(osa, QBarCategoryAxis):
             aktualni = list(osa.categories())
@@ -627,14 +634,22 @@ def _krok_desetinny(maximum: float) -> tuple[float, float]:
     return krok, horni
 
 
+def _vyska_hlavicky(graf: GrafExportu) -> int:
+    if graf.typ != TYP_GRAFU_PARETO or not graf.rady:
+        return _HLAVICKA
+    pocet = len(graf.rady[0].body)
+    return _HLAVICKA + 18 * max(1, (pocet + 1) // 2)
+
+
 def _nakreslit_hlavicku(
     painter: QPainter,
     graf: GrafExportu,
     prehled: PrehledExportu,
     snimek: SnimekExportuStatistik,
     sirka: int,
+    hlavicka: int = _HLAVICKA,
 ) -> None:
-    painter.fillRect(0, 0, sirka, _HLAVICKA * _MERITKO, QColor("#ffffff"))
+    painter.fillRect(0, 0, sirka, hlavicka * _MERITKO, QColor("#ffffff"))
     painter.setPen(QColor("#1F4E79"))
     painter.setFont(QFont("Calibri", 18 * _MERITKO, QFont.Weight.Bold))
     painter.drawText(
@@ -649,7 +664,7 @@ def _nakreslit_hlavicku(
             _OKRAJ * _MERITKO,
             52 * _MERITKO,
             sirka - 2 * _OKRAJ * _MERITKO,
-            88 * _MERITKO,
+            (hlavicka - 60) * _MERITKO,
         ),
         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap,
         _text_kontextu(graf, prehled, snimek),
@@ -677,6 +692,15 @@ def _text_kontextu(
             f"Stav: {popisek_stavu(prehled.stav)}."
         ),
     ]
+    if graf.typ == TYP_GRAFU_PARETO and graf.rady:
+        from moduly.statistiky.sluzby.analyzy_urazovosti import mapa_popisku_pareto
+
+        nazvy = tuple(bod.popisek for bod in graf.rady[0].body)
+        mapa = mapa_popisku_pareto(nazvy)
+        radky.append(
+            "Kódy: "
+            + "; ".join(f"{mapa[nazev]} = {nazev}" for nazev in nazvy)
+        )
     return "\n".join(radky)
 
 

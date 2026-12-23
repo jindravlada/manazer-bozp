@@ -183,6 +183,12 @@ class StatistikyGrafRozlozeniTest(unittest.TestCase):
             graf.chart().legend().alignment(),
             Qt.AlignmentFlag.AlignTop,
         )
+        plot = graf.chart().plotArea()
+        self.assertGreater(plot.height(), 180)
+        self.assertLess(graf.chart().margins().bottom(), 60)
+        self.assertTrue(
+            all(polozka.rotation() == 0 for polozka in graf._pohled._popisky_kategorii)
+        )
         graf.deleteLater()
 
     def test_maximalizace_a_schranka_zachovaji_rozlozeni(self) -> None:

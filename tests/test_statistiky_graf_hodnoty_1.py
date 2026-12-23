@@ -14,7 +14,7 @@ from decimal import Decimal
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCharts import QLineSeries
-from PySide6.QtCore import QPointF, QRectF
+from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import (
     QApplication,
@@ -472,6 +472,36 @@ class StatistikyGrafHodnotyTest(unittest.TestCase):
         okno.graf._hodnoty_prepinac.show()
         self.assertEqual(pixmap.toImage(), bez_prepinace.toImage())
         okno.close()
+        graf.deleteLater()
+
+    def test_pareto_popisky_hodnot_se_neprekryvaji(self) -> None:
+        graf = self._graf("Pareto hodnoty")
+        graf.nastavit_pareto(
+            (
+                ("12 Stroje [současný číselník zdrojů Knihy úrazů]", 9),
+                ("14 Dopravní prostředky [současný číselník zdrojů Knihy úrazů]", 6),
+                ("31 Elektrická energie [současný číselník zdrojů Knihy úrazů]", 3),
+            ),
+            (50.0, 83.3, 100.0),
+        )
+        QApplication.processEvents()
+        polozky = _polozky_popisku(graf)
+        obdelniky = [polozka.sceneBoundingRect() for polozka in polozky]
+        for index, prvni in enumerate(obdelniky):
+            for druhy in obdelniky[index + 1 :]:
+                self.assertFalse(
+                    prvni.intersects(druhy)
+                    and prvni.intersected(druhy).width() > 0.5
+                    and prvni.intersected(druhy).height() > 0.5
+                )
+        osa_podilu = next(
+            osa
+            for osa in graf.chart().axes()
+            if osa.orientation() == Qt.Orientation.Vertical
+            and osa.alignment() == Qt.AlignmentFlag.AlignRight
+        )
+        self.assertEqual(osa_podilu.min(), 0)
+        self.assertEqual(osa_podilu.max(), 100)
         graf.deleteLater()
 
     def test_tooltip_zustane_behem_najeti(self) -> None:

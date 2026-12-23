@@ -734,6 +734,11 @@ def _analyzy(
             SloupecExportu("podil", "Podíl", JEDNOTKA_PROCENTA),
             SloupecExportu("uplnost", "Úplnost"),
             SloupecExportu("poznamka", "Poznámka"),
+            *(
+                (SloupecExportu("kod", "Kód"),)
+                if analyza.zobrazeni == ZOBRAZENI_PARETO
+                else ()
+            ),
         )
     )
     radky = []
@@ -751,16 +756,17 @@ def _analyzy(
                 )
             )
         else:
-            kategorie, pocet, _podil, uplnost, poznamka = radek
-            radky.append(
-                (
-                    textova_bunka(kategorie),
-                    ciselna_bunka(int(pocet)),
-                    ciselna_bunka(_podil_procent(int(pocet), analyza.pocet_urazu)),
-                    textova_bunka(uplnost),
-                    textova_bunka(poznamka),
-                )
-            )
+            kategorie, pocet, _podil, uplnost, poznamka, *kod = radek
+            bunka = [
+                textova_bunka(kategorie),
+                ciselna_bunka(int(pocet)),
+                ciselna_bunka(_podil_procent(int(pocet), analyza.pocet_urazu)),
+                textova_bunka(uplnost),
+                textova_bunka(poznamka),
+            ]
+            if analyza.zobrazeni == ZOBRAZENI_PARETO:
+                bunka.append(textova_bunka(kod[0] if kod else ""))
+            radky.append(tuple(bunka))
     if analyza.zobrazeni == ZOBRAZENI_KOMBINACE:
         graf = GrafExportu(
             "kombinace",
