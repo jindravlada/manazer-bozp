@@ -1,22 +1,18 @@
 # Manažer BOZP 4.4.0
 
-Verze 4.4.0 navazuje na veřejné vydání 4.3.1. Toto je návrh poznámek k připravovanému vydání. Veřejné vydání zatím neproběhlo.
+Verze 4.4.0 navazuje na veřejné vydání 4.3.1. Datum vydání je 23. 12. 2026.
 
 Před aktualizací vytvořte úplnou zálohu ve Správě dat a uložte ji mimo datový adresář aplikace. Při prvním spuštění 4.4.0 se před změnou databáze vytvoří další záloha a zkontroluje se její integrita. Když se zálohu nepodaří vytvořit nebo ověřit, migrace se nespustí a původní databáze zůstane beze změny. Vlastní záloha předem je přesto potřeba.
 
-Pro instalaci stačí stáhnout a spustit příslušný instalační balíček pro váš operační systém. Soubor SHA256SUMS slouží pouze k volitelnému ověření integrity stažených souborů a není pro instalaci ani používání programu potřeba.
+Pro instalaci stačí stáhnout a spustit příslušný instalační balíček pro váš operační systém. Soubor SHA256SUMS.txt slouží pouze k volitelnému ověření integrity stažených souborů a není pro instalaci ani používání programu potřeba.
 
 ### Balíčky
 
-Připravované názvy souborů:
-
 - Linux: `Manazer-BOZP-4.4.0-x86_64.AppImage`
-- Starší Linux, sestavení na Ubuntu 22.04: `Manazer-BOZP-4.4.0-oldlinux-x86_64.AppImage`
+- Starší Linux, sestaveno na Ubuntu 22.04: `Manazer-BOZP-4.4.0-oldlinux-x86_64.AppImage`
 - Windows 10/11: `Manazer_BOZP_4_4_0_Setup.exe`
 
-Veřejné balíčky verze 4.4.0 zatím nejsou dostupné. Ke stažení zůstává vydání 4.3.1.
-
-Kontrolní součty budou v souboru `SHA256SUMS` přiloženém k vydání.
+Kontrolní součty jsou v souboru `SHA256SUMS.txt` přiloženém k vydání.
 
 ### 🎬 Videonávody a ukázky programu
 
@@ -63,6 +59,6 @@ Ochrana dat při aktualizaci
 - Praktické ověření demonstrační databáze bylo úspěšně dokončeno.
 - Na izolované kopii databáze veřejné verze 4.3.1 vznikla před změnou schématu záloha `pre-migration-4.3.1-to-4.4.0`. Prošla kontrolou integrity se stavem použitelná s varováním a zachovala historický záznam i přílohu. Varování se týká jen chybějícího souboru nastavení, ne databáze ani příloh. Opakované spuštění hotovou zálohu nepřepsalo.
 - Statistické grafy a exporty ODT, XLSX, CSV a PNG prošly cílenými testy. Zdrojový strom obsahuje 30 šablon ODT včetně `StatistickaZprava.odt`.
-- Veřejné AppImage a Windows instalátor verze 4.4.0 se v této etapě nesestavují. Dřívější interní AppImage není balíčkem připravovaného vydání.
+- Běžný a starší linuxový AppImage jsou z 23. 12. 2026. Windows instalátor je z 23. 12. 2026, byl prakticky ověřen a v informacích o souboru má ProductVersion 4.4.0. Automatizované testy se na Windows nespouštějí.
 - Při obnově zálohy, která obsahuje dlouhé cesty, může obnova ve Windows selhat, pokud je `LongPathsEnabled` nastaveno na 0. Ověřené dočasné řešení je nastavit `LongPathsEnabled` na 1 a Windows restartovat. Postup s oprávněním správce: otevřít Příkazový řádek jako správce, spustit `reg add "HKLM\SYSTEM\CurrentControlSet\Control\FileSystem" /v LongPathsEnabled /t REG_DWORD /d 1 /f` a restartovat Windows. Poté obnovu stejné zálohy zopakovat. Systémové řešení je plánováno do verze 4.4.1.
 - Pád kompletního běhu `python -m tests` v jednom procesu zůstává nevyřešený. Regrese se proto spouští po modulech.

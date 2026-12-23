@@ -149,3 +149,4 @@ release/
 
 # Součty zveřejňovaných balíčků. Patří k vydání, ne do zdrojového commitu.
 /SHA256SUMS
+/SHA256SUMS.txt

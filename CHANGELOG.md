@@ -18,7 +18,7 @@
 
 Datum vydání:
 
-Připravuje se.
+23. 12. 2026
 
 Změny od veřejné verze 4.3.1.
 

@@ -10,42 +10,31 @@ Na oficiálním YouTube kanálu najdete představení Manažera BOZP, ukázky je
 
 ## 📥 Stažení aplikace
 
-Hotovou aplikaci není nutné sestavovat ze zdrojových kódů. Ke stažení je poslední zveřejněné vydání 4.3.1 z 15. 12. 2026. Balíčky verze 4.4.0 se teprve připravují. Před aktualizací vytvořte úplnou zálohu ve Správě dat a uložte ji mimo datový adresář aplikace.
+Hotovou aplikaci není nutné sestavovat ze zdrojových kódů. Ke stažení je verze 4.4.0 z 23. 12. 2026 pro Linux i Windows. Před aktualizací vytvořte úplnou zálohu ve Správě dat a uložte ji mimo datový adresář aplikace.
 
 ### Linux
 
-**Manažer BOZP 4.3.1 – AppImage**
+**Manažer BOZP 4.4.0 – AppImage**
 
-[⬇️ Stáhnout Manažer BOZP pro Linux](https://github.com/jindravlada/manazer-bozp/releases/download/v4.3.1/Manazer-BOZP-4.3.1-x86_64.AppImage)
+[⬇️ Stáhnout Manažer BOZP pro Linux](https://github.com/jindravlada/manazer-bozp/releases/download/v4.4.0/Manazer-BOZP-4.4.0-x86_64.AppImage)
 
 Po stažení nastavte soubor jako spustitelný a spusťte jej.
 
-**Manažer BOZP 4.3.1 – AppImage pro starší Linux**
+**Manažer BOZP 4.4.0 – AppImage pro starší Linux**
 
-[⬇️ Stáhnout Manažer BOZP pro starší Linux](https://github.com/jindravlada/manazer-bozp/releases/download/v4.3.1/Manazer-BOZP-4.3.1-oldlinux-x86_64.AppImage)
+[⬇️ Stáhnout Manažer BOZP pro starší Linux](https://github.com/jindravlada/manazer-bozp/releases/download/v4.4.0/Manazer-BOZP-4.4.0-oldlinux-x86_64.AppImage)
 
 Tento balíček je sestavený na Ubuntu 22.04 pro starší Linux. Po stažení ho rovněž nastavte jako spustitelný.
 
-Připravované soubory verze 4.4.0:
-
-- `Manazer-BOZP-4.4.0-x86_64.AppImage`
-- `Manazer-BOZP-4.4.0-oldlinux-x86_64.AppImage`
-
-AppImage verze 4.4.0 zatím není veřejně dostupný.
-
 ### Windows
 
-**Poslední dostupná verze: Manažer BOZP 4.3.1 – instalační program**
+**Manažer BOZP 4.4.0 – instalační program**
 
-Připravovaný soubor verze 4.4.0: `Manazer_BOZP_4_4_0_Setup.exe`.
-
-Instalátor verze 4.4.0 zatím není dostupný.
-
-[⬇️ Stáhnout Manažer BOZP pro Windows](https://github.com/jindravlada/manazer-bozp/releases/download/v4.3.1/Manazer_BOZP_4_3_1_Setup.exe)
+[⬇️ Stáhnout Manažer BOZP pro Windows](https://github.com/jindravlada/manazer-bozp/releases/download/v4.4.0/Manazer_BOZP_4_4_0_Setup.exe)
 
 Určeno pro Windows 10/11.
 
-Kontrolní součty všech tří balíčků jsou v souboru `SHA256SUMS` u vydání.
+Kontrolní součty všech tří balíčků jsou v souboru `SHA256SUMS.txt` u vydání.
 
 [Všechna vydání a soubory ke stažení](https://github.com/jindravlada/manazer-bozp/releases)
 
@@ -76,7 +65,7 @@ Samotné používání aplikace nezajišťuje splnění právních povinností.
 
 ## Stav projektu
 
-Jde o aktivně vyvíjený projekt. Současná veřejná verze je 4.3.1 z 15. 12. 2026.
+Jde o aktivně vyvíjený projekt. Současná veřejná verze je 4.4.0 z 23. 12. 2026.
 
 ## Spuštění ze zdrojových kódů – Linux
 
@@ -137,7 +126,7 @@ Sestavení na Windows předpokládá:
 
 Sestavení se spouští skriptem `build_windows.bat`. Skript hledá `ISCC.exe` na `PATH` nebo v běžném umístění Inno Setup 6.
 
-Instalátor 4.3.1 byl na Windows sestaven a prakticky ověřen. Instalátor 4.4.0 se zatím nesestavoval. Automatizované testy se na Windows nespouštějí. Poslední aplikační commit verze 4.4.0 je `ece247e`.
+Instalátor 4.4.0 byl na Windows sestaven a prakticky ověřen. Automatizované testy se na Windows nespouštějí. Poslední aplikační commit verze 4.4.0 je `ece247e`.
 
 Dne 23. 12. 2026 doběhla kompletní modulová regrese pracovního stromu po doplnění úplnosti historické evidence, ještě před commity `ae2232b` a `ece247e`. Z 980 modulů bylo 979 úspěšných a 1 neúspěšný. Testů uspělo 8 591, neuspěl 1 a 8 jich bylo přeskočeno. Neúspěšný byl test veřejné dokumentace. Očekávání testu se následně opravilo a modul `tests.test_public_license_docs` prošel cíleně, 4 testy ze 4. Tato kompletní regrese se po commitu `ece247e` znovu nespouštěla.
 
