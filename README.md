@@ -137,7 +137,20 @@ Sestavení na Windows předpokládá:
 
 Sestavení se spouští skriptem `build_windows.bat`. Skript hledá `ISCC.exe` na `PATH` nebo v běžném umístění Inno Setup 6.
 
-Instalátor 4.3.1 byl na Windows sestaven a prakticky ověřen. Instalátor 4.4.0 se zatím nesestavoval. Automatizované testy se na Windows nespouštějí. Vývoj verze 4.4.0 je uzavřený na commitu `f1ec8ac`. Dne 22. 12. 2026 doběhla kompletní modulová regrese všech 978 modulů: 978 úspěšných, 0 neúspěšných, 0 přerušených. Testů uspělo 8564, neuspělo 0 a 8 jich bylo přeskočeno. Pád jednoprocesového `python -m tests` zůstává nevyřešený.
+Instalátor 4.3.1 byl na Windows sestaven a prakticky ověřen. Instalátor 4.4.0 se zatím nesestavoval. Automatizované testy se na Windows nespouštějí. Poslední aplikační commit verze 4.4.0 je `ece247e`.
+
+Dne 23. 12. 2026 doběhla kompletní modulová regrese pracovního stromu po doplnění úplnosti historické evidence, ještě před commity `ae2232b` a `ece247e`. Z 980 modulů bylo 979 úspěšných a 1 neúspěšný. Testů uspělo 8 591, neuspěl 1 a 8 jich bylo přeskočeno. Neúspěšný byl test veřejné dokumentace. Očekávání testu se následně opravilo a modul `tests.test_public_license_docs` prošel cíleně, 4 testy ze 4. Tato kompletní regrese se po commitu `ece247e` znovu nespouštěla.
+
+Po commitu `ece247e` doběhla 23. 12. 2026 závěrečná cílená regrese 22 modulů vázaných na poslední statistické změny: 197 úspěšných testů z 197, bez pádů. Praktické ověření demonstrační databáze bylo úspěšně dokončeno. Pád jednoprocesového `python -m tests` zůstává nevyřešený.
+
+Při obnově zálohy, která obsahuje dlouhé cesty, může obnova ve Windows selhat, pokud je `LongPathsEnabled` nastaveno na 0. Ověřené dočasné řešení je zapnout dlouhé cesty a Windows restartovat. Postup s oprávněním správce:
+
+1. Otevřete Příkazový řádek jako správce.
+2. Spusťte `reg add "HKLM\SYSTEM\CurrentControlSet\Control\FileSystem" /v LongPathsEnabled /t REG_DWORD /d 1 /f`.
+3. Restartujte Windows.
+4. Obnovu stejné zálohy zopakujte.
+
+Systémové řešení, které nebude vyžadovat změnu registru, je plánováno do verze 4.4.1.
 
 ## Data
 

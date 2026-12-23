@@ -27,7 +27,9 @@ Statistiky a přehledy
 - Nový modul Statistiky a přehledy počítá ukazatele pracovní úrazovosti z živé evidence i z importované historie. Součástí jsou relativní ukazatele, dny DPN, LTIFR, LTISR, hospitalizace a následky úrazu.
 - Lze nastavit metodiku, roční cíle a statistické profily. Historická data se importují z připraveného balíčku a opakovaný import stejné období nepřepisuje bez kontroly. U historického úrazu lze doplnit nepovinný čas a místo vzniku. Analýzy člení i podle charakteristiky pracoviště.
 - Chybějící historický údaj se nedopočítává jako nula. Neúplný odstup od posledního úrazu se ukáže jako nejvýše známá hodnota. Historická DPN bez délky zůstane u hranice nad 3 dny známým minimem, pokud je tento údaj potvrzený.
-- Analýzy úrazovosti umožňují členění, kombinace a Paretův diagram. Časové analýzy zahrnují měsíc, měsíc v roce, den v týdnu, hodinu úrazu, dobu od začátku směny, meziroční porovnání a klouzavých 12 dokončených měsíců.
+- Úplnost historické evidence se potvrzuje výslovně. Import ani kontrola kvality potvrzení nevytvářejí. Nepotvrzené období bez evidovaného úrazu zůstane nedostupné. Potvrzený celý měsíc bez úrazu se vyhodnotí jako nula. Částečné potvrzení nulu nevytvoří. Potvrzení nenahrazuje chybějící statistické vstupy ani neúplné údaje jednotlivých úrazů.
+- Metodické informace statistických ukazatelů vycházejí ze skutečných parametrů zvoleného profilu. U dnů DPN uvádějí započtení dne vzniku úrazu, strop délky, metodu A nebo B a rozsah započítávaných DPN.
+- Analýzy úrazovosti umožňují členění, kombinace a Paretův diagram. Paretův diagram používá zkrácené popisky kategorií. Úplný název zůstává v tabulce. Export analýzy obsahuje sloupec Kód, který zkrácený popisek mapuje na kategorii. Časové analýzy zahrnují měsíc, měsíc v roce, den v týdnu, hodinu úrazu, dobu od začátku směny, meziroční porovnání a klouzavých 12 dokončených měsíců.
 - Samostatné záložky vyhodnocují vyšetřování a opatření, nemoci související s prací, strukturu zaměstnanců a kvalitu dat.
 - Statistické výstupy lze exportovat do ODT, XLSX, CSV a PNG. Export je anonymní a neobsahuje nastavení.
 
@@ -49,6 +51,10 @@ Ochrana dat při aktualizaci
 
 - Přechod z veřejné verze 4.3.1 na 4.4.0 vytvoří před změnou databáze ověřenou předmigrační zálohu. Když se zálohu nepodaří vytvořit nebo ověřit, migrace se nespustí a původní databáze zůstane beze změny.
 - Hlavní přechod se označí za dokončený až po úspěchu všech dílčích migrací startu. Opakované spuštění hotovou zálohu nepřepíše. Nedokončený přechod další změnu schématu zastaví.
+
+Windows
+
+- Při obnově zálohy, která obsahuje dlouhé cesty, může obnova selhat, pokud je `LongPathsEnabled` nastaveno na 0. Ověřené dočasné řešení je nastavit `LongPathsEnabled` na 1 a Windows restartovat. Postup s oprávněním správce: otevřít Příkazový řádek jako správce, spustit `reg add "HKLM\SYSTEM\CurrentControlSet\Control\FileSystem" /v LongPathsEnabled /t REG_DWORD /d 1 /f` a restartovat Windows. Systémové řešení je plánováno do verze 4.4.1.
 
 ---
 

@@ -32,7 +32,9 @@ Statistiky a přehledy
 
 - Nový modul počítá ukazatele pracovní úrazovosti z živé evidence i z importované historie, včetně relativních ukazatelů, dnů pracovní neschopnosti, hospitalizace a následků úrazu.
 - Historická data se importují z připraveného balíčku. U historického úrazu lze doplnit nepovinný čas a místo vzniku. Chybějící údaj se nedopočítává jako nula. Neúplný odstup od posledního úrazu se ukáže jako nejvýše známá hodnota. Historická DPN bez délky zůstane u hranice nad 3 dny známým minimem, pokud je tento údaj potvrzený.
-- Analýzy umožňují členění, kombinace, Paretův diagram a časové pohledy podle měsíce, dne v týdnu, hodiny úrazu, doby od začátku směny, meziročního porovnání a klouzavých 12 dokončených měsíců.
+- Úplnost historické evidence se potvrzuje výslovně. Import ani kontrola kvality potvrzení nevytvářejí. Nepotvrzené období bez evidovaného úrazu zůstane nedostupné. Potvrzený celý měsíc bez úrazu se vyhodnotí jako nula. Částečné potvrzení nulu nevytvoří. Potvrzení nenahrazuje chybějící statistické vstupy.
+- Metodické informace statistických ukazatelů vycházejí ze skutečných parametrů zvoleného profilu.
+- Analýzy umožňují členění, kombinace, Paretův diagram a časové pohledy podle měsíce, dne v týdnu, hodiny úrazu, doby od začátku směny, meziročního porovnání a klouzavých 12 dokončených měsíců. Paretův diagram používá zkrácené popisky kategorií. Úplný název zůstává v tabulce. Export analýzy obsahuje sloupec Kód, který zkrácený popisek mapuje na kategorii.
 - Samostatně se vyhodnocuje vyšetřování a opatření, nemoci související s prací, struktura zaměstnanců a kvalita dat.
 - Výstupy lze exportovat do ODT, XLSX, CSV a PNG. Export je anonymní.
 
@@ -55,9 +57,12 @@ Ochrana dat při aktualizaci
 
 ## Ověření a omezení
 
-- Vývoj verze 4.4.0 je uzavřený na commitu `f1ec8ac`.
-- 22. 12. 2026 doběhla kompletní modulová regrese všech 978 modulů. Úspěšných modulů bylo 978, neúspěšných 0 a přerušených 0. Testů uspělo 8564, neuspělo 0 a 8 jich bylo přeskočeno. Otisk provozní databáze se před během a po něm shodoval.
+- Poslední aplikační commit verze 4.4.0 je `ece247e`.
+- 23. 12. 2026 doběhla kompletní modulová regrese pracovního stromu po doplnění úplnosti historické evidence, ještě před commity `ae2232b` a `ece247e`. Z 980 modulů bylo 979 úspěšných a 1 neúspěšný. Žádný modul nezůstal přerušený, nedokončený ani nespouštěný. Testů uspělo 8 591, neuspěl 1 a 8 jich bylo přeskočeno. Neúspěšný byl test veřejné dokumentace `tests.test_public_license_docs`. Očekávání testu se následně opravilo a modul prošel cíleně, 4 testy ze 4. Tato kompletní regrese se po commitu `ece247e` znovu nespouštěla.
+- Po commitu `ece247e` doběhla 23. 12. 2026 závěrečná cílená regrese 22 modulů vázaných na poslední statistické změny. Úspěšných testů bylo 197 z 197, bez pádů. Otisk provozní a demonstrační databáze se před během a po něm shodoval.
+- Praktické ověření demonstrační databáze bylo úspěšně dokončeno.
 - Na izolované kopii databáze veřejné verze 4.3.1 vznikla před změnou schématu záloha `pre-migration-4.3.1-to-4.4.0`. Prošla kontrolou integrity se stavem použitelná s varováním a zachovala historický záznam i přílohu. Varování se týká jen chybějícího souboru nastavení, ne databáze ani příloh. Opakované spuštění hotovou zálohu nepřepsalo.
 - Statistické grafy a exporty ODT, XLSX, CSV a PNG prošly cílenými testy. Zdrojový strom obsahuje 30 šablon ODT včetně `StatistickaZprava.odt`.
 - Veřejné AppImage a Windows instalátor verze 4.4.0 se v této etapě nesestavují. Dřívější interní AppImage není balíčkem připravovaného vydání.
+- Při obnově zálohy, která obsahuje dlouhé cesty, může obnova ve Windows selhat, pokud je `LongPathsEnabled` nastaveno na 0. Ověřené dočasné řešení je nastavit `LongPathsEnabled` na 1 a Windows restartovat. Postup s oprávněním správce: otevřít Příkazový řádek jako správce, spustit `reg add "HKLM\SYSTEM\CurrentControlSet\Control\FileSystem" /v LongPathsEnabled /t REG_DWORD /d 1 /f` a restartovat Windows. Poté obnovu stejné zálohy zopakovat. Systémové řešení je plánováno do verze 4.4.1.
 - Pád kompletního běhu `python -m tests` v jednom procesu zůstává nevyřešený. Regrese se proto spouští po modulech.
